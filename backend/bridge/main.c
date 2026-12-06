@@ -1,0 +1,770 @@
+/*
+ * main.c - CLI parsing, signal handling, core utilities, and daemon lifecycle loop.
+ */
+
+#define _GNU_SOURCE
+#include "bridge.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+volatile sig_atomic_t running = 1;
+
+static void handle_sig(int sig) {
+    (void)sig;
+    running = 0;
+}
+
+uint64_t now_monotonic_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+int should_log_err(struct bridge_ctx *ctx, uint64_t now) {
+    if (ctx->verbose || ctx->last_err_ns == 0 || (now - ctx->last_err_ns) >= 5000000000ULL) {
+        ctx->last_err_ns = now;
+        return 1;
+    }
+    return 0;
+}
+
+void log_msg(const char *level, const char *fmt, ...) {
+    struct timespec ts;
+    struct tm tm_now;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    localtime_r(&ts.tv_sec, &tm_now);
+
+    fprintf(stderr, "[%02d:%02d:%02d.%03ld] [%s] ",
+            tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec,
+            ts.tv_nsec / 1000000L, level);
+
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+}
+
+
+static void on_pw_signal(void *data, int signal_number) {
+    struct bridge_ctx *ctx = data;
+    log_msg("INIT", "Received signal %d; stopping gracefully...", signal_number);
+    running = 0;
+    if (ctx->loop)
+        pw_main_loop_quit(ctx->loop);
+}
+
+const char *capture_source_str(enum capture_source src) {
+    switch (src) {
+    case CAPTURE_GAMESCOPE:
+        return "gamescope";
+    case CAPTURE_KMS:
+        return "kms";
+    case CAPTURE_X11:
+        return "x11";
+    case CAPTURE_PORTAL:
+        return "portal";
+    default:
+        return "none";
+    }
+}
+
+
+/*
+ * Test whether a Unix stream socket path has an active listener (as opposed to
+ * a stale socket file left behind on disk) using a non-blocking connect().
+ */
+int unix_socket_listening(const char *path) {
+    struct sockaddr_un addr;
+    if (!path || !*path || strlen(path) >= sizeof(addr.sun_path))
+        return 0;
+
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return 0;
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+
+    int rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
+    int err = errno;
+    close(fd);
+    return (rc == 0 || err == EAGAIN || err == EINPROGRESS) ? 1 : 0;
+}
+
+int gamescope_socket_exists(void) {
+    const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+    if (!runtime_dir || !*runtime_dir)
+        return 0;
+    char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    int n = snprintf(path, sizeof(path), "%s/gamescope-0", runtime_dir);
+    if (n < 0 || (size_t)n >= sizeof(path))
+        return 0;
+    return unix_socket_listening(path);
+}
+
+int wayland_desktop_socket_exists(void) {
+    const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+    if (!runtime_dir || !*runtime_dir)
+        return 0;
+
+    static const char *const candidates[] = { "wayland-0", "wayland-1" };
+    char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+        int n = snprintf(path, sizeof(path), "%s/%s", runtime_dir, candidates[i]);
+        if (n > 0 && (size_t)n < sizeof(path) && unix_socket_listening(path))
+            return 1;
+    }
+
+    const char *wd = getenv("WAYLAND_DISPLAY");
+    if (wd && *wd && strncmp(wd, "gamescope", 9) != 0) {
+        if (wd[0] == '/')
+            return unix_socket_listening(wd);
+        int n = snprintf(path, sizeof(path), "%s/%s", runtime_dir, wd);
+        if (n > 0 && (size_t)n < sizeof(path) && unix_socket_listening(path))
+            return 1;
+    }
+    return 0;
+}
+
+
+/*
+ * Fired periodically while waiting for the "gamescope" PipeWire node.
+ * Probes Desktop Mode backends in priority order:
+ *   1. DRM/KMS (silent, zero-copy GPU; requires CAP_SYS_ADMIN)
+ *   2. X11     (Xorg root window via MIT-SHM / XGetImage)
+ *   3. Portal  (Wayland xdg-desktop-portal ScreenCast, unless disabled/declined)
+ * Sets ctx->pending_source and quits the discovery loop when a backend is ready.
+ */
+static void on_desktop_probe_timer(void *data, uint64_t expirations) {
+    (void)expirations;
+    struct bridge_ctx *ctx = data;
+    if (!running || !ctx->waiting_for_node || ctx->target_id != SPA_ID_INVALID)
+        return;
+    if (ctx->paused || !ctx->desktop_capture)
+        return;
+
+    if (kms_probe_available(ctx)) {
+        log_msg("INIT", "Desktop Mode (DRM/KMS) detected while 'gamescope' is absent; switching to silent KMS capture");
+        ctx->pending_source = CAPTURE_KMS;
+        if (ctx->loop)
+            pw_main_loop_quit(ctx->loop);
+        return;
+    }
+
+    if (x11_probe_available()) {
+        log_msg("INIT", "Desktop Mode (X11) detected while 'gamescope' is absent; switching to X11 capture");
+        ctx->pending_source = CAPTURE_X11;
+        if (ctx->loop)
+            pw_main_loop_quit(ctx->loop);
+        return;
+    }
+
+    if (ctx->portal_capture && !ctx->portal_declined && portal_probe_available()) {
+        log_msg("INIT", "Desktop Mode (Wayland) detected while 'gamescope' is absent; switching to ScreenCast portal");
+        ctx->pending_source = CAPTURE_PORTAL;
+        if (ctx->loop)
+            pw_main_loop_quit(ctx->loop);
+        return;
+    }
+}
+
+static int parse_int_range(const char *str, int min_val, int max_val, int *out) {
+    if (!str || !*str)
+        return -1;
+    char *end = NULL;
+    errno = 0;
+    long val = strtol(str, &end, 10);
+    if (errno != 0 || *end != '\0' || val < min_val || val > max_val)
+        return -1;
+    *out = (int)val;
+    return 0;
+}
+
+static int parse_u64_range(const char *str, uint64_t min_val, uint64_t max_val, uint64_t *out) {
+    if (!str || !*str || *str == '-')
+        return -1;
+    char *end = NULL;
+    errno = 0;
+    unsigned long long val = strtoull(str, &end, 10);
+    if (errno != 0 || *end != '\0' || (uint64_t)val < min_val || (uint64_t)val > max_val)
+        return -1;
+    *out = (uint64_t)val;
+    return 0;
+}
+
+static void print_usage(const char *prog) {
+    fprintf(stderr,
+            "Usage: %s [-u unix_sock] [-i host] [-p port] [-t ms] [-T ms] [-w width] [-h height] [-f fps] [-a appid] [-D] [-N] [-s ctl_sock] [-P|-R|-S|-q] [-v]\n"
+            "  -u  FlatBuffers server UNIX socket (takes precedence over -i, env: FLATBUF_UNIX_SOCK)\n"
+            "  -i  FlatBuffers server host        (default: %s, env: FLATBUF_HOST)\n"
+            "  -p  FlatBuffers TCP port             (default: %d, env: FLATBUF_PORT)\n"
+            "  -t  Startup TCP connect timeout ms   (default: %d, env: FLATBUF_STARTUP_TIMEOUT_MS)\n"
+            "  -T  Runtime TCP connect timeout ms   (default: %d, env: FLATBUF_RUNTIME_TIMEOUT_MS)\n"
+            "  -w  Output width in pixels           (default: %d, env: FLATBUF_WIDTH)\n"
+            "  -h  Output height in pixels          (default: %d, env: FLATBUF_HEIGHT)\n"
+            "  -f  Max frame rate, 0=none           (default: %d, env: FLATBUF_FPS)\n"
+            "  -a  Gamescope focus AppID: 0=composite with overlay, >0=game only (default: %" PRIu64 ", env: FLATBUF_APPID)\n"
+            "  -D  Disable Desktop Mode capture   (env: FLATBUF_DESKTOP_CAPTURE=0)\n"
+            "  -N  Never request Wayland ScreenCast portal sharing (env: FLATBUF_PORTAL_CAPTURE=0)\n"
+            "  -s  Control UNIX socket path         (env: FLATBUF_CTL_SOCK)\n"
+            "  -P  Pause active instance (keeps PipeWire stream attached)\n"
+            "  -R  Resume paused instance (applies -u/-i/-p/-t/-T/-w/-h/-f/-a/-D/-N if passed)\n"
+            "  -S  Query active instance status\n"
+            "  -q  Gracefully stop running instance and wait for exit\n"
+            "  -v  Verbose per-frame logging        (env: FLATBUF_VERBOSE=1)\n",
+            prog, DEFAULT_HOST, DEFAULT_PORT,
+            DEFAULT_STARTUP_TIMEOUT_MS, DEFAULT_RUNTIME_TIMEOUT_MS,
+            DEFAULT_W, DEFAULT_H, DEFAULT_FPS, DEFAULT_APPID);
+}
+
+int main(int argc, char *argv[]) {
+    setvbuf(stderr, NULL, _IONBF, 0);
+    pw_init(&argc, &argv);
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handle_sig;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    signal(SIGPIPE, SIG_IGN);
+
+    const char *host = getenv("FLATBUF_HOST");
+    if (!host || !*host)
+        host = DEFAULT_HOST;
+
+    const char *unix_sock = getenv("FLATBUF_UNIX_SOCK");
+    if (!unix_sock)
+        unix_sock = "";
+
+    const char *ctl_override = NULL;
+    int port = DEFAULT_PORT;
+    int startup_timeout_ms = DEFAULT_STARTUP_TIMEOUT_MS;
+    int runtime_timeout_ms = DEFAULT_RUNTIME_TIMEOUT_MS;
+    int width = DEFAULT_W;
+    int height = DEFAULT_H;
+    int fps = DEFAULT_FPS;
+    uint64_t focus_appid = DEFAULT_APPID;
+    int desktop_capture = 1;
+    int portal_capture = 1;
+    int verbose = 0;
+    bool cli_has_host = false;
+    bool cli_has_unix_sock = false;
+    enum ctl_mode mode = CTL_RUN;
+
+    const char *env_val;
+    if ((env_val = getenv("FLATBUF_PORT")) && parse_int_range(env_val, 1, 65535, &port) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_PORT: %s\n", env_val);
+        return 1;
+    }
+    if ((env_val = getenv("FLATBUF_STARTUP_TIMEOUT_MS")) &&
+        parse_int_range(env_val, 1, 60000, &startup_timeout_ms) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_STARTUP_TIMEOUT_MS: %s\n", env_val);
+        return 1;
+    }
+    if ((env_val = getenv("FLATBUF_RUNTIME_TIMEOUT_MS")) &&
+        parse_int_range(env_val, 1, 60000, &runtime_timeout_ms) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_RUNTIME_TIMEOUT_MS: %s\n", env_val);
+        return 1;
+    }
+    if ((env_val = getenv("FLATBUF_WIDTH")) && parse_int_range(env_val, 1, 3840, &width) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_WIDTH: %s\n", env_val);
+        return 1;
+    }
+    if ((env_val = getenv("FLATBUF_HEIGHT")) && parse_int_range(env_val, 1, 2160, &height) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_HEIGHT: %s\n", env_val);
+        return 1;
+    }
+    if ((env_val = getenv("FLATBUF_FPS")) && parse_int_range(env_val, 0, 240, &fps) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_FPS: %s\n", env_val);
+        return 1;
+    }
+    if ((env_val = getenv("FLATBUF_APPID")) &&
+        parse_u64_range(env_val, 0, (uint64_t)INT64_MAX, &focus_appid) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_APPID: %s\n", env_val);
+        return 1;
+    }
+    if ((env_val = getenv("FLATBUF_DESKTOP_CAPTURE")) && strcmp(env_val, "0") == 0)
+        desktop_capture = 0;
+    if ((env_val = getenv("FLATBUF_PORTAL_CAPTURE")) && strcmp(env_val, "0") == 0)
+        portal_capture = 0;
+    if ((env_val = getenv("FLATBUF_VERBOSE")) && strcmp(env_val, "1") == 0)
+        verbose = 1;
+
+    int opt;
+    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNs:PRSqv")) != -1) {
+        switch (opt) {
+        case 'u':
+            unix_sock = optarg;
+            cli_has_unix_sock = true;
+            break;
+        case 'i':
+            host = optarg;
+            cli_has_host = true;
+            break;
+        case 'p':
+            if (parse_int_range(optarg, 1, 65535, &port) < 0) {
+                fprintf(stderr, "Invalid port: %s\n", optarg);
+                return 1;
+            }
+            break;
+        case 't':
+            if (parse_int_range(optarg, 1, 60000, &startup_timeout_ms) < 0) {
+                fprintf(stderr, "Invalid startup connect timeout: %s\n", optarg);
+                return 1;
+            }
+            break;
+        case 'T':
+            if (parse_int_range(optarg, 1, 60000, &runtime_timeout_ms) < 0) {
+                fprintf(stderr, "Invalid runtime connect timeout: %s\n", optarg);
+                return 1;
+            }
+            break;
+        case 'w':
+            if (parse_int_range(optarg, 1, 3840, &width) < 0) {
+                fprintf(stderr, "Invalid width: %s\n", optarg);
+                return 1;
+            }
+            break;
+        case 'h':
+            if (parse_int_range(optarg, 1, 2160, &height) < 0) {
+                fprintf(stderr, "Invalid height: %s\n", optarg);
+                return 1;
+            }
+            break;
+        case 'f':
+            if (parse_int_range(optarg, 0, 240, &fps) < 0) {
+                fprintf(stderr, "Invalid fps: %s\n", optarg);
+                return 1;
+            }
+            break;
+        case 'a':
+            if (parse_u64_range(optarg, 0, (uint64_t)INT64_MAX, &focus_appid) < 0) {
+                fprintf(stderr, "Invalid focus AppID: %s\n", optarg);
+                return 1;
+            }
+            break;
+        case 'D':
+            desktop_capture = 0;
+            break;
+        case 'N':
+            portal_capture = 0;
+            break;
+        case 's':
+            ctl_override = optarg;
+            break;
+        case 'P':
+            mode = CTL_PAUSE;
+            break;
+        case 'R':
+            mode = CTL_RESUME;
+            break;
+        case 'S':
+            mode = CTL_STATUS;
+            break;
+        case 'q':
+            mode = CTL_QUIT;
+            break;
+        case 'v':
+            verbose = 1;
+            break;
+        default:
+            print_usage(argv[0]);
+            return 1;
+        }
+    }
+
+    if (cli_has_host && !cli_has_unix_sock)
+        unix_sock = "";
+
+    if (strlen(unix_sock) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
+        fprintf(stderr, "FlatBuffers UNIX socket path too long: %s\n", unix_sock);
+        return 1;
+    }
+
+    char ctl_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    resolve_ctl_path(ctl_override, ctl_path, sizeof(ctl_path));
+
+    if (mode != CTL_RUN) {
+        int rc = 1;
+        if (mode == CTL_QUIT) {
+            rc = send_ctl_command(ctl_path, "QUIT\n", "Bridge stopped gracefully");
+        } else if (mode == CTL_PAUSE) {
+            rc = send_ctl_command(ctl_path, "PAUSE\n", "Bridge paused");
+        } else if (mode == CTL_STATUS) {
+            rc = send_ctl_command(ctl_path, "STATUS\n", NULL);
+        } else if (mode == CTL_RESUME) {
+            char resume_cmd[640];
+            snprintf(resume_cmd, sizeof(resume_cmd), "RESUME %s %d %d %d %d %s %d %d %" PRIu64 " %d %d\n",
+                     host, port, width, height, fps,
+                     unix_sock[0] ? unix_sock : "-",
+                     startup_timeout_ms, runtime_timeout_ms, focus_appid,
+                     desktop_capture, portal_capture);
+            rc = send_ctl_command(ctl_path, resume_cmd, "Bridge resumed");
+        }
+        pw_deinit();
+        return rc;
+    }
+
+    size_t out_bytes = (size_t)width * (size_t)height * 3;
+    struct bridge_ctx ctx = {
+        .port = port,
+        .startup_connect_timeout_ms = startup_timeout_ms,
+        .runtime_connect_timeout_ms = runtime_timeout_ms,
+        .out_w = (int32_t)width,
+        .out_h = (int32_t)height,
+        .fps = fps,
+        .focus_appid = focus_appid,
+        .desktop_capture = desktop_capture,
+        .portal_capture = portal_capture,
+        .verbose = verbose,
+        .min_interval_ns = fps > 0 ? (1000000000ULL / (uint64_t)fps) : 0,
+        .packet_size = 88 + out_bytes,
+        .packet = calloc(1, 88 + out_bytes),
+        .rgba_tmp = malloc((size_t)width * (size_t)height * 4),
+        .sock = -1,
+        .sock_connecting = -1,
+        .ctl_fd = -1,
+        .ctl_client_fd = -1,
+        .kms = { .fd = -1 },
+        .portal = { .pw_fd = -1 },
+    };
+    snprintf(ctx.host, sizeof(ctx.host), "%s", host);
+    snprintf(ctx.unix_sock, sizeof(ctx.unix_sock), "%s", unix_sock);
+
+    if (!ctx.packet || !ctx.rgba_tmp) {
+        perror("malloc");
+        free(ctx.packet);
+        free(ctx.rgba_tmp);
+        return 1;
+    }
+
+    ctx.ctl_fd = create_ctl_socket(ctl_path);
+
+    if (ctx.unix_sock[0] != '\0') {
+        log_msg("INIT", "Starting bridge: target=unix:%s res=%dx%d fps=%d focus_appid=%" PRIu64 " (%s) packet=%zuB ctl='%s' XDG_RUNTIME_DIR='%s'",
+                ctx.unix_sock, ctx.out_w, ctx.out_h, ctx.fps, ctx.focus_appid,
+                ctx.focus_appid == 0 ? "composite" : "game-only",
+                ctx.packet_size,
+                ctx.ctl_fd >= 0 ? ctl_path : "(disabled)",
+                getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "(unset)");
+    } else {
+        log_msg("INIT", "Starting bridge: target=%s:%d tcp_timeout(startup=%dms, runtime=%dms) res=%dx%d fps=%d focus_appid=%" PRIu64 " (%s) packet=%zuB ctl='%s' XDG_RUNTIME_DIR='%s'",
+                ctx.host, ctx.port, ctx.startup_connect_timeout_ms, ctx.runtime_connect_timeout_ms,
+                ctx.out_w, ctx.out_h, ctx.fps, ctx.focus_appid,
+                ctx.focus_appid == 0 ? "composite" : "game-only",
+                ctx.packet_size,
+                ctx.ctl_fd >= 0 ? ctl_path : "(disabled)",
+                getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "(unset)");
+    }
+
+    init_flatbuf_header(ctx.packet, ctx.out_w, ctx.out_h, (uint32_t)out_bytes);
+
+    if (init_egl(&ctx.egl, ctx.out_w, ctx.out_h) < 0) {
+        destroy_egl(&ctx.egl);
+        log_msg("EGL", "EGL unavailable; falling back to MemFd/MemPtr buffers only");
+    }
+
+    /*
+     * Main supervisory loop: each iteration establishes a fresh PipeWire main
+     * loop and core connection, runs the discovery phase (waiting for Gamescope
+     * or a Desktop Mode backend), executes the selected capture backend until
+     * it exits or is preempted, tears down PipeWire resources cleanly, and
+     * sleeps briefly (20ms on explicit switch/reconnect, 150ms after a healthy
+     * session, 2000ms on idle/error) before re-probing.
+     */
+    while (running) {
+        ctx.target_id = SPA_ID_INVALID;
+        ctx.has_format = 0;
+        ctx.fixating_mod = 0;
+        ctx.waiting_for_node = 0;
+        ctx.core_error = 0;
+        ctx.reconnect_stream = 0;
+        ctx.draining_stream = 0;
+        ctx.drain_sync_seq = 0;
+        ctx.drain_sync_done = 0;
+        ctx.active_source = CAPTURE_NONE;
+        ctx.pending_source = CAPTURE_NONE;
+        ctx.next_frame_ns = 0;
+        ctx.last_stats_ns = 0;
+        ctx.last_err_ns = 0;
+        ctx.last_reconnect_ns = 0;
+        ctx.stat_rx = 0;
+        ctx.stat_skipped = 0;
+        ctx.stat_ok = 0;
+        ctx.stat_fail = 0;
+        ctx.stat_sent = 0;
+        ctx.stat_keepalive = 0;
+        ctx.stat_replies = 0;
+        ctx.logged_first_buf = 0;
+        ctx.logged_first_tx = 0;
+        if (ctx.capture_inactive_since_ns == 0)
+            ctx.capture_inactive_since_ns = now_monotonic_ns();
+
+        if (ctx.paused) {
+            drop_flatbuf_sock(&ctx);
+        } else if (ctx.sock >= 0) {
+            process_keepalive_tick(&ctx, now_monotonic_ns());
+        }
+
+        ctx.loop = pw_main_loop_new(NULL);
+        struct pw_loop *pw_loop = pw_main_loop_get_loop(ctx.loop);
+        struct spa_source *sigint_src = pw_loop_add_signal(pw_loop, SIGINT, on_pw_signal, &ctx);
+        struct spa_source *sigterm_src = pw_loop_add_signal(pw_loop, SIGTERM, on_pw_signal, &ctx);
+        struct spa_source *ctl_src = ctx.ctl_fd >= 0
+            ? pw_loop_add_io(pw_loop, ctx.ctl_fd, SPA_IO_IN, false, on_ctl_io, &ctx)
+            : NULL;
+        struct spa_source *keepalive_timer =
+            pw_loop_add_timer(pw_loop, on_keepalive_timer, &ctx);
+        if (keepalive_timer) {
+            struct timespec ts = { .tv_sec = 1, .tv_nsec = 0 };
+            pw_loop_update_timer(pw_loop, keepalive_timer, &ts, &ts, false);
+        }
+        ctx.desktop_probe_timer = pw_loop_add_timer(pw_loop, on_desktop_probe_timer, &ctx);
+
+        struct pw_context *pw_ctx = pw_context_new(pw_loop, NULL, 0);
+        ctx.core = pw_context_connect(pw_ctx, NULL, 0);
+        if (!ctx.core) {
+            log_msg("PW", "pw_context_connect failed: %s (check XDG_RUNTIME_DIR)", strerror(errno));
+            pw_context_destroy(pw_ctx);
+            if (ctx.desktop_probe_timer) {
+                pw_loop_destroy_source(pw_loop, ctx.desktop_probe_timer);
+                ctx.desktop_probe_timer = NULL;
+            }
+            if (keepalive_timer)
+                pw_loop_destroy_source(pw_loop, keepalive_timer);
+            if (ctl_src)
+                pw_loop_destroy_source(pw_loop, ctl_src);
+            if (sigint_src)
+                pw_loop_destroy_source(pw_loop, sigint_src);
+            if (sigterm_src)
+                pw_loop_destroy_source(pw_loop, sigterm_src);
+            pw_main_loop_destroy(ctx.loop);
+            ctx.loop = NULL;
+            if (!running || ctx.paused)
+                drop_flatbuf_sock(&ctx);
+            sleep_interruptible(&ctx, 2000);
+            continue;
+        }
+
+        log_msg("PW", "Connected to PipeWire core; scanning registry for 'gamescope' node...");
+        pw_core_add_listener(ctx.core, &ctx.core_listener, &core_events, &ctx);
+        ctx.registry = pw_core_get_registry(ctx.core, PW_VERSION_REGISTRY, 0);
+        pw_registry_add_listener(ctx.registry, &ctx.registry_listener, &registry_events, &ctx);
+        ctx.sync_seq = pw_core_sync(ctx.core, PW_ID_CORE, 0);
+        pw_main_loop_run(ctx.loop);
+
+        /* Disarm desktop probe timer once discovery phase ends */
+        if (ctx.desktop_probe_timer) {
+            struct timespec zero_ts = { .tv_sec = 0, .tv_nsec = 0 };
+            pw_loop_update_timer(pw_loop, ctx.desktop_probe_timer, &zero_ts, &zero_ts, false);
+        }
+        ctx.waiting_for_node = 0;
+
+        int switch_immediately = 0;
+
+        if (running && !ctx.core_error && !ctx.reconnect_stream && ctx.target_id != SPA_ID_INVALID) {
+            /* Priority 1: Gamescope (Game Mode). Keep registry attached to detect node removal. */
+            ctx.portal_declined = 0;
+            ctx.active_source = CAPTURE_GAMESCOPE;
+            ctx.capture_inactive_since_ns = 0;
+
+            if (!ctx.paused && ctx.sock < 0) {
+                ctx.sock = connect_flatbuf_startup(&ctx);
+                if (ctx.sock >= 0)
+                    ctx.last_tx_ns = 0;
+            }
+
+            log_msg("PW", "Connecting stream to 'gamescope' node id=%u (focus_appid=%" PRIu64 ")...",
+                    ctx.target_id, ctx.focus_appid);
+            run_pipewire_stream(&ctx, pw_loop, ctx.target_id, ctx.focus_appid);
+            ctx.active_source = CAPTURE_NONE;
+            ctx.capture_inactive_since_ns = now_monotonic_ns();
+        } else if (running && !ctx.core_error && !ctx.reconnect_stream &&
+                   ctx.pending_source == CAPTURE_KMS) {
+            /* Priority 2: Silent DRM/KMS Desktop Mode (keep PipeWire registry attached to detect Gamescope return) */
+            if (kms_open(&ctx.kms) == 0) {
+                ctx.active_source = CAPTURE_KMS;
+                ctx.capture_inactive_since_ns = 0;
+
+                if (!ctx.paused && ctx.sock < 0) {
+                    ctx.sock = connect_flatbuf_startup(&ctx);
+                    if (ctx.sock >= 0)
+                        ctx.last_tx_ns = 0;
+                }
+
+                ctx.kms_timer = pw_loop_add_timer(pw_loop, on_kms_frame_timer, &ctx);
+                if (ctx.kms_timer) {
+                    kms_update_timer_interval(&ctx);
+                    pw_main_loop_run(ctx.loop);
+                    pw_loop_destroy_source(pw_loop, ctx.kms_timer);
+                    ctx.kms_timer = NULL;
+                }
+                kms_close(&ctx.kms);
+                ctx.active_source = CAPTURE_NONE;
+                ctx.capture_inactive_since_ns = now_monotonic_ns();
+                if (ctx.target_id != SPA_ID_INVALID) {
+                    log_msg("INIT", "Gamescope appeared while in KMS capture; switching to Gamescope");
+                    switch_immediately = 1;
+                }
+            } else {
+                log_msg("KMS", "Failed to open DRM/KMS device for desktop capture");
+            }
+        } else if (running && !ctx.core_error && !ctx.reconnect_stream &&
+                   ctx.pending_source == CAPTURE_X11) {
+            /* Priority 2: X11 Desktop Mode (keep PipeWire registry attached to detect Gamescope return) */
+            if (x11_open(&ctx.x11) == 0) {
+                ctx.active_source = CAPTURE_X11;
+                ctx.capture_inactive_since_ns = 0;
+
+                if (!ctx.paused && ctx.sock < 0) {
+                    ctx.sock = connect_flatbuf_startup(&ctx);
+                    if (ctx.sock >= 0)
+                        ctx.last_tx_ns = 0;
+                }
+
+                ctx.x11_timer = pw_loop_add_timer(pw_loop, on_x11_frame_timer, &ctx);
+                if (ctx.x11_timer) {
+                    x11_update_timer_interval(&ctx);
+                    pw_main_loop_run(ctx.loop);
+                    pw_loop_destroy_source(pw_loop, ctx.x11_timer);
+                    ctx.x11_timer = NULL;
+                }
+                x11_close(&ctx.x11);
+                ctx.active_source = CAPTURE_NONE;
+                ctx.capture_inactive_since_ns = now_monotonic_ns();
+                if (ctx.target_id != SPA_ID_INVALID) {
+                    log_msg("INIT", "Gamescope appeared while in X11 capture; switching to Gamescope");
+                    switch_immediately = 1;
+                }
+            } else {
+                log_msg("X11", "Failed to open X11 display for desktop capture");
+            }
+        } else if (running && !ctx.core_error && !ctx.reconnect_stream &&
+                   ctx.pending_source == CAPTURE_PORTAL) {
+            /* Priority 3: Wayland Desktop Mode (xdg-desktop-portal ScreenCast -> PipeWire) */
+            spa_hook_remove(&ctx.registry_listener);
+            pw_proxy_destroy((struct pw_proxy *)ctx.registry);
+            ctx.registry = NULL;
+            spa_hook_remove(&ctx.core_listener);
+            pw_core_disconnect(ctx.core);
+            ctx.core = NULL;
+            pw_context_destroy(pw_ctx);
+            pw_ctx = NULL;
+
+            int prc = portal_start_session(&ctx);
+            if (prc == 1) {
+                ctx.portal_declined = 1;
+            } else if (prc == 0 && running && !ctx.paused) {
+                pw_ctx = pw_context_new(pw_loop, NULL, 0);
+                ctx.core = pw_context_connect_fd(pw_ctx, ctx.portal.pw_fd, NULL, 0);
+                if (!ctx.core) {
+                    log_msg("PORTAL", "pw_context_connect_fd failed: %s", strerror(errno));
+                    portal_close_session(&ctx.portal);
+                } else {
+                    ctx.portal.pw_fd = -1; /* owned by PipeWire core now */
+                    pw_core_add_listener(ctx.core, &ctx.core_listener, &core_events, &ctx);
+                    ctx.active_source = CAPTURE_PORTAL;
+                    ctx.capture_inactive_since_ns = 0;
+
+                    if (!ctx.paused && ctx.sock < 0) {
+                        ctx.sock = connect_flatbuf_startup(&ctx);
+                        if (ctx.sock >= 0)
+                            ctx.last_tx_ns = 0;
+                    }
+
+                    log_msg("PORTAL", "Connecting PipeWire stream to portal node id=%u...",
+                            ctx.portal.node_id);
+                    run_pipewire_stream(&ctx, pw_loop, ctx.portal.node_id, 0);
+                    ctx.active_source = CAPTURE_NONE;
+                    ctx.capture_inactive_since_ns = now_monotonic_ns();
+                    portal_close_session(&ctx.portal);
+                    if (gamescope_socket_exists())
+                        switch_immediately = 1;
+                }
+            }
+        } else if (running && !ctx.core_error && !ctx.reconnect_stream) {
+            log_msg("PW", "No capture source found; retrying in 2s...");
+        }
+
+        if (ctx.registry) {
+            spa_hook_remove(&ctx.registry_listener);
+            pw_proxy_destroy((struct pw_proxy *)ctx.registry);
+            ctx.registry = NULL;
+        }
+
+        int reconnect_now = ctx.reconnect_stream || switch_immediately;
+        int had_frames = (ctx.stat_ok > 0);
+
+        if (ctx.core) {
+            spa_hook_remove(&ctx.core_listener);
+            pw_core_disconnect(ctx.core);
+            ctx.core = NULL;
+        }
+        if (pw_ctx) {
+            pw_context_destroy(pw_ctx);
+            pw_ctx = NULL;
+        }
+        if (ctx.desktop_probe_timer) {
+            pw_loop_destroy_source(pw_loop, ctx.desktop_probe_timer);
+            ctx.desktop_probe_timer = NULL;
+        }
+        if (keepalive_timer)
+            pw_loop_destroy_source(pw_loop, keepalive_timer);
+        if (ctl_src)
+            pw_loop_destroy_source(pw_loop, ctl_src);
+        if (sigint_src)
+            pw_loop_destroy_source(pw_loop, sigint_src);
+        if (sigterm_src)
+            pw_loop_destroy_source(pw_loop, sigterm_src);
+        pw_main_loop_destroy(ctx.loop);
+        ctx.loop = NULL;
+
+        if (!running || ctx.paused) {
+            drop_flatbuf_sock(&ctx);
+        } else if (ctx.sock >= 0) {
+            process_keepalive_tick(&ctx, now_monotonic_ns());
+        }
+
+        if (running) {
+            int delay_ms = reconnect_now ? 20 : (had_frames ? 150 : 2000);
+            sleep_interruptible(&ctx, delay_ms);
+        }
+    }
+
+    log_msg("INIT", "Shutting down");
+    portal_close_session(&ctx.portal);
+    kms_close(&ctx.kms);
+    x11_close(&ctx.x11);
+    drop_flatbuf_sock(&ctx);
+    destroy_egl(&ctx.egl);
+    free(ctx.packet);
+    free(ctx.rgba_tmp);
+    pw_deinit();
+
+    if (ctx.ctl_client_fd >= 0) {
+        const char ok[] = "OK\n";
+        (void)send(ctx.ctl_client_fd, ok, sizeof(ok) - 1, MSG_NOSIGNAL);
+        close(ctx.ctl_client_fd);
+    }
+    if (ctx.ctl_fd >= 0) {
+        close(ctx.ctl_fd);
+        unlink(ctl_path);
+    }
+
+    return 0;
+}

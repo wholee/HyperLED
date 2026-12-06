@@ -1,0 +1,51 @@
+diff --git a/www/js/network.js b/www/js/network.js
+index c574b13..ba531f1 100644
+--- a/www/js/network.js
++++ b/www/js/network.js
+@@ -2,7 +2,6 @@ $(document).ready( function() {
+ 	performTranslation();
+ 	
+ 	var conf_editor_net = null;
+-	var conf_editor_json = null;
+ 	var conf_editor_proto = null;
+ 	var conf_editor_fbs = null;
+ 	var conf_editor_bobl = null;
+@@ -15,10 +14,6 @@ $(document).ready( function() {
+ 		$('#conf_cont').append(createOptPanel('<svg data-src="svg/network_services.svg" width="18" height="18" fill="currentColor" class="svg4hyperhdr"></svg>', $.i18n("edt_conf_net_heading_title"), 'editor_container_net', 'btn_submit_net'));
+ 		$('#conf_cont').append(createHelpTable(window.schema.network.properties, $.i18n("edt_conf_net_heading_title")));
+ 
+-		//jsonserver
+-		$('#conf_cont').append(createOptPanel('<svg data-src="svg/network_services.svg" width="18" height="18" fill="currentColor" class="svg4hyperhdr"></svg>', $.i18n("edt_conf_js_heading_title"), 'editor_container_jsonserver', 'btn_submit_jsonserver'));
+-		$('#conf_cont').append(createHelpTable(window.schema.jsonServer.properties, $.i18n("edt_conf_js_heading_title")));
+-
+ 		//flatbufserver
+ 		$('#conf_cont').append(createOptPanel('<svg data-src="svg/network_services.svg" width="18" height="18" fill="currentColor" class="svg4hyperhdr"></svg>', $.i18n("edt_conf_fbs_heading_title"), 'editor_container_fbserver', 'btn_submit_fbserver'));
+ 		$('#conf_cont').append(createHelpTable(window.schema.flatbufServer.properties, $.i18n("edt_conf_fbs_heading_title")));
+@@ -58,19 +53,6 @@ $(document).ready( function() {
+ 		requestWriteConfig(conf_editor_net.getValue());
+ 	});
+ 
+-	//json
+-	conf_editor_json = createJsonEditor('editor_container_jsonserver', {
+-		jsonServer         : window.schema.jsonServer
+-	}, true, true);
+-
+-	conf_editor_json.on('change',function() {
+-		conf_editor_json.validate().length ? $('#btn_submit_jsonserver').attr('disabled', true) : $('#btn_submit_jsonserver').attr('disabled', false);
+-	});
+-
+-	$('#btn_submit_jsonserver').off().on('click',function() {
+-		requestWriteConfig(conf_editor_json.getValue());
+-	});
+-
+ 	//flatbuffer
+ 	conf_editor_fbs = createJsonEditor('editor_container_fbserver', {
+ 		flatbufServer        : window.schema.flatbufServer
+@@ -144,7 +126,6 @@ $(document).ready( function() {
+ 	if(window.showOptHelp)
+ 	{
+ 		createHint("intro", $.i18n('conf_network_net_intro'), "editor_container_net");
+-		createHint("intro", $.i18n('conf_network_json_intro'), "editor_container_jsonserver");
+ 		createHint("intro", $.i18n('conf_network_fbs_intro'), "editor_container_fbserver");
+ 		createHint("intro", $.i18n('conf_network_mqtt_intro'), "editor_container_mqtt");
+ 		createHint("intro", $.i18n('edt_udp_raw_server'), "editor_container_rawUdpServer");

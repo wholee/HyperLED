@@ -1,0 +1,28 @@
+diff --git a/www/content/connection_lost.html b/www/content/connection_lost.html
+index 380ea2f..80197bc 100644
+--- a/www/content/connection_lost.html
++++ b/www/content/connection_lost.html
+@@ -5,6 +5,7 @@
+ 			alt = "Hmmm...lost the connection to HyperHDR"
+ 			style = "width : 90%; height: auto; transition: all 0.1s ease;"
+ 		/>
++		<div style="width: 90%; margin: -10px auto 12px; padding-right: 4%; box-sizing: border-box; text-align: right; font-size: 1.15rem; font-weight: 500; line-height: 1.1; letter-spacing: 0.02em;"><a href="https://github.com/wholee/HyperLED" target="_blank" rel="noopener noreferrer" style="color: inherit;">for HyperLED</a></div>
+ 		<div>
+ 			<h2 data-i18n="info_conlost_label_title">Lost connection to HyperHDR service!</h2>
+ 			<hr />
+diff --git a/www/index.html b/www/index.html
+index 55578e2..bf85ba4 100644
+--- a/www/index.html
++++ b/www/index.html
+@@ -115,6 +115,9 @@
+ 					<li class="nav-item">
+-						<p><a href="http://www.hyperhdr.eu/" class="nav-link brand-link logo-switch rounded-0">
++						<p><span class="nav-link brand-link logo-switch rounded-0">
++						<a href="http://www.hyperhdr.eu/" style="display: block; color: inherit; text-decoration: none;">
+ 						<img id="left_top_hyperhdr_logo" src="/img/hyperhdr/hyperhdrwhitelogo.png" alt="HyperHDR" class="brand-image-xs logo-xl" style="margin-left:-10px;width: 100%; float: none; max-height: none; height: auto; position: static;">
+ 						<img src="/img/hyperhdr/small_menu.png" alt="HyperHDR" class="brand-image-xl logo-xs" style="left:8px;">
+-						</a></p>
++						</a>
++						<span class="logo-xl" style="display: block; position: static; width: 100%; margin-left: -10px; margin-top: -4px; padding-right: 8px; box-sizing: border-box; text-align: right; font-size: 0.78rem; font-weight: 500; line-height: 1.1; letter-spacing: 0.02em;"><a href="https://github.com/wholee/HyperLED" target="_blank" rel="noopener noreferrer" style="color: inherit;">for HyperLED</a></span>
++						</span></p>
+ 					</li>

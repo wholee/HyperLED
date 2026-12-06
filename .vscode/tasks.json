@@ -21,7 +21,7 @@
             "type": "shell",
             "group": "none",
             "detail": "Setup pnpm",
-            "command": "which pnpm && pnpm i",
+            "command": "which pnpm && yes | pnpm i",
             "problemMatcher": []
         },
         //Preliminary "All-in-one" setup task
@@ -34,6 +34,7 @@
                 "pnpmsetup",
                 "updatefrontendlib"
             ],
+            
             "problemMatcher": []
         },
         //Preliminary Deploy Config Setup

@@ -1,0 +1,55 @@
+diff --git a/www/js/ui_utils.js b/www/js/ui_utils.js
+index cc28c27..19f8986 100644
+--- a/www/js/ui_utils.js
++++ b/www/js/ui_utils.js
+@@ -663,49 +663,7 @@ function hexToRgb(hex) {
+  */
+ function showNotification(type, message, title="", addhtml="")
+ {
+-	if(title == "")
+-	{
+-		switch(type)
+-		{
+-			case "info":
+-			title = $.i18n('infoDialog_general_info_title');
+-			break;
+-			case "success":
+-			title = $.i18n('infoDialog_general_success_title');
+-			break;
+-			case "warning":
+-			title = $.i18n('infoDialog_general_warning_title');
+-			break;
+-			case "danger":
+-			title = $.i18n('infoDialog_general_error_title');
+-			break;
+-		}
+-	}
+-	let alertId = 'alert_' + Date.now();
+-	let progressId = 'progress_' + alertId;
+-	let code = `<div id="${alertId}" class="alert alert-dismissible fade show mt-2 pe-1 pb-1 parentAlert" role="alert">
+-		<div class="notIcon hyperhdr-vcenter">
+-			<svg data-src="svg/notification_warning.svg" style="width:2em;padding-bottom: 15px;" fill="currentColor" class="svg4hyperhdr hidden-xs me-0"></svg>
+-		</div><div class="alertProgress alertProgressAnim" style="height:0%;z-index:1;"></div><div class="alertProgress bg-secondary h-100" style="z-index:0;"></div>
+-		<h5><b>${title}</b></h5><hr/>${message}${addhtml}	
+-		<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>					
+-	</div>`;
+-
+-	let targetPlace = document.getElementById("notification-target");
+-	targetPlace.innerHTML += code;
+-	
+-	setTimeout(function(i) {
+-		let target = document.getElementById(i);
+-		if (target!=null)
+-		{
+-			target.classList.add("remove-alert");		
+-			setTimeout(function(j) {
+-				let k = document.getElementById(j);
+-				if (k != null)
+-					k.remove();
+-			}, 500, i);
+-		}
+-	}, 5000, alertId);
++	return;
+ }
+ 
+ 

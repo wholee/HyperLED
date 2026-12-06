@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-CLI_LOCATION="$(pwd)/cli"
+set -euo pipefail
+
+CLI_LOCATION="$(pwd)/.vscode/cli"
+TMP_DIR="/tmp/decky-$(id -u)"
+
 echo "Building plugin in $(pwd)"
-printf "Please input sudo password to proceed.\n"
 
-# read -s sudopass
-
-# printf "\n"
-
-echo $sudopass | sudo -E $CLI_LOCATION/decky plugin build $(pwd)
+if docker info >/dev/null 2>&1; then
+    "$CLI_LOCATION/decky" plugin build -t "$TMP_DIR" "$(pwd)"
+else
+    printf "Docker is not accessible as %s; requesting sudo.\n" "$(whoami)"
+    sudo -E "$CLI_LOCATION/decky" plugin build "$(pwd)"
+    sudo chown -R "$(id -u):$(id -g)" "$(pwd)"
+fi

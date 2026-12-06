@@ -1,0 +1,16 @@
+diff --git a/www/js/light_source.js b/www/js/light_source.js
+index 456ebbc..907371a 100644
+--- a/www/js/light_source.js
++++ b/www/js/light_source.js
+@@ -906,11 +906,6 @@ $(document).ready(function()
+ 			$(`input[name='root[specificOptions][${targetControl}]']`)[0].parentElement.appendChild(selectorControl[0]);			
+ 		}
+ 
+-		if (["wled", "hyperk", "ddp"].includes(ledType))
+-		{
+-			createHintH('callout-warning', $.i18n('about_hyperk'), 'btn_wiz_holder');
+-		}
+-
+ 		if (ledType == "ws2812spi" || ledType == "ws281x" || ledType == "sk6812spi") {
+ 			createHintH('callout-warning', $.i18n('edt_rpi_ws281x_driver'), 'btn_wiz_holder');
+ 		}

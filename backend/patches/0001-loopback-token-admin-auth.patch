@@ -1,0 +1,15 @@
+diff --git a/sources/api/HyperAPI.cpp b/sources/api/HyperAPI.cpp
+index de1cc6b..aa0dc3c 100644
+--- a/sources/api/HyperAPI.cpp
++++ b/sources/api/HyperAPI.cpp
+@@ -1654,6 +1654,10 @@ void HyperAPI::handleAuthorizeCommand(const QJsonObject& message, const QString&
+ 			{
+ 				if (BaseAPI::isTokenAuthorized(token))
+ 				{
++					if (QHostAddress(_peerAddress).isLoopback())
++					{
++						_adminAuthorized = true;
++					}
+ 					sendSuccessReply(command + "-" + subc, tan);
+ 				}
+ 				else

@@ -1,0 +1,323 @@
+/*
+ * bridge.h - Low-overhead screen-capture bridge to HyperHDR/Hyperion.
+ *
+ * Architecture & Data Flow
+ * ========================
+ * This daemon captures the active SteamOS display (both Game Mode and Desktop
+ * Mode), downscales each frame to a small RGB24 image (default 128x72), wraps
+ * it in a pre-built HyperHDR FlatBuffers Request->Image->RawImage packet, and
+ * streams it over TCP or a local Unix domain socket.
+ *
+ *   [Capture Source] ---> [GPU EGL/GLES2 or CPU Downscale] ---> [88B FlatBuf
+ *      |                   to out_w x out_h RGB24                Header + RGB24]
+ *      |                                                               |
+ *      +--- Priority 1: Gamescope PipeWire (Game Mode, DMA-BUF/SHM)    v
+ *      +--- Priority 2: DRM/KMS scanout FB2 (silent Desktop Mode)   [TCP / UNIX]
+ *      +--- Priority 3: X11 XShm / XGetImage (Xorg Desktop Mode)       |
+ *      +--- Priority 4: xdg-desktop-portal ScreenCast (Wayland)        v
+ *                                                                 [HyperHDR]
+ *
+ * Capture Source Selection & Automatic Switching
+ * ----------------------------------------------
+ * The outer loop in main() connects to the PipeWire core, watches the registry
+ * for the "gamescope" video node, and arms a desktop probe timer once the
+ * initial registry sync finishes without finding Gamescope:
+ *   1. Gamescope (CAPTURE_GAMESCOPE): Always preferred. While in KMS or X11
+ *      capture, the PipeWire registry remains attached so Gamescope appearing
+ *      immediately triggers a switch back. In Portal capture, the 1 Hz
+ *      keepalive timer polls for the gamescope-0 socket to switch back.
+ *   2. DRM/KMS (CAPTURE_KMS): Zero-copy scanout capture via /dev/dri/card*
+ *      and drmModeGetFB2 -> PRIME DMA-BUF -> EGL. Silent (no consent dialog)
+ *      but requires CAP_SYS_ADMIN / DRM permissions to export FB2 handles.
+ *   3. X11 (CAPTURE_X11): Captures the Xorg root window via MIT-SHM with
+ *      XGetImage fallback. Explicitly rejects XWayland so Wayland desktops
+ *      fall through to Portal.
+ *   4. Wayland Portal (CAPTURE_PORTAL): Uses org.freedesktop.portal.ScreenCast
+ *      over sd-bus (with a persisted restore token to avoid repeat dialogs)
+ *      to obtain a PipeWire remote FD and node ID.
+ *
+ * Control Plane (IPC)
+ * -------------------
+ * A local Unix domain socket (default $XDG_RUNTIME_DIR/hyperled-bridge.sock)
+ * enforces single-instance operation and accepts line-based commands:
+ *   - STATUS: reports connection, pause state, target, and active capture source.
+ *   - PAUSE:  stops transmitting and closes the FlatBuffers socket while keeping
+ *             the PipeWire stream attached (avoids Gamescope reconnect churn).
+ *   - RESUME [host port w h fps unix_sock ...]: hot-reloads configuration and
+ *             resumes streaming (reconnecting the stream only if required).
+ *   - QUIT / STOP: triggers graceful shutdown and replies "OK" only after cleanup.
+ * Running this binary with -S, -P, -R, or -q acts as a thin IPC client.
+ */
+
+#ifndef HYPERLED_BRIDGE_H
+#define HYPERLED_BRIDGE_H
+
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/un.h>
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
+
+#include <X11/Xlib.h>
+#include <X11/extensions/XShm.h>
+#include <systemd/sd-bus.h>
+
+#include <pipewire/pipewire.h>
+#include <spa/param/video/format-utils.h>
+
+struct addrinfo;
+
+#define DEFAULT_HOST "127.0.0.1"
+#define DEFAULT_PORT 19400
+#define DEFAULT_W 128
+#define DEFAULT_H 72
+#define DEFAULT_FPS 30
+#define DEFAULT_APPID UINT64_C(0)
+#define DEFAULT_STARTUP_TIMEOUT_MS 2000
+#define DEFAULT_RUNTIME_TIMEOUT_MS 500
+#define DEFAULT_SOCK_NAME "hyperled-bridge.sock"
+
+/*
+ * Surfaceless EGL platform token (EGL_MESA_platform_surfaceless) allowing an
+ * offscreen GLES2 context without any X11 or Wayland windowing surface.
+ */
+#ifndef EGL_PLATFORM_SURFACELESS_MESA
+#define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
+#endif
+
+/*
+ * Gamescope-specific PipeWire/SPA video format property ID.
+ * When negotiated with value > 0, Gamescope streams only the focused game
+ * surface (excluding Steam UI / Quick Access overlay). Omitting it (focus_appid
+ * == 0) captures the full composited output including overlays.
+ */
+#ifndef SPA_FORMAT_VIDEO_gamescope_focus_appid
+#define SPA_FORMAT_VIDEO_gamescope_focus_appid 0x70001
+#endif
+
+/* CLI operating mode: run as daemon (CTL_RUN) or send a one-shot IPC command. */
+enum ctl_mode {
+    CTL_RUN = 0,
+    CTL_QUIT,
+    CTL_STATUS,
+    CTL_PAUSE,
+    CTL_RESUME,
+};
+
+/* Active or pending screen capture backend. */
+enum capture_source {
+    CAPTURE_NONE = 0,
+    CAPTURE_GAMESCOPE,
+    CAPTURE_KMS,
+    CAPTURE_X11,
+    CAPTURE_PORTAL,
+};
+
+/* State for silent DRM/KMS scanout framebuffer capture (/dev/dri/card*). */
+struct kms_ctx {
+    int fd;
+    uint32_t crtc_id;       /* Currently tracked active CRTC */
+    uint32_t last_w;        /* Last logged scanout geometry/format for change detection */
+    uint32_t last_h;
+    uint32_t last_fourcc;
+    uint64_t last_mod;
+    int consecutive_misses; /* Consecutive failed grabs; triggers source re-probe at 90 */
+    char card_path[64];
+};
+
+/* State for X11 root-window capture (MIT-SHM fast path + XGetImage fallback). */
+struct x11_ctx {
+    Display *dpy;
+    int screen;
+    Window root;
+    int width;
+    int height;
+    int use_shm;
+    XShmSegmentInfo shm_info;
+    XImage *shm_img;
+    int shm_attached;       /* Non-zero once XShmAttach succeeded on the X server */
+    int io_broken;          /* Set if X11 IO error / disconnect occurred (skip Xlib calls) */
+    char display_name[64];
+};
+
+/* State for an active xdg-desktop-portal ScreenCast D-Bus session. */
+struct portal_ctx {
+    sd_bus *bus;
+    char session_handle[256]; /* D-Bus object path closed on teardown */
+    uint32_t node_id;         /* PipeWire video node ID returned by ScreenCast.Start */
+    int pw_fd;                /* PipeWire remote FD from OpenPipeWireRemote (-1 once handed off) */
+};
+
+/*
+ * Surfaceless EGL + GLES2 state used for zero-copy DMA-BUF downscaling.
+ * Incoming DMA-BUFs (from PipeWire or DRM/KMS PRIME export) are imported as
+ * EGLImageKHR, bound to ext_tex (GL_TEXTURE_EXTERNAL_OES), drawn as a
+ * fullscreen quad into fbo/fbo_tex (out_w x out_h RGBA), and read back via
+ * glReadPixels.
+ */
+struct egl_ctx {
+    int ready;
+    EGLDisplay dpy;
+    EGLContext ctx;
+    GLuint prog;
+    GLuint fbo;
+    GLuint fbo_tex;
+    GLuint ext_tex;
+    PFNEGLCREATEIMAGEKHRPROC create_image;
+    PFNEGLDESTROYIMAGEKHRPROC destroy_image;
+    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target_tex2d;
+#ifdef EGL_EXT_image_dma_buf_import_modifiers
+    PFNEGLQUERYDMABUFMODIFIERSEXTPROC query_dmabuf_modifiers;
+#endif
+};
+
+/* Central daemon context shared across PipeWire, timers, EGL, and IPC callbacks. */
+struct bridge_ctx {
+    struct pw_main_loop *loop;
+    struct pw_core *core;
+    struct pw_registry *registry;
+    struct pw_stream *stream;
+    struct spa_hook core_listener;
+    struct spa_hook registry_listener;
+    struct spa_hook stream_listener;
+    struct spa_video_info_raw format;
+    struct egl_ctx egl;
+    struct kms_ctx kms;
+    struct x11_ctx x11;
+    struct portal_ctx portal;
+    struct spa_source *kms_timer;           /* Periodic grab timer during CAPTURE_KMS */
+    struct spa_source *x11_timer;           /* Periodic grab timer during CAPTURE_X11 */
+    struct spa_source *desktop_probe_timer; /* Probes KMS/X11/Portal while Gamescope is absent */
+    enum capture_source active_source;
+    enum capture_source pending_source;     /* Chosen by on_desktop_probe_timer to start after discovery */
+    int desktop_capture;                    /* 1 = allow Desktop Mode fallback (-D disables) */
+    int portal_capture;                     /* 1 = allow Wayland ScreenCast portal (-N disables) */
+    int portal_declined;                    /* Suppresses repeat portal prompts after user cancels */
+    uint32_t portal_token_seq;              /* Monotonic suffix for unique D-Bus request handles */
+    char host[256];
+    char unix_sock[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    int port;
+    int startup_connect_timeout_ms;
+    int runtime_connect_timeout_ms;
+    int32_t out_w;
+    int32_t out_h;
+    int fps;
+    uint64_t focus_appid;                   /* 0 = Gamescope composite; >0 = game-only capture */
+    int verbose;
+    int paused;
+    int waiting_for_node;                   /* True after initial PW sync found no Gamescope node */
+    int core_error;                         /* Fatal PipeWire core error; forces full reconnect */
+    int reconnect_stream;                   /* Set by RESUME when stream params/source must reset */
+    int draining_stream;                    /* True during quiesce_and_disconnect_stream() */
+    int drain_sync_seq;
+    int drain_sync_done;
+    uint64_t min_interval_ns;               /* Effective minimum ns between sent frames (0 = uncapped) */
+    uint64_t next_frame_ns;                 /* Monotonic deadline for next accepted PipeWire frame */
+    uint64_t last_stats_ns;
+    uint64_t last_err_ns;                   /* Rate-limits repetitive error logs to once per 5s */
+    uint64_t last_tx_ns;                    /* Last FlatBuffers send (used for 1s keepalive) */
+    uint64_t last_frame_ns;
+    uint64_t capture_inactive_since_ns;     /* Tracks 3s grace period before releasing FlatBuf conn */
+    uint64_t last_reconnect_ns;             /* Enforces 2s backoff between FlatBuf reconnect attempts */
+    uint64_t connect_start_ns;              /* Start time of in-flight non-blocking TCP connect */
+    uint64_t stat_rx;
+    uint64_t stat_skipped;
+    uint64_t stat_ok;
+    uint64_t stat_fail;
+    uint64_t stat_sent;
+    uint64_t stat_keepalive;
+    uint64_t stat_replies;
+    int logged_first_buf;
+    int logged_first_tx;
+    int has_valid_frame;                    /* True once ctx->packet holds a real captured RGB24 frame */
+    size_t packet_size;                     /* 88-byte FlatBuffers header + (out_w * out_h * 3) */
+    uint8_t *packet;                        /* Reusable TX buffer; RGB24 pixels start at packet + 88 */
+    uint8_t *rgba_tmp;                      /* Staging buffer for GL_RGBA glReadPixels() readback */
+    uint32_t target_id;                     /* PipeWire registry ID of the "gamescope" node */
+    int sync_seq;                           /* Initial pw_core_sync() sequence number */
+    int has_format;                         /* True once on_param_changed() parsed a final format */
+    int fixating_mod;                       /* Guards against infinite DRM modifier negotiation loops */
+    int sock;                               /* Connected FlatBuffers TCP or UNIX socket (-1 if closed) */
+    int sock_connecting;                    /* Non-blocking TCP socket awaiting POLLOUT (-1 if idle) */
+    struct addrinfo *connect_res;           /* Remaining getaddrinfo() list for async TCP reconnect */
+    struct addrinfo *connect_rp;            /* Cursor into connect_res */
+    int ctl_fd;                             /* Listening AF_UNIX control socket */
+    int ctl_client_fd;                      /* Held QUIT client FD; receives "OK\n" after full cleanup */
+};
+
+/* Global shutdown flag (defined in main.c) */
+extern volatile sig_atomic_t running;
+
+/* Core utilities & session probes (main.c) */
+uint64_t now_monotonic_ns(void);
+int should_log_err(struct bridge_ctx *ctx, uint64_t now);
+void log_msg(const char *level, const char *fmt, ...);
+const char *capture_source_str(enum capture_source src);
+int unix_socket_listening(const char *path);
+int gamescope_socket_exists(void);
+int wayland_desktop_socket_exists(void);
+
+/* Control socket IPC & runtime configuration (ctl.c) */
+void resolve_ctl_path(const char *override, char *buf, size_t len);
+int create_ctl_socket(const char *path);
+int send_ctl_command(const char *path, const char *cmd_str, const char *ok_log);
+void accept_ctl_command(struct bridge_ctx *ctx);
+void on_ctl_io(void *data, int fd, uint32_t mask);
+void sleep_interruptible(struct bridge_ctx *ctx, int timeout_ms);
+
+/* EGL/GLES2 DMA-BUF & CPU downscaling (egl.c) */
+const char *spa_video_fmt_str(enum spa_video_format fmt);
+int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h);
+void destroy_egl(struct egl_ctx *e);
+int resize_egl_fbo(struct egl_ctx *e, int32_t out_w, int32_t out_h);
+uint32_t spa_format_to_drm_fourcc(enum spa_video_format fmt);
+int egl_supports_dmabuf_modifier(const struct egl_ctx *e, uint32_t fourcc, uint64_t mod);
+int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now);
+void downscale_cpu_to_rgb24(const uint8_t *src, uint32_t src_w, uint32_t src_h,
+                            int32_t stride, int is_bgr,
+                            uint8_t *dst, int32_t out_w, int32_t out_h);
+
+/* FlatBuffers framing, transport & keepalive (flatbuf.c) */
+void init_flatbuf_header(uint8_t *buf, int32_t width, int32_t height, uint32_t data_len);
+void configure_connected_tcp_sock(int fd, int timeout_ms);
+int connect_flatbuf_startup(const struct bridge_ctx *ctx);
+int check_flatbuf_rx(struct bridge_ctx *ctx);
+int send_all(int fd, const uint8_t *buf, size_t len);
+void drop_flatbuf_sock(struct bridge_ctx *ctx);
+void log_first_tx_frame(struct bridge_ctx *ctx);
+void maybe_log_stats(struct bridge_ctx *ctx, uint64_t now);
+void ensure_flatbuf_connected(struct bridge_ctx *ctx, uint64_t now);
+void process_keepalive_tick(struct bridge_ctx *ctx, uint64_t now);
+void on_keepalive_timer(void *data, uint64_t expirations);
+
+/* DRM/KMS capture backend (capture_kms.c) */
+void kms_close(struct kms_ctx *k);
+int kms_open(struct kms_ctx *k);
+int kms_probe_available(const struct bridge_ctx *ctx);
+void kms_update_timer_interval(struct bridge_ctx *ctx);
+void on_kms_frame_timer(void *data, uint64_t expirations);
+
+/* X11 capture backend (capture_x11.c) */
+int x11_probe_available(void);
+void x11_close(struct x11_ctx *x);
+int x11_open(struct x11_ctx *x);
+void x11_update_timer_interval(struct bridge_ctx *ctx);
+void on_x11_frame_timer(void *data, uint64_t expirations);
+
+/* Wayland xdg-desktop-portal ScreenCast backend (capture_portal.c) */
+void portal_close_session(struct portal_ctx *p);
+int portal_probe_available(void);
+int portal_start_session(struct bridge_ctx *ctx);
+
+/* PipeWire registry, core & stream backend (capture_pw.c) */
+extern const struct pw_registry_events registry_events;
+extern const struct pw_core_events core_events;
+void update_effective_min_interval(struct bridge_ctx *ctx, int log_clamp);
+void run_pipewire_stream(struct bridge_ctx *ctx, struct pw_loop *pw_loop,
+                         uint32_t node_id, uint64_t appid);
+
+#endif /* HYPERLED_BRIDGE_H */

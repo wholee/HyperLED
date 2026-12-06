@@ -1,0 +1,51 @@
+diff --git a/www/js/network.js b/www/js/network.js
+index 3bcc028..a8c2a1d 100644
+--- a/www/js/network.js
++++ b/www/js/network.js
+@@ -5,7 +5,6 @@ $(document).ready( function() {
+ 	var conf_editor_fbs = null;
+ 	var conf_editor_bobl = null;
+ 	var conf_editor_forw = null;
+-	var conf_editor_rawUdp = null;
+ 	var conf_editor_mqtt = null;
+ 	
+ 	{
+@@ -19,9 +18,6 @@ $(document).ready( function() {
+ 
+ 		$('#conf_cont').append(createOptPanel('<svg data-src="svg/network_services.svg" width="18" height="18" fill="currentColor" class="svg4hyperhdr"></svg>', $.i18n("edt_conf_mqtt_heading_title"), 'editor_container_mqtt', 'btn_submit_mqtt'));
+ 		$('#conf_cont').append(createHelpTable(window.schema.mqtt.properties, $.i18n("edt_conf_mqtt_heading_title")));
+-
+-		$('#conf_cont').append(createOptPanel('<svg data-src="svg/network_services.svg" width="18" height="18" fill="currentColor" class="svg4hyperhdr"></svg>', $.i18n("general_comp_RAWUDPSERVER"), 'editor_container_rawUdpServer', 'btn_submit_rawUdpServer'));
+-		$('#conf_cont').append(createHelpTable(window.schema.rawUdpServer.properties, $.i18n("general_comp_RAWUDPSERVER")));
+ 			
+ 		//forwarder
+ 			$('#conf_cont').append(createOptPanel('<svg data-src="svg/network_services.svg" width="18" height="18" fill="currentColor" class="svg4hyperhdr"></svg>', $.i18n("edt_conf_fw_heading_title"), 'editor_container_forwarder', 'btn_submit_forwarder'));
+@@ -70,20 +66,6 @@ $(document).ready( function() {
+ 	$('#btn_submit_mqtt').off().on('click',function() {
+ 		requestWriteConfig(conf_editor_mqtt.getValue());
+ 	});
+-
+-	conf_editor_rawUdp = createJsonEditor('editor_container_rawUdpServer', {
+-		rawUdpServer     : window.schema.rawUdpServer
+-	}, true, true);
+-
+-	conf_editor_rawUdp.on('change',function() {
+-		conf_editor_rawUdp.validate().length ? $('#btn_submit_rawUdpServer').attr('disabled', true) : $('#btn_submit_rawUdpServer').attr('disabled', false);
+-	});
+-
+-	$('#btn_submit_rawUdpServer').off().on('click',function() {
+-		requestWriteConfig(conf_editor_rawUdp.getValue());
+-	});
+-
+-	document.getElementById('editor_container_rawUdpServer').parentElement.firstElementChild.classList.add('is-instance');
+ 		
+ 		//forwarder
+ 		conf_editor_forw = createJsonEditor('editor_container_forwarder', {
+@@ -104,7 +86,6 @@ $(document).ready( function() {
+ 		createHint("intro", $.i18n('conf_network_net_intro'), "editor_container_net");
+ 		createHint("intro", $.i18n('conf_network_fbs_intro'), "editor_container_fbserver");
+ 		createHint("intro", $.i18n('conf_network_mqtt_intro'), "editor_container_mqtt");
+-		createHint("intro", $.i18n('edt_udp_raw_server'), "editor_container_rawUdpServer");
+ 		createHint("intro", $.i18n('conf_network_forw_intro'), "editor_container_forwarder");
+ 		createHint("intro", $.i18n('conf_network_tok_intro'), "tok_desc_cont");
+ 	}

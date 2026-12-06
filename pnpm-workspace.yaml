@@ -1,0 +1,10 @@
+packages:
+  - '.'
+
+minimumReleaseAgeExclude:
+  - '@decky/*'
+
+peerDependencyRules:
+  ignoreMissing:
+    - react
+    - react-dom

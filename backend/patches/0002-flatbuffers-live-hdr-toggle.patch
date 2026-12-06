@@ -1,0 +1,13 @@
+diff --git a/sources/flatbuffers/server/FlatBuffersServer.cpp b/sources/flatbuffers/server/FlatBuffersServer.cpp
+index c6e9c0c..aed8c8a 100644
+--- a/sources/flatbuffers/server/FlatBuffersServer.cpp
++++ b/sources/flatbuffers/server/FlatBuffersServer.cpp
+@@ -87,7 +87,7 @@ void FlatBuffersServer::signalRequestSourceHandler(hyperhdr::Components componen
+ 	{
+ 		if (instanceIndex < 0)
+ 		{
+-			_hdrToneMappingEnabled = (listen) ? _flatbufferToneMappingMode : 0;
++			_hdrToneMappingEnabled = (listen) ? ((_flatbufferToneMappingMode != 0) ? _flatbufferToneMappingMode : 1) : 0;
+ 
+ 			Info(_log, "Tone mapping: {:d}", _hdrToneMappingEnabled);
+ 

@@ -1,0 +1,14 @@
+diff --git a/www/index.html b/www/index.html
+index 7fbf445..f22bf91 100644
+--- a/www/index.html
++++ b/www/index.html
+@@ -161,9 +161,6 @@
+ 					<li class="nav-item">
+ 						<a href="#grabber" class="nav-link system-link" id="grabber_capturing_menu_item"><svg data-src="svg/capturing.svg" fill="currentColor" class="svg4hyperhdr leftmenu"></svg><p data-i18n="main_menu_grabber_conf_token">Capturing Hardware</p></a>
+ 					</li>
+-					<li class="nav-item">											
+-						<a href="#effects" class="nav-link system-link"><svg data-src="svg/effects.svg" fill="currentColor" class="svg4hyperhdr leftmenu"></svg><p data-i18n="main_menu_effect_conf_token">Effects</p></a>
+-					</li>
+ 					<li class="nav-item">																	
+ 						<a href="#processing" class="nav-link system-link"><svg data-src="svg/image_processing.svg" fill="currentColor" class="svg4hyperhdr leftmenu"></svg><p data-i18n="main_menu_colors_conf_token">Image Processing</p></a>
+ 					</li>					

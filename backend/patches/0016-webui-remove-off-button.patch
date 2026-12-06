@@ -1,0 +1,16 @@
+diff --git a/www/index.html b/www/index.html
+index eecda30..609ee25 100644
+--- a/www/index.html
++++ b/www/index.html
+@@ -140,11 +140,6 @@
+ 										<svg aria-hidden="true" data-src="svg/television.svg" fill="currentColor" class="svg4hyperhdr leftmenu top-left-menu"></svg>
+ 									</a>
+ 								</div>
+-								<div class="col bottom-menu ps-0 pe-0">
+-									<a id="btn_lock_ui">
+-										<svg aria-hidden="true" data-src="svg/logout.svg" fill="currentColor" class="svg4hyperhdr leftmenu top-left-menu"></svg>
+-									</a>
+-								</div>
+ 							</div>
+ 						</div>
+ 					</li>

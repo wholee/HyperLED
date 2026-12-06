@@ -1,0 +1,634 @@
+/**
+ * "Settings" tab inside `HyperledSettingsModal`.
+ *
+ * Manages plugin-wide configuration that is not scoped to a single game profile:
+ * - **Capture Preferences**: Steam overlay exclusion, root-only Desktop Mode
+ *   capture, optional Always Send Bridge Data, and global Capture Resolution
+ *   (hidden here when per-profile capture resolution is enabled).
+ * - **HyperHDR Build**: Switches between the integrated custom HyperHDR build
+ *   (live settings updates) and the upstream normal build.
+ * - **Startup Effect**: Global HyperHDR foreground boot animation, saved with
+ *   its own 2-second debounce and unmount flush.
+ * - **Logging & Updates**: Debug logging toggle and GitHub release updater with
+ *   multi-fallback Decky Loader restart confirmation.
+ */
+import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { ConfirmModal, DialogButton, Field, PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
+import { toaster } from "@decky/api";
+import { FaCheckCircle, FaDownload, FaExclamationCircle, FaSyncAlt } from "react-icons/fa";
+import { applyUpdate, checkForUpdates, formatLastChecked, getDesktopCaptureInfo, getStartupEffect, getUpdateStatus, restartDecky, saveStartupEffect } from "../../api";
+import { setStatusBanner } from "../StatusBanner";
+import { HyperledDropdown } from "../common/Controls";
+import { CaptureResolutionField } from "../editor/CaptureControls";
+import { EffectConfigSection } from "../editor/EffectConfigSection";
+import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG, HYPERHDR_BUILD_OPTIONS } from "../../constants";
+import { useAvailableEffects, usePluginConfigDraft } from "../../hooks/usePluginState";
+import { ApplyUpdateResult, EffectValue, HyperhdrBuild, HyperhdrForegroundEffectConfig, UpdateStatus } from "../../types";
+import { getErrorMessage, normalizeForegroundEffectConfig } from "../../utils/normalize";
+import { resolveModalTarget } from "../../utils/steamUi";
+
+/**
+ * Tab content for global plugin preferences, HyperHDR build selection, startup
+ * effect configuration, and in-place GitHub updates.
+ */
+export function SettingsTabContent({
+  onCloseModal,
+  perProfileCaptureResolution,
+  showAlwaysSendBridgeData,
+  onHyperhdrBuildChange,
+}: {
+  onCloseModal?: () => void;
+  perProfileCaptureResolution: boolean;
+  showAlwaysSendBridgeData: boolean;
+  onHyperhdrBuildChange?: (build: HyperhdrBuild) => void;
+}) {
+  const { draft, draftRef, updateDraft, commitDraft } = usePluginConfigDraft();
+  const effectOptions = useAvailableEffects();
+  const [foregroundEffectCfg, setForegroundEffectCfg] =
+    useState<HyperhdrForegroundEffectConfig>(DEFAULT_FOREGROUND_EFFECT_CFG);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [isRootPlugin, setIsRootPlugin] = useState(false);
+  const [updateFeedback, setUpdateFeedback] = useState<{
+    text: string;
+    isError: boolean;
+  } | null>(null);
+
+  // Debounced auto-save refs for HyperHDR's global Startup Effect (separate from
+  // `usePluginConfigDraft` because startup effect lives in HyperHDR's config).
+  // `prevFgForRpcRef` keeps the last persisted config so `saveStartupEffect`
+  // can pass both next & previous values for backend diffing.
+  const fgInitializedRef = useRef(false);
+  const fgMountedRef = useRef(true);
+  const fgDirtyRef = useRef(false);
+  const fgDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fgLatestRef = useRef<HyperhdrForegroundEffectConfig>(
+    DEFAULT_FOREGROUND_EFFECT_CFG
+  );
+  const prevFgForRpcRef = useRef<HyperhdrForegroundEffectConfig | undefined>(
+    undefined
+  );
+  const lastSavedFgRef = useRef<string>("");
+
+  /** Persists pending Startup Effect edits to HyperHDR and updates the status banner. */
+  const commitForegroundEffect = useCallback(async (isUnmounting = false) => {
+    if (fgDebounceTimerRef.current) {
+      clearTimeout(fgDebounceTimerRef.current);
+      fgDebounceTimerRef.current = null;
+    }
+    if (!fgInitializedRef.current || !fgDirtyRef.current) return;
+    fgDirtyRef.current = false;
+
+    const nextFg = fgLatestRef.current;
+    const serialized = JSON.stringify(nextFg);
+    if (serialized === lastSavedFgRef.current) return;
+
+    const prevFg = prevFgForRpcRef.current;
+    try {
+      const msg = await saveStartupEffect(nextFg, prevFg);
+      lastSavedFgRef.current = serialized;
+      prevFgForRpcRef.current = { ...nextFg };
+      if (!isUnmounting && fgMountedRef.current) {
+        setStatusBanner({
+          text: msg || "Applied Startup Effect settings",
+          isError: false,
+        });
+      }
+    } catch (e: unknown) {
+      if (!isUnmounting && fgMountedRef.current) {
+        setStatusBanner({
+          text: `Apply failed: ${getErrorMessage(e)}`,
+          isError: true,
+        });
+      }
+    }
+  }, []);
+
+  const scheduleFgCommit = useCallback(() => {
+    if (!fgInitializedRef.current) return;
+    fgDirtyRef.current = true;
+    if (fgDebounceTimerRef.current) {
+      clearTimeout(fgDebounceTimerRef.current);
+    }
+    fgDebounceTimerRef.current = setTimeout(() => {
+      fgDebounceTimerRef.current = null;
+      void commitForegroundEffect(false);
+    }, AUTO_APPLY_DEBOUNCE_MS);
+  }, [commitForegroundEffect]);
+
+  useEffect(() => {
+    fgMountedRef.current = true;
+    let cancelled = false;
+
+    void getUpdateStatus()
+      .then((st) => {
+        if (!cancelled && fgMountedRef.current) {
+          setUpdateStatus(st);
+        }
+      })
+      .catch(() => {
+        // Ignore initial update status load errors
+      });
+
+    void getDesktopCaptureInfo()
+      .then((info) => {
+        if (!cancelled && fgMountedRef.current) {
+          setIsRootPlugin(Boolean(info?.is_root));
+        }
+      })
+      .catch(() => {
+        // Ignore initial desktop capture capability check errors
+      });
+
+    void getStartupEffect()
+      .then((data) => {
+        if (cancelled || !fgMountedRef.current) return;
+        const normFg = normalizeForegroundEffectConfig(data);
+        fgLatestRef.current = normFg;
+        lastSavedFgRef.current = JSON.stringify(normFg);
+        prevFgForRpcRef.current = { ...normFg };
+        setForegroundEffectCfg(normFg);
+        fgInitializedRef.current = true;
+      })
+      .catch((e: unknown) => {
+        if (!cancelled && fgMountedRef.current) {
+          setStatusBanner({
+            text: `Failed to load Startup Effect: ${getErrorMessage(e)}`,
+            isError: true,
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      fgMountedRef.current = false;
+      if (fgDebounceTimerRef.current) {
+        clearTimeout(fgDebounceTimerRef.current);
+        fgDebounceTimerRef.current = null;
+      }
+      if (fgDirtyRef.current) {
+        void commitForegroundEffect(true);
+      }
+    };
+  }, [commitForegroundEffect]);
+
+  const handleForegroundEffectChange = (next: EffectValue) => {
+    if (!fgInitializedRef.current) return;
+    const prevEnabled = fgLatestRef.current.enable;
+    const updated: HyperhdrForegroundEffectConfig = {
+      ...fgLatestRef.current,
+      ...next,
+      duration_ms: next.duration_ms ?? fgLatestRef.current.duration_ms,
+    };
+    fgLatestRef.current = updated;
+    setForegroundEffectCfg(updated);
+
+    if (prevEnabled !== updated.enable) {
+      fgDirtyRef.current = true;
+      void commitForegroundEffect(false);
+    } else {
+      scheduleFgCommit();
+    }
+  };
+
+  const handleManualUpdateCheck = async () => {
+    if (checkingUpdate || applyingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateFeedback(null);
+    try {
+      const res = await checkForUpdates(true);
+      const refreshed = await getUpdateStatus().catch(() => null);
+      if (fgMountedRef.current) {
+        if (refreshed) {
+          setUpdateStatus(refreshed);
+        }
+        setUpdateFeedback({
+          text: res.message,
+          isError: !res.success,
+        });
+      }
+    } catch (e: unknown) {
+      if (fgMountedRef.current) {
+        setUpdateFeedback({
+          text: `Update check failed: ${getErrorMessage(e)}`,
+          isError: true,
+        });
+      }
+    } finally {
+      if (fgMountedRef.current) {
+        setCheckingUpdate(false);
+      }
+    }
+  };
+
+  /**
+   * Requests a Decky Loader restart using a 3-tier fallback chain to stay
+   * compatible across Decky Loader versions:
+   * 1. `window.DeckyBackend.call("updater/do_restart")` (newer Decky frontend API)
+   * 2. `window.DeckyPluginLoader.callServerMethod("do_restart")` (legacy bridge)
+   * 3. `restartDecky()` (HyperLED backend RPC fallback)
+   */
+  const requestDeckyRestart = async (): Promise<ApplyUpdateResult> => {
+    const win = window as unknown as {
+      DeckyBackend?: { call?: (route: string, ...args: unknown[]) => Promise<unknown> };
+      DeckyPluginLoader?: {
+        callServerMethod?: (method: string, args?: Record<string, unknown>) => Promise<unknown>;
+      };
+    };
+
+    try {
+      if (typeof win.DeckyBackend?.call === "function") {
+        await win.DeckyBackend.call("updater/do_restart");
+        return {
+          success: true,
+          restarting: true,
+          message: "Restarting Decky Loader...",
+        };
+      }
+    } catch {
+      // Fall through to alternative restart methods
+    }
+
+    try {
+      if (typeof win.DeckyPluginLoader?.callServerMethod === "function") {
+        const result = (await win.DeckyPluginLoader.callServerMethod(
+          "do_restart",
+          {}
+        )) as { success?: boolean } | undefined;
+        if (!result || result.success !== false) {
+          return {
+            success: true,
+            restarting: true,
+            message: "Restarting Decky Loader...",
+          };
+        }
+      }
+    } catch {
+      // Fall through to backend restart
+    }
+
+    try {
+      return await restartDecky();
+    } catch (e: unknown) {
+      return {
+        success: false,
+        restarting: false,
+        message: `Failed to restart Decky Loader: ${getErrorMessage(e)}`,
+      };
+    }
+  };
+
+  /**
+   * Downloads and installs the latest GitHub release via the backend, refreshes
+   * update status, and prompts the user with a `ConfirmModal` to restart Decky
+   * Loader so the newly installed plugin bundle takes effect.
+   */
+  const handleApplyUpdate = async () => {
+    if (applyingUpdate || checkingUpdate) return;
+    setApplyingUpdate(true);
+    setUpdateFeedback({
+      text: "Downloading and installing update from GitHub...",
+      isError: false,
+    });
+    try {
+      const res = await applyUpdate();
+      if (!fgMountedRef.current) return;
+      setUpdateFeedback({
+        text: res.message,
+        isError: !res.success,
+      });
+      if (res.success) {
+        const refreshed = await getUpdateStatus().catch(() => null);
+        if (fgMountedRef.current && refreshed) {
+          setUpdateStatus(refreshed);
+        }
+        const versionLabel = res.version ? `v${res.version}` : "the latest version";
+        const { browserWindow } = resolveModalTarget();
+        const confirmElement = (
+          <ConfirmModal
+            strTitle="Restart Decky Loader?"
+            strDescription={`HyperLED has been updated to ${versionLabel}. Would you like to restart Decky Loader now to finish applying the update?`}
+            strOKButtonText="Yes"
+            strCancelButtonText="No"
+            onOK={() => {
+              void (async () => {
+                const restartRes = await requestDeckyRestart();
+                if (fgMountedRef.current) {
+                  setUpdateFeedback({
+                    text: restartRes.message,
+                    isError: !restartRes.success,
+                  });
+                }
+                try {
+                  toaster.toast({
+                    title: restartRes.restarting ? "Restarting Decky Loader" : "HyperLED Updated",
+                    body: restartRes.message,
+                    icon: restartRes.success ? <FaCheckCircle /> : <FaExclamationCircle />,
+                    duration: 5000,
+                    showToast: true,
+                  });
+                } catch {
+                  // Ignore toaster errors
+                }
+                if (restartRes.restarting) {
+                  setTimeout(() => {
+                    onCloseModal?.();
+                  }, 400);
+                }
+              })();
+            }}
+            onCancel={() => {
+              if (fgMountedRef.current) {
+                setUpdateFeedback({
+                  text: `Updated to ${versionLabel}. Restart Decky Loader when ready to finish applying.`,
+                  isError: false,
+                });
+              }
+            }}
+          />
+        );
+        try {
+          showModal(confirmElement, browserWindow);
+        } catch {
+          showModal(confirmElement);
+        }
+      }
+    } catch (e: unknown) {
+      if (fgMountedRef.current) {
+        setUpdateFeedback({
+          text: `Update failed: ${getErrorMessage(e)}`,
+          isError: true,
+        });
+      }
+    } finally {
+      if (fgMountedRef.current) {
+        setApplyingUpdate(false);
+      }
+    }
+  };
+
+  const actionBtnStyle: CSSProperties = {
+    minWidth: "168px",
+    width: "auto",
+    height: "38px",
+    margin: 0,
+    padding: "0 14px",
+    fontSize: "13px",
+    fontWeight: 600,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "6px",
+  };
+
+  return (
+    <div style={{ paddingTop: "2px" }}>
+      <PanelSection title="Capture Preferences">
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Exclude Steam Overlay"
+              description="Send game video data without SteamUI overlays"
+              checked={draft.excludeSteamOverlay}
+              onChange={(v) => updateDraft({ excludeSteamOverlay: v }, true)}
+            />
+          </div>
+        </PanelSectionRow>
+
+        {isRootPlugin && (
+          <PanelSectionRow>
+            <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+              <ToggleField
+                label="Desktop Mode Capture"
+                description="Continue capturing when switching from Gaming Mode to Desktop Mode"
+                checked={draft.desktopModeCapture}
+                onChange={(v) => updateDraft({ desktopModeCapture: v }, true)}
+              />
+            </div>
+          </PanelSectionRow>
+        )}
+
+        {showAlwaysSendBridgeData && (
+          <PanelSectionRow>
+            <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+              <ToggleField
+                label="Always Send Bridge Data"
+                description="Keep streaming screen frames even when LEDs are turned off for the active profile"
+                checked={draft.alwaysSendBridgeData}
+                onChange={(v) => updateDraft({ alwaysSendBridgeData: v }, true)}
+              />
+            </div>
+          </PanelSectionRow>
+        )}
+
+        {!perProfileCaptureResolution && (
+          <CaptureResolutionField
+            width={draft.width}
+            height={draft.height}
+            onWidthChange={(v) => updateDraft({ width: v })}
+            onHeightChange={(v) => updateDraft({ height: v })}
+            onCommit={() => void commitDraft(draftRef.current)}
+          />
+        )}
+      </PanelSection>
+
+      <PanelSection title="HyperHDR">
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <Field
+              label="HyperHDR Build"
+              description={
+                draft.hyperhdrBuild === "normal"
+                  ? "Standard upstream HyperHDR with full Web UI. Lacks live settings updates."
+                  : "Integrated HyperHDR build with live settings updates and streamlined Web UI."
+              }
+            >
+              <HyperledDropdown
+                label="HyperHDR Build"
+                rgOptions={HYPERHDR_BUILD_OPTIONS}
+                selectedOption={draft.hyperhdrBuild}
+                onChange={(opt) => {
+                  const nextBuild: HyperhdrBuild =
+                    opt.data === "normal" ? "normal" : "custom";
+                  onHyperhdrBuildChange?.(nextBuild);
+                  updateDraft({ hyperhdrBuild: nextBuild }, true);
+                }}
+              />
+            </Field>
+          </div>
+        </PanelSectionRow>
+
+        {draft.hyperhdrBuild === "normal" && (
+          <PanelSectionRow>
+            <div
+              style={{
+                padding: "8px 10px",
+                borderRadius: "6px",
+                fontSize: "12px",
+                lineHeight: 1.4,
+                backgroundColor: "rgba(255, 193, 7, 0.14)",
+                border: "1px solid rgba(255, 193, 7, 0.4)",
+                color: "#ffe082",
+                width: "100%",
+                boxSizing: "border-box",
+              }}
+            >
+              Note: The Standard (Upstream) HyperHDR build is provided as-is and
+              is not officially supported by HyperLED. Settings that require an automatic
+              HyperHDR restart to apply are noted in their descriptions.
+            </div>
+          </PanelSectionRow>
+        )}
+      </PanelSection>
+
+      <EffectConfigSection
+        title="Startup Effect"
+        enableLabel="Enable Startup Effect"
+        enableDescription="Play an effect or solid color when HyperHDR starts (shared across all profiles)"
+        effectLabel="Effect"
+        effectDescription="Built-in HyperHDR animation or solid color played at startup"
+        value={foregroundEffectCfg}
+        effectOptions={effectOptions}
+        showDuration={true}
+        onChange={handleForegroundEffectChange}
+      />
+
+      <PanelSection title="Logging">
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Debug Logging"
+              description="Write verbose plugin, HyperHDR, and bridge logs to the Decky plugin log"
+              checked={draft.debugLogging}
+              onChange={(v) => updateDraft({ debugLogging: v }, true)}
+            />
+          </div>
+        </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Updates">
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Automatic Update Check"
+              description="Automatically check the GitHub repository for plugin updates"
+              checked={draft.autoCheckUpdates}
+              onChange={(v) => updateDraft({ autoCheckUpdates: v }, true)}
+            />
+          </div>
+        </PanelSectionRow>
+
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Notify if Updates Available"
+              description="Show a toast notification when an update is detected and every third bootup"
+              checked={draft.notifyUpdates}
+              onChange={(v) => updateDraft({ notifyUpdates: v }, true)}
+            />
+          </div>
+        </PanelSectionRow>
+
+        {updateStatus?.update_available && (
+          <PanelSectionRow>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+                padding: "10px 12px",
+                borderRadius: "6px",
+                fontSize: "12px",
+                lineHeight: 1.4,
+                backgroundColor: "rgba(26, 159, 255, 0.14)",
+                border: "1px solid rgba(26, 159, 255, 0.45)",
+                color: "#bfe3ff",
+                width: "100%",
+                boxSizing: "border-box",
+              }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontWeight: 700, color: "#ffffff" }}>
+                  Update Available: v{updateStatus.available_version}
+                </div>
+                <div style={{ opacity: 0.85, fontSize: "11px" }}>
+                  Installed: v{updateStatus.current_version} · Source: github.com/{updateStatus.repo}
+                </div>
+              </div>
+              <DialogButton
+                disabled={applyingUpdate || checkingUpdate || !updateStatus.download_url}
+                onClick={handleApplyUpdate}
+                style={{
+                  ...actionBtnStyle,
+                  backgroundColor: "rgba(26, 159, 255, 0.28)",
+                  border: "1px solid rgba(26, 159, 255, 0.65)",
+                }}
+              >
+                <FaDownload />
+                <span>{applyingUpdate ? "Updating..." : "Apply Update"}</span>
+              </DialogButton>
+            </div>
+          </PanelSectionRow>
+        )}
+
+        {updateFeedback && (
+          <PanelSectionRow>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                fontSize: "12px",
+                lineHeight: 1.4,
+                backgroundColor: updateFeedback.isError
+                  ? "rgba(244, 67, 54, 0.14)"
+                  : "rgba(76, 175, 80, 0.14)",
+                border: updateFeedback.isError
+                  ? "1px solid rgba(244, 67, 54, 0.4)"
+                  : "1px solid rgba(76, 175, 80, 0.4)",
+                color: updateFeedback.isError ? "#ff8a80" : "#a5d6a7",
+                width: "100%",
+                boxSizing: "border-box",
+              }}
+            >
+              {updateFeedback.isError ? (
+                <FaExclamationCircle style={{ flexShrink: 0 }} />
+              ) : (
+                <FaCheckCircle style={{ flexShrink: 0 }} />
+              )}
+              <span>{updateFeedback.text}</span>
+            </div>
+          </PanelSectionRow>
+        )}
+
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <Field
+              label="Check for Updates"
+              description={
+                `Installed: v${updateStatus?.current_version ?? "..."} · Automatic updates will be done once a month` +
+                (updateStatus?.last_update_check
+                  ? ` (Last checked: ${formatLastChecked(updateStatus.last_update_check)})`
+                  : "")
+              }
+            >
+              <DialogButton
+                disabled={checkingUpdate || applyingUpdate}
+                onClick={handleManualUpdateCheck}
+                style={actionBtnStyle}
+              >
+                <FaSyncAlt />
+                <span>{checkingUpdate ? "Checking..." : "Check for Updates"}</span>
+              </DialogButton>
+            </Field>
+          </div>
+        </PanelSectionRow>
+      </PanelSection>
+    </div>
+  );
+}
+

@@ -1,0 +1,62 @@
+diff --git a/www/index.html b/www/index.html
+index 609ee25..a9cb5a5 100644
+--- a/www/index.html
++++ b/www/index.html
+@@ -80,7 +80,7 @@
+ 
+ 	</style>
+ 
+-    <body class="sidebar-mini layout-fixed layout-navbar-not-fixed">
++    <body class="sidebar-mini layout-fixed layout-navbar-not-fixed dark-mode">
+ 		<div class="wrapper">
+ 			<noscript>
+ 				<div style="color: red; margin: 40px 0; text-align: center;">
+@@ -106,7 +106,7 @@
+ 			<div id="loading_overlay" class="overlay"></div>
+ 			
+ 			<!-- Main Sidebar Container -->
+-			<aside id="main-window-aside" class="main-sidebar sidebar-light elevation-4">			
++			<aside id="main-window-aside" class="main-sidebar sidebar-light elevation-4 dark-mode">
+ 			  <!-- Sidebar -->
+ 			  <div class="sidebar">					
+ 				<!-- Sidebar Menu -->
+@@ -123,8 +123,8 @@
+ 							<div class="row">
+ 								<div class="col bottom-menu ps-0 pe-0">
+ 									<a id="btn_darkmode">
+-										<svg id="btn_darkmode_sun_icon" aria-hidden="true" data-src="svg/sun.svg" fill="currentColor" class="d-none svg4hyperhdr leftmenu top-left-menu"></svg>
+-										<svg id="btn_darkmode_moon_icon" aria-hidden="true" data-src="svg/moon.svg" fill="currentColor" class="svg4hyperhdr leftmenu top-left-menu"></svg>
++										<svg id="btn_darkmode_sun_icon" aria-hidden="true" data-src="svg/sun.svg" fill="currentColor" class="svg4hyperhdr leftmenu top-left-menu"></svg>
++										<svg id="btn_darkmode_moon_icon" aria-hidden="true" data-src="svg/moon.svg" fill="currentColor" class="d-none svg4hyperhdr leftmenu top-left-menu"></svg>
+ 									</a>
+ 								</div>
+ 								<div class="col bottom-menu ps-0 pe-0">							
+diff --git a/www/js/index.js b/www/js/index.js
+index 8beca1e..3a66123 100644
+--- a/www/js/index.js
++++ b/www/js/index.js
+@@ -10,20 +10,12 @@ function systemLink(e)
+ 
+ $(document).ready(function () {
+ 
+-	var darkModeOverwrite = getStorage("darkModeOverwrite", true);
+-
+-	if(darkModeOverwrite == "false" || darkModeOverwrite == null)
++	if(getStorage("darkMode", false) == "off")
+ 	{
+-		if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+-			handleDarkMode();
+-		}
+-	
+-		if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+-			setStorage("darkMode", "off", false);
+-		}
++		handleLightMode();
++		setStorage("darkMode", "off", false);
+ 	}
+-	
+-	if(getStorage("darkMode", false) == "on")
++	else
+ 	{
+ 		handleDarkMode();
+ 	}

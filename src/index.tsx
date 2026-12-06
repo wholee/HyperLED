@@ -1,115 +1,133 @@
-import {
-  ButtonItem,
-  PanelSection,
-  PanelSectionRow,
-  Navigation,
-  staticClasses
-} from "@decky/ui";
-import {
-  addEventListener,
-  removeEventListener,
-  callable,
-  definePlugin,
-  toaster,
-  // routerHook
-} from "@decky/api"
-import { useState } from "react";
-import { FaShip } from "react-icons/fa";
-
-// import logo from "../assets/logo.png";
-
-// This function calls the python function "add", which takes in two numbers and returns their sum (as a number)
-// Note the type annotations:
-//  the first one: [first: number, second: number] is for the arguments
-//  the second one: number is for the return value
-const add = callable<[first: number, second: number], number>("add");
-
-// This function calls the python function "start_timer", which takes in no arguments and returns nothing.
-// It starts a (python) timer which eventually emits the event 'timer_event'
-const startTimer = callable<[], void>("start_timer");
-
-function Content() {
-  const [result, setResult] = useState<number | undefined>();
-
-  const onClick = async () => {
-    const result = await add(Math.random(), Math.random());
-    setResult(result);
-  };
-
-  return (
-    <PanelSection title="Panel Section">
-      <PanelSectionRow>
-        <ButtonItem
-          layout="below"
-          onClick={onClick}
-        >
-          {result ?? "Add two numbers via Python"}
-        </ButtonItem>
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <ButtonItem
-          layout="below"
-          onClick={() => startTimer()}
-        >
-          {"Start Python timer"}
-        </ButtonItem>
-      </PanelSectionRow>
-
-      {/* <PanelSectionRow>
-        <div style={{ display: "flex", justifyContent: "center" }}>
-          <img src={logo} />
-        </div>
-      </PanelSectionRow> */}
-
-      {/*<PanelSectionRow>
-        <ButtonItem
-          layout="below"
-          onClick={() => {
-            Navigation.Navigate("/decky-plugin-test");
-            Navigation.CloseSideMenus();
-          }}
-        >
-          Router
-        </ButtonItem>
-      </PanelSectionRow>*/}
-    </PanelSection>
-  );
-};
+/**
+ * Decky Loader plugin entry point for HyperLED.
+ *
+ * Registers the QAM panel (`Content`), custom header (`TitleView`), game-lifecycle
+ * tracking for automatic per-game profile switching, and update-available toast
+ * notifications, plus full teardown in `onDismount`.
+ */
+import { addEventListener, definePlugin, removeEventListener } from "@decky/api";
+import { FaLightbulb } from "react-icons/fa";
+import { consumePendingUpdateToast, onGameStateChanged, showUpdateAvailableToast } from "./api";
+import { Content } from "./components/Content";
+import { TitleView, clearStatusBanner } from "./components/StatusBanner";
+import { getRunningAppInfo } from "./hooks/usePluginState";
+import { UpdateToastPayload } from "./types";
+import { restoreModalOpenSounds } from "./utils/steamUi";
 
 export default definePlugin(() => {
-  console.log("Template plugin initializing, this is called once on frontend startup")
+  // Tracks the last appId successfully sent to the backend so polling and
+  // Steam lifetime callbacks do not repeatedly trigger profile switches.
+  let lastNotifiedAppId: string | null = null;
+  // Steam's `Router.MainRunningApp` can lag several seconds behind a game exit.
+  // When `RegisterForAppLifetimeNotifications` reports `bRunning === false`, we
+  // suppress that appId for 5 seconds so polls do not re-apply the exited game's profile.
+  let recentlyExitedAppId: string | null = null;
+  let recentlyExitedUntil = 0;
 
-  // serverApi.routerHook.addRoute("/decky-plugin-test", DeckyPluginRouterTest, {
-  //   exact: true,
-  // });
-
-  // Add an event listener to the "timer_event" event from the backend
-  const listener = addEventListener<[
-    test1: string,
-    test2: boolean,
-    test3: number
-  ]>("timer_event", (test1, test2, test3) => {
-    console.log("Template got timer_event with:", test1, test2, test3)
-    toaster.toast({
-      title: "template got timer_event",
-      body: `${test1}, ${test2}, ${test3}`
+  const notifyCurrentGame = () => {
+    const raw = getRunningAppInfo();
+    let { appId, appName } = raw;
+    if (recentlyExitedAppId) {
+      if (appId === recentlyExitedAppId && Date.now() < recentlyExitedUntil) {
+        // Treat the lagging appId as exited until the suppression window expires.
+        appId = "";
+        appName = "";
+      } else if (appId !== recentlyExitedAppId) {
+        // Router caught up or switched to a different game; clear suppression early.
+        recentlyExitedAppId = null;
+      }
+    }
+    if (appId === lastNotifiedAppId) return;
+    lastNotifiedAppId = appId;
+    void onGameStateChanged(appId, appName).catch(() => {
+      // Reset so the next poll retries if the backend call failed.
+      lastNotifiedAppId = null;
     });
-  });
+  };
+
+  // Defer initial sync briefly so Steam's Router has time to populate after plugin load.
+  setTimeout(notifyCurrentGame, 1000);
+
+  // Undocumented Steam Client API for immediate game start/exit events.
+  const steamClient = (
+    window as unknown as {
+      SteamClient?: {
+        GameSessions?: {
+          RegisterForAppLifetimeNotifications?: (
+            cb: (data: { unAppID?: number; bRunning?: boolean }) => void
+          ) => { unregister?: () => void };
+        };
+      };
+    }
+  ).SteamClient;
+
+  const lifetimeReg =
+    steamClient?.GameSessions?.RegisterForAppLifetimeNotifications?.(
+      (data) => {
+        if (data?.bRunning && data?.unAppID) {
+          const startedId = String(data.unAppID);
+          if (recentlyExitedAppId === startedId) {
+            // Same game was relaunched within the exit suppression window.
+            recentlyExitedAppId = null;
+          }
+          // Pre-emptively mark as notified so the fallback poller does not race
+          // with the 300ms delay below.
+          lastNotifiedAppId = startedId;
+          // Wait briefly for `Router.MainRunningApp.display_name` to become available.
+          setTimeout(() => {
+            const { appId, appName } = getRunningAppInfo();
+            const resolvedName = appId === startedId ? appName : "";
+            void onGameStateChanged(startedId, resolvedName).catch(() => {
+              lastNotifiedAppId = null;
+            });
+          }, 300);
+        } else {
+          if (data?.bRunning === false && data?.unAppID) {
+            recentlyExitedAppId = String(data.unAppID);
+            recentlyExitedUntil = Date.now() + 5000;
+          }
+          setTimeout(notifyCurrentGame, 150);
+        }
+      }
+    );
+
+  // Fallback poller in case SteamClient lifetime events are unavailable or miss
+  // a transition (e.g. non-Steam apps or Steam UI reloads).
+  const gamePollInterval = setInterval(notifyCurrentGame, 3000);
+
+  // Live update notification emitted by the Python backend.
+  const handleUpdateToastEvent = (payload: UpdateToastPayload) => {
+    showUpdateAvailableToast(payload);
+    // Clear the backend's pending-toast slot so it is not replayed on next mount.
+    void consumePendingUpdateToast().catch(() => {
+      // Ignore clear errors
+    });
+  };
+  addEventListener("hyperled_update_available", handleUpdateToastEvent);
+
+  // Drain any update toast queued by the backend before this frontend mounted.
+  const pendingToastTimer = setTimeout(() => {
+    void consumePendingUpdateToast()
+      .then((payload) => {
+        showUpdateAvailableToast(payload);
+      })
+      .catch(() => {
+        // Ignore startup pending toast errors
+      });
+  }, 1500);
 
   return {
-    // The name shown in various decky menus
-    name: "Test Plugin",
-    // The element displayed at the top of your plugin's menu
-    titleView: <>"Decky Example Plugin"</>,
-    // The content of your plugin's menu
+    name: "HyperLED Plugin",
+    titleView: <TitleView />,
     content: <Content />,
-    // The icon displayed in the plugin list
-    icon: <FaShip />,
-    // The function triggered when your plugin unloads
-    onDismount() {
-      console.log("Unloading")
-      removeEventListener("timer_event", listener);
-      // serverApi.routerHook.removeRoute("/decky-plugin-test");
+    icon: <FaLightbulb />,
+    onDismount: () => {
+      restoreModalOpenSounds();
+      clearInterval(gamePollInterval);
+      clearTimeout(pendingToastTimer);
+      removeEventListener("hyperled_update_available", handleUpdateToastEvent);
+      lifetimeReg?.unregister?.();
+      clearStatusBanner();
     },
   };
 });

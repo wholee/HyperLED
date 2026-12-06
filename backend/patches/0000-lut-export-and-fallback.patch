@@ -1,0 +1,53 @@
+# Why:
+#   1. HyperHDR v21+ no longer ships pre-generated LUT files in upstream releases, and building with
+#      -DENABLE_V4L2=OFF -DENABLE_PIPEWIRE=OFF ("grabber-less build") leaves videoGrabber == nullptr,
+#      causing FlatBuffersServer::requestLUT() to refuse automatic LUT generation when HDR tone mapping
+#      is enabled.
+#   2. Even in grabber-enabled builds, LutCalibrator::CreateDefaultLut() is only triggered lazily when
+#      frames arrive (never on idle daemon startup), and generating a 144 MiB uncompressed LUT on first
+#      run on SteamOS would spike CPU and consume extra runtime disk space.
+# How:
+#   - Patch FlatBuffersServer::requestLUT() ('if (videoGrabber != nullptr)' -> 'if (true)') so runtime
+#     automatic LUT generation remains available as a fallback even in grabber-less builds.
+#   - Patch sources/hyperhdr/main.cpp to add a hidden '--export-lut' CLI flag that invokes
+#     LutCalibrator::CreateDefaultLut(<userdata>), waits on QThreadPool::globalInstance() until all
+#     worker threads finish, and verifies the resulting 150,994,944-byte (3 * 256^3 * 3) lut_lin_tables.3d.
+
+diff --git a/sources/flatbuffers/server/FlatBuffersServer.cpp b/sources/flatbuffers/server/FlatBuffersServer.cpp
+index c6e9c0c..3835552 100644
+--- a/sources/flatbuffers/server/FlatBuffersServer.cpp
++++ b/sources/flatbuffers/server/FlatBuffersServer.cpp
+@@ -329,7 +329,7 @@ void FlatBuffersServer::requestLUT()
+ 	{
+ 		std::shared_ptr<GrabberHelper> videoGrabber = nullptr;
+ 		emit GlobalSignals::getInstance()->SignalGetVideoGrabber(videoGrabber);
+-		if (videoGrabber != nullptr)
++		if (true)
+ 		{
+ 			videoGrabber.reset();
+ 			emit GlobalSignals::getInstance()->SignalLutRequest();
+diff --git a/sources/hyperhdr/main.cpp b/sources/hyperhdr/main.cpp
+index 9044b47..29b26f1 100644
+--- a/sources/hyperhdr/main.cpp
++++ b/sources/hyperhdr/main.cpp
+@@ -42,6 +42,9 @@
+ 
+ #include "detectProcess.h"
+ #include "HyperHdrDaemon.h"
++#include <QFileInfo>
++#include <QThreadPool>
++#include <lut-calibrator/LutCalibrator.h>
+ 
+ #if defined(WIN32)
+ 	#include <io.h>
+@@ -171,8 +174,10 @@ int main(int argc, char** argv)
+ 	/* Internal options, invisible to help */
+ 	BooleanOption& waitOption = parser.addHidden<BooleanOption>(0x0, "wait-hyperhdr", "Do not exit if other HyperHdr instances are running, wait them to finish");
+ 
++	BooleanOption& exportLutOption = parser.addHidden<BooleanOption>(0x0, "export-lut", "Generate default LUT and exit");
+ 	parser.process(*qApp);
+ 
++	if (parser.isSet(exportLutOption)) { QString p(userDataOption.value(parser)); QDir().mkpath(p); LutCalibrator::CreateDefaultLut(p); QThreadPool::globalInstance()->waitForDone(-1); QFileInfo f(p + "/lut_lin_tables.3d"); return (f.exists() && f.size() == 150994944LL) ? 0 : 2; }
+ 	if (parser.isSet(versionOption))
+ 	{
+ 		std::cout

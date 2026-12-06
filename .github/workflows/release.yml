@@ -1,0 +1,263 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-plugin:
+    name: Build Decky Plugin
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate plugin metadata and tag version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -f plugin.json
+          test -f package.json
+          test -f pnpm-lock.yaml
+          test -f main.py
+          test -f backend/Dockerfile
+          test -f backend/entrypoint.sh
+          test -f backend/bridge/bridge.h
+          test -f backend/bridge/main.c
+
+          plugin_name="$(jq -r '.name' plugin.json)"
+          pkg_version="$(jq -r '.version' package.json)"
+          echo "Plugin name: ${plugin_name}"
+          echo "Package version: ${pkg_version}"
+
+          if [[ -z "${plugin_name}" || "${plugin_name}" == "null" ]]; then
+            echo "::error::plugin.json is missing a valid 'name' field"
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            tag_version="${tag_version#V}"
+            if [[ "${tag_version}" != "${pkg_version}" ]]; then
+              echo "::error::Git tag '${GITHUB_REF_NAME}' (${tag_version}) does not match package.json version (${pkg_version})"
+              exit 1
+            fi
+          fi
+
+          echo "PLUGIN_NAME=${plugin_name}" >> "$GITHUB_ENV"
+
+      - name: Install Decky CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/decky-cli
+          curl -fsSL -o /tmp/decky-cli/decky \
+            "https://github.com/SteamDeckHomebrew/cli/releases/latest/download/decky-linux-x86_64"
+          chmod +x /tmp/decky-cli/decky
+          echo "/tmp/decky-cli" >> "$GITHUB_PATH"
+          /tmp/decky-cli/decky --version
+
+      - name: Strip debug and root flags for standard release build
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq 'if has("flags") and (.flags | type == "array") then .flags |= map(select(. != "debug" and . != "root" and . != "_root")) else . end' plugin.json > plugin.json.tmp
+          mv plugin.json.tmp plugin.json
+          cat plugin.json
+
+      - name: Build plugin with Decky CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/decky out
+          mkdir -p out
+          decky plugin build -o ./out .
+
+      - name: Verify packaged plugin zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip_path="out/${PLUGIN_NAME}.zip"
+          test -s "${zip_path}"
+          ls -lh "${zip_path}"
+          unzip -l "${zip_path}"
+
+          required_entries=(
+            "${PLUGIN_NAME}/plugin.json"
+            "${PLUGIN_NAME}/package.json"
+            "${PLUGIN_NAME}/main.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/__init__.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/capabilities.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/constants.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/config.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/hyperhdr_rpc.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/network_db.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/processes.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/profiles.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/updater.py"
+            "${PLUGIN_NAME}/LICENSE"
+            "${PLUGIN_NAME}/README.md"
+            "${PLUGIN_NAME}/dist/index.js"
+            "${PLUGIN_NAME}/bin/HyperHDR-custom.AppImage"
+            "${PLUGIN_NAME}/bin/HyperHDR.AppImage"
+            "${PLUGIN_NAME}/bin/LICENSE-HyperHDR"
+            "${PLUGIN_NAME}/bin/3RD_PARTY_LICENSES-HyperHDR"
+            "${PLUGIN_NAME}/bin/hyperled-bridge"
+          )
+
+          zip_listing="$(unzip -Z1 "${zip_path}")"
+          for entry in "${required_entries[@]}"; do
+            if ! grep -qxF "${entry}" <<< "${zip_listing}"; then
+              echo "::error::Missing expected entry in ${zip_path}: ${entry}"
+              exit 1
+            fi
+          done
+
+          if unzip -p "${zip_path}" "${PLUGIN_NAME}/plugin.json" | jq -e '(.flags // []) | index("debug") != null' >/dev/null; then
+            echo "::error::Packaged ${PLUGIN_NAME}/plugin.json must not include the 'debug' flag"
+            exit 1
+          fi
+
+          # Verify that HyperHDR-custom.AppImage bundles the pre-generated Zstandard-compressed default 3D LUT
+          # next to usr/bin/hyperhdr (required for HDR tone mapping in our grabber-less HyperHDR build)
+          # and that it decompresses to the exact expected size (3 * 256^3 * 3 = 150,994,944 bytes).
+          appimage_check_dir="$(mktemp -d)"
+          trap 'rm -rf "${appimage_check_dir}"' EXIT
+          unzip -p "${zip_path}" "${PLUGIN_NAME}/bin/HyperHDR-custom.AppImage" > "${appimage_check_dir}/HyperHDR-custom.AppImage"
+          chmod +x "${appimage_check_dir}/HyperHDR-custom.AppImage"
+          (
+            cd "${appimage_check_dir}"
+            ./HyperHDR-custom.AppImage --appimage-extract >/dev/null
+            lut_zst="squashfs-root/usr/bin/lut_lin_tables.3d.zst"
+            if [[ ! -s "${lut_zst}" ]]; then
+              echo "::error::Missing bundled LUT table in HyperHDR-custom.AppImage: ${lut_zst}"
+              exit 1
+            fi
+            lut_raw_bytes="$(zstd -dc "${lut_zst}" | wc -c | tr -d '[:space:]')"
+            if [[ "${lut_raw_bytes}" != "150994944" ]]; then
+              echo "::error::Invalid decompressed LUT size (${lut_raw_bytes} bytes, expected 150994944)"
+              exit 1
+            fi
+            if [[ ! -s "squashfs-root/usr/share/licenses/system/PACKAGES.txt" ]]; then
+              echo "::error::Missing bundled system library license manifest in HyperHDR-custom.AppImage"
+              exit 1
+            fi
+          )
+
+          # Verify that unpatched HyperHDR.AppImage extracts cleanly and contains the hyperhdr binary.
+          normal_check_dir="$(mktemp -d)"
+          trap 'rm -rf "${appimage_check_dir}" "${normal_check_dir}"' EXIT
+          unzip -p "${zip_path}" "${PLUGIN_NAME}/bin/HyperHDR.AppImage" > "${normal_check_dir}/HyperHDR.AppImage"
+          chmod +x "${normal_check_dir}/HyperHDR.AppImage"
+          (
+            cd "${normal_check_dir}"
+            ./HyperHDR.AppImage --appimage-extract >/dev/null
+            if [[ ! -x "squashfs-root/usr/bin/hyperhdr" ]]; then
+              echo "::error::Missing hyperhdr binary in HyperHDR.AppImage"
+              exit 1
+            fi
+            if [[ ! -s "squashfs-root/usr/share/licenses/system/PACKAGES.txt" ]]; then
+              echo "::error::Missing bundled system library license manifest in HyperHDR.AppImage"
+              exit 1
+            fi
+          )
+
+      - name: Build root-enabled variant zip (HyperLED-root.zip)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_zip="out/${PLUGIN_NAME}.zip"
+          root_zip="out/${PLUGIN_NAME}-root.zip"
+          cp "${base_zip}" "${root_zip}"
+
+          work_dir="$(mktemp -d)"
+          trap 'rm -rf "${work_dir}"' EXIT
+          mkdir -p "${work_dir}/${PLUGIN_NAME}"
+
+          unzip -p "${base_zip}" "${PLUGIN_NAME}/plugin.json" \
+            | jq '.flags = (((.flags // []) | map(select(. != "_root" and . != "root" and . != "debug"))) + ["root"])' \
+            > "${work_dir}/${PLUGIN_NAME}/plugin.json"
+
+          echo "Root variant plugin.json:"
+          cat "${work_dir}/${PLUGIN_NAME}/plugin.json"
+
+          (
+            cd "${work_dir}"
+            zip -q "${GITHUB_WORKSPACE}/${root_zip}" "${PLUGIN_NAME}/plugin.json"
+          )
+
+          if unzip -p "${base_zip}" "${PLUGIN_NAME}/plugin.json" | jq -e '(.flags // []) | any(. == "root" or . == "_root")' >/dev/null; then
+            echo "::error::Standard ${base_zip} must not include the 'root' or '_root' flag"
+            exit 1
+          fi
+          if ! unzip -p "${root_zip}" "${PLUGIN_NAME}/plugin.json" | jq -e '(.flags // []) | index("root") != null' >/dev/null; then
+            echo "::error::Root variant ${root_zip} must include the 'root' flag"
+            exit 1
+          fi
+          if unzip -p "${root_zip}" "${PLUGIN_NAME}/plugin.json" | jq -e '(.flags // []) | any(. == "debug" or . == "_root")' >/dev/null; then
+            echo "::error::Root variant ${root_zip} must not include the 'debug' or '_root' flag"
+            exit 1
+          fi
+
+          ls -lh "${base_zip}" "${root_zip}"
+
+      - name: Upload plugin artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_NAME }}
+          path: |
+            out/${{ env.PLUGIN_NAME }}.zip
+            out/${{ env.PLUGIN_NAME }}-root.zip
+
+  release:
+    name: Create GitHub Release
+    needs: [build-plugin]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: |
+            release-assets/*.zip
+          body: |
+            ### Highlights
+            <!-- Replace or remove this section before publishing -->
+            - _Add release highlights here._
+
+            ### Release Builds
+            - **`HyperLED.zip`** — Standard unprivileged Decky plugin (Gaming Mode capture; no root required).
+            - **`HyperLED-root.zip`** — Includes **Desktop Mode capture** (zero-copy DRM/KMS on Wayland & X11, no permission prompts) in addition to Gaming Mode capture.
+
+            > **Why does `HyperLED-root.zip` request root?**
+            > Root is used **only** to apply the `cap_sys_admin+ep` capability to `hyperled-bridge` ([`py_modules/hyperled/capabilities.py`](https://github.com/wholee/HyperLED/blob/${{ github.ref_name }}/py_modules/hyperled/capabilities.py)) so it can read the display framebuffer in Desktop Mode without screen-sharing dialogs. Both HyperHDR and `hyperled-bridge` immediately drop privileges and run as the normal `deck` user.
+
+            ### Upstream HyperHDR Source & Licenses
+            Bundled `bin/HyperHDR-custom.AppImage` and `bin/HyperHDR.AppImage` are built from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) using [`backend/Dockerfile`](https://github.com/wholee/HyperLED/blob/${{ github.ref_name }}/backend/Dockerfile) and [`backend/patches/`](https://github.com/wholee/HyperLED/tree/${{ github.ref_name }}/backend/patches). License texts for HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled SteamOS Holo/Arch shared libraries are included inside each release zip (`bin/` and `usr/share/licenses/` inside each AppImage).
+
+            Report issues with these bundled HyperHDR builds to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

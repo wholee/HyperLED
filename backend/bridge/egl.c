@@ -1,0 +1,469 @@
+/*
+ * egl.c - Surfaceless EGL/GLES2 DMA-BUF downscaling and CPU RGB24 fallback.
+ */
+
+#define _GNU_SOURCE
+#include "bridge.h"
+
+#include <drm_fourcc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+const char *spa_video_fmt_str(enum spa_video_format fmt) {
+    switch (fmt) {
+    case SPA_VIDEO_FORMAT_BGRx:
+        return "BGRx";
+    case SPA_VIDEO_FORMAT_BGRA:
+        return "BGRA";
+    case SPA_VIDEO_FORMAT_RGBx:
+        return "RGBx";
+    case SPA_VIDEO_FORMAT_RGBA:
+        return "RGBA";
+    default:
+        return "Unsupported";
+    }
+}
+
+static GLuint compile_shader(GLenum type, const char *src) {
+    GLuint s = glCreateShader(type);
+    if (!s)
+        return 0;
+    glShaderSource(s, 1, &src, NULL);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char info[256];
+        glGetShaderInfoLog(s, sizeof(info), NULL, info);
+        log_msg("EGL", "Shader compile failed: %s", info);
+        glDeleteShader(s);
+        return 0;
+    }
+    return s;
+}
+
+int resize_egl_fbo(struct egl_ctx *e, int32_t out_w, int32_t out_h) {
+    if (!e->ready)
+        return -1;
+    if (!eglMakeCurrent(e->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, e->ctx)) {
+        log_msg("EGL", "eglMakeCurrent failed in resize_egl_fbo (err=0x%x)", eglGetError());
+        return -1;
+    }
+    glBindTexture(GL_TEXTURE_2D, e->fbo_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, out_w, out_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindFramebuffer(GL_FRAMEBUFFER, e->fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, e->fbo_tex, 0);
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE ? 0 : -1;
+}
+
+void destroy_egl(struct egl_ctx *e) {
+    if (e->dpy != EGL_NO_DISPLAY) {
+        if (e->ctx != EGL_NO_CONTEXT &&
+            eglMakeCurrent(e->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, e->ctx)) {
+            if (e->fbo)
+                glDeleteFramebuffers(1, &e->fbo);
+            if (e->fbo_tex)
+                glDeleteTextures(1, &e->fbo_tex);
+            if (e->ext_tex)
+                glDeleteTextures(1, &e->ext_tex);
+            if (e->prog)
+                glDeleteProgram(e->prog);
+        }
+        eglMakeCurrent(e->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (e->ctx != EGL_NO_CONTEXT)
+            eglDestroyContext(e->dpy, e->ctx);
+        eglTerminate(e->dpy);
+    }
+    memset(e, 0, sizeof(*e));
+    e->dpy = EGL_NO_DISPLAY;
+    e->ctx = EGL_NO_CONTEXT;
+}
+
+/*
+ * Initialize a headless (surfaceless) EGL + GLES2 context for zero-copy
+ * DMA-BUF import and GPU bilinear downscaling into an out_w x out_h RGBA FBO.
+ *
+ * Orientation invariant:
+ *   The vertex shader maps NDC [-1, 1] directly to UV [0, 1] without flipping Y.
+ *   Because DMA-BUF row 0 is at the top of the image while OpenGL's FBO origin
+ *   (0, 0) is at the bottom-left, sampling without a Y-flip places DMA-BUF row 0
+ *   at FBO y=0; glReadPixels() then reads from FBO y=0 upward, producing a
+ *   top-to-bottom RGB24 image directly with no CPU row flip required.
+ */
+int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h) {
+    memset(e, 0, sizeof(*e));
+    e->dpy = EGL_NO_DISPLAY;
+    e->ctx = EGL_NO_CONTEXT;
+
+    PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
+        (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    if (get_platform_display)
+        e->dpy = get_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+    if (e->dpy == EGL_NO_DISPLAY)
+        e->dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (e->dpy == EGL_NO_DISPLAY) {
+        log_msg("EGL", "eglGetDisplay failed (err=0x%x)", eglGetError());
+        return -1;
+    }
+
+    EGLint major = 0, minor = 0;
+    if (!eglInitialize(e->dpy, &major, &minor)) {
+        log_msg("EGL", "eglInitialize failed (err=0x%x)", eglGetError());
+        return -1;
+    }
+
+    e->create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+    e->destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+    e->image_target_tex2d =
+        (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+#ifdef EGL_EXT_image_dma_buf_import_modifiers
+    e->query_dmabuf_modifiers =
+        (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
+#endif
+    if (!e->create_image || !e->destroy_image || !e->image_target_tex2d) {
+        log_msg("EGL", "Missing required EGL/GLES image extensions");
+        return -1;
+    }
+
+    eglBindAPI(EGL_OPENGL_ES_API);
+    const EGLint cfg_attrs[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_NONE
+    };
+    EGLConfig cfg;
+    EGLint num_cfg = 0;
+    if (!eglChooseConfig(e->dpy, cfg_attrs, &cfg, 1, &num_cfg) || num_cfg == 0) {
+        log_msg("EGL", "eglChooseConfig failed (err=0x%x)", eglGetError());
+        return -1;
+    }
+
+    const EGLint ctx_attrs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    e->ctx = eglCreateContext(e->dpy, cfg, EGL_NO_CONTEXT, ctx_attrs);
+    if (e->ctx == EGL_NO_CONTEXT) {
+        log_msg("EGL", "eglCreateContext failed (err=0x%x)", eglGetError());
+        return -1;
+    }
+
+    if (!eglMakeCurrent(e->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, e->ctx)) {
+        log_msg("EGL", "eglMakeCurrent failed (err=0x%x)", eglGetError());
+        return -1;
+    }
+
+    const char *vs_src =
+        "attribute vec2 a_pos;\n"
+        "varying vec2 v_uv;\n"
+        "void main() {\n"
+        "  v_uv = a_pos * 0.5 + 0.5;\n"
+        "  gl_Position = vec4(a_pos, 0.0, 1.0);\n"
+        "}\n";
+    const char *fs_src =
+        "#extension GL_OES_EGL_image_external : require\n"
+        "precision mediump float;\n"
+        "varying vec2 v_uv;\n"
+        "uniform samplerExternalOES u_tex;\n"
+        "void main() {\n"
+        "  gl_FragColor = texture2D(u_tex, v_uv);\n"
+        "}\n";
+
+    GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src);
+    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
+    if (!vs || !fs) {
+        if (vs)
+            glDeleteShader(vs);
+        if (fs)
+            glDeleteShader(fs);
+        return -1;
+    }
+
+    e->prog = glCreateProgram();
+    glAttachShader(e->prog, vs);
+    glAttachShader(e->prog, fs);
+    glBindAttribLocation(e->prog, 0, "a_pos");
+    glLinkProgram(e->prog);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+
+    GLint linked = 0;
+    glGetProgramiv(e->prog, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        log_msg("EGL", "Shader program link failed");
+        return -1;
+    }
+
+    glGenTextures(1, &e->ext_tex);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, e->ext_tex);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenTextures(1, &e->fbo_tex);
+    glBindTexture(GL_TEXTURE_2D, e->fbo_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, out_w, out_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    glGenFramebuffers(1, &e->fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, e->fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, e->fbo_tex, 0);
+    GLenum fb_status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (fb_status != GL_FRAMEBUFFER_COMPLETE) {
+        log_msg("EGL", "FBO incomplete (status=0x%x)", fb_status);
+        return -1;
+    }
+
+    log_msg("EGL", "Initialized surfaceless EGL %d.%d (%s)",
+            major, minor, (const char *)glGetString(GL_RENDERER));
+    e->ready = 1;
+    return 0;
+}
+
+/*
+ * Translate SPA pixel formats (named in memory byte order: B,G,R,x) to DRM
+ * FourCC codes (named in little-endian 32-bit word order: MSB..LSB, so
+ * memory bytes [B, G, R, x] equal little-endian 0xXXRRGGBB -> XRGB8888).
+ */
+uint32_t spa_format_to_drm_fourcc(enum spa_video_format fmt) {
+    switch (fmt) {
+    case SPA_VIDEO_FORMAT_BGRx:
+        return DRM_FORMAT_XRGB8888;
+    case SPA_VIDEO_FORMAT_BGRA:
+        return DRM_FORMAT_ARGB8888;
+    case SPA_VIDEO_FORMAT_RGBx:
+        return DRM_FORMAT_XBGR8888;
+    case SPA_VIDEO_FORMAT_RGBA:
+        return DRM_FORMAT_ABGR8888;
+    default:
+        return DRM_FORMAT_INVALID;
+    }
+}
+
+/*
+ * Check whether the EGL driver advertises support for importing `fourcc` with
+ * DRM format modifier `mod`. Returns 1 optimistically if the extension is
+ * unavailable so DMA-BUF import can still be attempted.
+ */
+int egl_supports_dmabuf_modifier(const struct egl_ctx *e, uint32_t fourcc, uint64_t mod) {
+#ifdef EGL_EXT_image_dma_buf_import_modifiers
+    if (!e->ready || !e->query_dmabuf_modifiers || fourcc == DRM_FORMAT_INVALID)
+        return 1;
+
+    EGLint count = 0;
+    if (!e->query_dmabuf_modifiers(e->dpy, (EGLint)fourcc, 0, NULL, NULL, &count) || count <= 0)
+        return 1;
+
+    if (count > 128)
+        count = 128;
+
+    EGLuint64KHR mods[128];
+    EGLBoolean ext_only[128];
+    EGLint got = 0;
+    if (!e->query_dmabuf_modifiers(e->dpy, (EGLint)fourcc, count, mods, ext_only, &got))
+        return 1;
+
+    for (EGLint i = 0; i < got; i++) {
+        if ((uint64_t)mods[i] == mod)
+            return 1;
+    }
+    return 0;
+#else
+    (void)e;
+    (void)fourcc;
+    (void)mod;
+    return 1;
+#endif
+}
+
+/*
+ * Import a PipeWire DMA-BUF spa_buffer into EGL, downscale it on the GPU via
+ * the external OES texture shader into the small RGBA FBO, read it back with
+ * glReadPixels(), and pack RGB24 directly into ctx->packet + 88.
+ */
+int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now) {
+    if (!ctx->egl.ready || !sbuf || sbuf->n_datas == 0 || !sbuf->datas)
+        return -1;
+
+    if (ctx->format.size.width == 0 || ctx->format.size.height == 0 ||
+        ctx->format.size.width > 16384 || ctx->format.size.height > 16384) {
+        if (should_log_err(ctx, now)) {
+            log_msg("DMABUF", "Invalid source dimensions %ux%u",
+                    ctx->format.size.width, ctx->format.size.height);
+        }
+        return -1;
+    }
+
+    uint32_t fourcc = spa_format_to_drm_fourcc(ctx->format.format);
+    if (fourcc == DRM_FORMAT_INVALID) {
+        if (should_log_err(ctx, now)) {
+            log_msg("DMABUF", "Unsupported SPA format %u (%s)",
+                    ctx->format.format, spa_video_fmt_str(ctx->format.format));
+        }
+        return -1;
+    }
+
+    static const EGLint fd_attrs[4] = {
+        EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE1_FD_EXT,
+        EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE3_FD_EXT
+    };
+    static const EGLint off_attrs[4] = {
+        EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT,
+        EGL_DMA_BUF_PLANE2_OFFSET_EXT, EGL_DMA_BUF_PLANE3_OFFSET_EXT
+    };
+    static const EGLint pitch_attrs[4] = {
+        EGL_DMA_BUF_PLANE0_PITCH_EXT, EGL_DMA_BUF_PLANE1_PITCH_EXT,
+        EGL_DMA_BUF_PLANE2_PITCH_EXT, EGL_DMA_BUF_PLANE3_PITCH_EXT
+    };
+    static const EGLint mod_lo_attrs[4] = {
+        EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT,
+        EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT
+    };
+    static const EGLint mod_hi_attrs[4] = {
+        EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT,
+        EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT
+    };
+
+    /*
+     * Build the EGL_LINUX_DMA_BUF_EXT attribute list for up to 4 planes.
+     * Each plane supplies FD, byte offset, row pitch (stride), and—when a
+     * valid DRM modifier was negotiated—the 64-bit modifier split across
+     * LO/HI 32-bit EGLint attributes (required by EGL_EXT_image_dma_buf_import_modifiers).
+     */
+    EGLint attrs[64];
+    int n = 0;
+    attrs[n++] = EGL_WIDTH;
+    attrs[n++] = (EGLint)ctx->format.size.width;
+    attrs[n++] = EGL_HEIGHT;
+    attrs[n++] = (EGLint)ctx->format.size.height;
+    attrs[n++] = EGL_LINUX_DRM_FOURCC_EXT;
+    attrs[n++] = (EGLint)fourcc;
+
+    int has_mod = (ctx->format.flags & SPA_VIDEO_FLAG_MODIFIER) &&
+                  (ctx->format.modifier != DRM_FORMAT_MOD_INVALID);
+
+    uint32_t planes = sbuf->n_datas < 4 ? sbuf->n_datas : 4;
+    uint32_t valid_planes = 0;
+    for (uint32_t i = 0; i < planes; i++) {
+        struct spa_data *d = &sbuf->datas[i];
+        if (d->type != SPA_DATA_DmaBuf || d->fd < 0 || !d->chunk)
+            break;
+#ifdef SPA_CHUNK_FLAG_CORRUPTED
+        if (d->chunk->flags & SPA_CHUNK_FLAG_CORRUPTED)
+            break;
+#endif
+        if (d->chunk->stride < 0 || (i > 0 && d->chunk->stride == 0))
+            break;
+        if (n + 11 >= (int)(sizeof(attrs) / sizeof(attrs[0])))
+            break;
+        int32_t stride = d->chunk->stride > 0
+                             ? d->chunk->stride
+                             : (int32_t)(ctx->format.size.width * 4);
+        attrs[n++] = fd_attrs[i];
+        attrs[n++] = (EGLint)d->fd;
+        attrs[n++] = off_attrs[i];
+        attrs[n++] = (EGLint)d->chunk->offset;
+        attrs[n++] = pitch_attrs[i];
+        attrs[n++] = stride;
+        if (has_mod) {
+            attrs[n++] = mod_lo_attrs[i];
+            attrs[n++] = (EGLint)(ctx->format.modifier & 0xffffffffULL);
+            attrs[n++] = mod_hi_attrs[i];
+            attrs[n++] = (EGLint)(ctx->format.modifier >> 32);
+        }
+        valid_planes++;
+    }
+    attrs[n++] = EGL_NONE;
+
+    if (valid_planes == 0) {
+        if (should_log_err(ctx, now)) {
+            log_msg("DMABUF", "Buffer has no valid DMA-BUF plane FDs (n_datas=%u, fd0=%" PRId64 ")",
+                    sbuf->n_datas, sbuf->n_datas > 0 ? (int64_t)sbuf->datas[0].fd : -1);
+        }
+        return -1;
+    }
+
+    if (!eglMakeCurrent(ctx->egl.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx->egl.ctx)) {
+        if (should_log_err(ctx, now))
+            log_msg("EGL", "eglMakeCurrent failed in process_dmabuf (err=0x%x)", eglGetError());
+        return -1;
+    }
+
+    EGLImageKHR img =
+        ctx->egl.create_image(ctx->egl.dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+    if (img == EGL_NO_IMAGE_KHR) {
+        if (should_log_err(ctx, now)) {
+            log_msg("DMABUF",
+                    "eglCreateImageKHR failed (err=0x%x, %ux%u, fourcc=0x%x, planes=%u, mod=0x%" PRIx64 ")",
+                    eglGetError(), ctx->format.size.width, ctx->format.size.height,
+                    fourcc, valid_planes, (uint64_t)ctx->format.modifier);
+        }
+        return -1;
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, ctx->egl.fbo);
+    glViewport(0, 0, ctx->out_w, ctx->out_h);
+    glUseProgram(ctx->egl.prog);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, ctx->egl.ext_tex);
+    ctx->egl.image_target_tex2d(GL_TEXTURE_EXTERNAL_OES, img);
+
+    static const GLfloat quad[8] = {
+        -1.0f, -1.0f,
+         1.0f, -1.0f,
+        -1.0f,  1.0f,
+         1.0f,  1.0f
+    };
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, ctx->out_w, ctx->out_h, GL_RGBA, GL_UNSIGNED_BYTE, ctx->rgba_tmp);
+
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+    ctx->egl.destroy_image(ctx->egl.dpy, img);
+
+    /* Strip alpha channel from GL_RGBA readback into tightly packed RGB24. */
+    size_t px_count = (size_t)ctx->out_w * (size_t)ctx->out_h;
+    const uint8_t *src = ctx->rgba_tmp;
+    uint8_t *dst = ctx->packet + 88;
+    for (size_t i = 0; i < px_count; i++) {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        src += 4;
+        dst += 3;
+    }
+
+    return 0;
+}
+
+/*
+ * Nearest-neighbor CPU downscaler for 32bpp MemFd/MemPtr and X11 fallback
+ * buffers, converting BGRx/BGRA (is_bgr=1) or RGBx/RGBA (is_bgr=0) to RGB24.
+ */
+void downscale_cpu_to_rgb24(const uint8_t *src, uint32_t src_w, uint32_t src_h,
+                                   int32_t stride, int is_bgr,
+                                   uint8_t *dst, int32_t out_w, int32_t out_h) {
+    for (int32_t y = 0; y < out_h; y++) {
+        uint32_t sy = ((uint32_t)y * src_h) / (uint32_t)out_h;
+        const uint8_t *row = src + (size_t)sy * (size_t)stride;
+        for (int32_t x = 0; x < out_w; x++) {
+            uint32_t sx = ((uint32_t)x * src_w) / (uint32_t)out_w;
+            const uint8_t *px = row + sx * 4;
+            if (is_bgr) {
+                *dst++ = px[2];
+                *dst++ = px[1];
+                *dst++ = px[0];
+            } else {
+                *dst++ = px[0];
+                *dst++ = px[1];
+                *dst++ = px[2];
+            }
+        }
+    }
+}
+

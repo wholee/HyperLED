@@ -1,0 +1,27 @@
+diff --git a/www/index.html b/www/index.html
+index 7e4086b..96ba8f7 100644
+--- a/www/index.html
++++ b/www/index.html
+@@ -176,22 +176,6 @@
+ 								</a>
+ 								<ul id="language_container_menu" class="nav nav-treeview"></ul>
+ 							</li>
+-							<li class="nav-item">																	
+-								<a href="#" class="nav-link">
+-									<svg data-src="svg/lut.svg" fill="currentColor" class="svg4hyperhdr leftmenu"></svg><p data-i18n="LUT_selector">LUT</p><svg data-src="svg/main_menu_expander.svg" fill="currentColor" class="svg4hyperhdr leftmenu right"></svg>
+-								</a>
+-								<ul class="nav nav-treeview">
+-									<li class="nav-item">																	
+-										<a href="#lut_downloader" class="nav-link system-link"><svg data-src="svg/lut_download.svg" fill="currentColor" class="svg4hyperhdr leftmenu"></svg><p data-i18n="main_menu_grabber_lut">Download LUT</p></a>
+-									</li>
+-									<li class="nav-item">																	
+-										<a href="#grabber_calibration" class="nav-link system-link"><svg data-src="svg/lut_calibration.svg" fill="currentColor" class="svg4hyperhdr leftmenu"></svg><p data-i18n="main_menu_grabber_calibration_token">LUT calibration</p></a>
+-									</li>
+-									<li class="nav-item">																	
+-										<a href="#lut_generator" class="nav-link system-link"><svg data-src="svg/lut_table.svg" fill="currentColor" class="svg4hyperhdr leftmenu"></svg><p data-i18n="main_menu_LUT_generator_token">LUT table</p></a>
+-									</li>
+-								</ul>
+-							</li>
+ 							<li class="nav-item">																	
+ 								<a href="#network" class="nav-link system-link"><svg data-src="svg/network_services.svg" fill="currentColor" class="svg4hyperhdr leftmenu"></svg><p data-i18n="main_menu_network_conf_token">Network</p></a>
+ 							</li>
