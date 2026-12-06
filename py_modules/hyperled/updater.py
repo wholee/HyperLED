@@ -231,6 +231,40 @@ class UpdaterMixin:
         except Exception as e:
             decky.logger.warning(f"[HyperLED] Scheduled update check failed: {e}")
 
+    @staticmethod
+    def _create_ssl_context() -> ssl.SSLContext:
+        """Build an HTTPS SSLContext that works under Decky's PyInstaller-bundled OpenSSL.
+
+        Decky Loader ships a bundled OpenSSL compiled with ``OPENSSLDIR="/usr/lib/ssl"``,
+        which does not exist on Arch/SteamOS. Respect any working default/env CA path
+        first, then try ``certifi`` (bundled by Decky), then standard Linux CA bundles.
+        """
+        default_paths = ssl.get_default_verify_paths()
+        if default_paths.cafile and os.path.isfile(default_paths.cafile):
+            return ssl.create_default_context(cafile=default_paths.cafile)
+        if default_paths.capath and os.path.isdir(default_paths.capath):
+            return ssl.create_default_context(capath=default_paths.capath)
+
+        try:
+            import certifi  # type: ignore[import-not-found]
+
+            certifi_path = certifi.where()
+            if certifi_path and os.path.isfile(certifi_path):
+                return ssl.create_default_context(cafile=certifi_path)
+        except Exception:
+            pass
+
+        for ca_path in (
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/ssl/cert.pem",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ca-certificates/extracted/tls-ca-bundle.pem",
+        ):
+            if os.path.isfile(ca_path):
+                return ssl.create_default_context(cafile=ca_path)
+
+        return ssl.create_default_context()
+
     def _fetch_latest_github_release(self, repo_slug: str, current_version: str) -> dict:
         """Fetch ``/releases/latest`` from GitHub and choose the matching ``.zip`` asset.
 
@@ -247,7 +281,7 @@ class UpdaterMixin:
                 "User-Agent": f"HyperLED-Updater/{current_version}",
             },
         )
-        ctx = ssl.create_default_context()
+        ctx = self._create_ssl_context()
         try:
             with urllib.request.urlopen(req, timeout=UPDATE_HTTP_TIMEOUT_S, context=ctx) as resp:
                 raw_body = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
@@ -453,7 +487,7 @@ class UpdaterMixin:
             download_url,
             headers={"User-Agent": f"HyperLED-Updater/{current_version}"},
         )
-        ctx = ssl.create_default_context()
+        ctx = self._create_ssl_context()
         total_bytes = 0
         try:
             with urllib.request.urlopen(req, timeout=UPDATE_DOWNLOAD_TIMEOUT_S, context=ctx) as resp:
