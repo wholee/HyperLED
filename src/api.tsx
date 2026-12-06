@@ -124,11 +124,16 @@ export function showUpdateAvailableToast(
   }
 }
 
-/** Formats a Unix timestamp in seconds as a localized date string, or `""` if unset/invalid. */
+/** Formats a Unix timestamp in seconds as an EU-standard `DD/MM/YYYY` date string, or `""` if unset/invalid. */
 export function formatLastChecked(timestampSec: number): string {
   if (!Number.isFinite(timestampSec) || timestampSec <= 0) return "";
   try {
-    return new Date(timestampSec * 1000).toLocaleDateString();
+    const date = new Date(timestampSec * 1000);
+    if (Number.isNaN(date.getTime())) return "";
+    const day = String(date.getDate()).padStart(2, "0");
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const year = date.getFullYear();
+    return `${day}/${month}/${year}`;
   } catch {
     return "";
   }
