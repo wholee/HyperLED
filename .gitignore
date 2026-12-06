@@ -27,6 +27,7 @@ bower_components
 # Editors
 .idea
 *.iml
+.vscode/
 
 # OS metadata
 .DS_Store
@@ -39,8 +40,6 @@ __pycache__/
 
 /.yalc
 yalc.lock
-
-.vscode/settings.json
 
 # Ignore output folder
 
