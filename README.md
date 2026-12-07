@@ -8,7 +8,7 @@
 
 A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with a native PipeWire and EGL capture bridge (`hyperled-bridge`) and an embedded [HyperHDR](https://github.com/awawa-dev/HyperHDR) daemon.
 
-[![Version](https://img.shields.io/badge/version-1.1.5-blue.svg?style=flat-square)](https://github.com/wholee/HyperLED/releases)
+[![Version](https://img.shields.io/badge/version-1.1.6-blue.svg?style=flat-square)](https://github.com/wholee/HyperLED/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-SteamOS-1a9fff.svg?style=flat-square)](https://github.com/ValveSoftware/SteamOS)
 [![HyperHDR](https://img.shields.io/badge/HyperHDR-v22.0.0.0-purple.svg?style=flat-square)](https://github.com/awawa-dev/HyperHDR)
