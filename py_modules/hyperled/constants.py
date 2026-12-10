@@ -144,7 +144,7 @@ DEFAULT_GAME_HYPERHDR_OPTIONS = {
                 "luminanceGain": 1.0,
                 "saturationGain": 1.0,
                 # ~1/255: minimum non-zero ambient backlight floor.
-                "backlightThreshold": 0.0039,
+                "backlightThreshold": 0.0,
                 "backlightColored": False,
                 "powerLimit": 1.0,
             }

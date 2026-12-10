@@ -137,6 +137,7 @@ export function InlineSliderRow({
   max,
   step,
   decimals = 0,
+  valueSuffix = "",
   disabled = false,
   onChange,
 }: {
@@ -147,6 +148,7 @@ export function InlineSliderRow({
   max: number;
   step: number;
   decimals?: number;
+  valueSuffix?: string;
   disabled?: boolean;
   onChange: (value: number) => void;
 }) {
@@ -171,8 +173,9 @@ export function InlineSliderRow({
     [decimals, max, min, onChange, safeStep, totalSteps, value]
   );
 
-  const formattedValue =
-    decimals > 0 ? value.toFixed(decimals) : String(Math.round(value));
+  const formattedValue = `${
+    decimals > 0 ? value.toFixed(decimals) : String(Math.round(value))
+  }${valueSuffix}`;
 
   return (
     <PanelSectionRow>

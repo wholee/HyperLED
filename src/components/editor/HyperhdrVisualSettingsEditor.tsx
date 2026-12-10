@@ -341,32 +341,39 @@ export function HyperhdrVisualSettingsEditor({
           }
         />
 
-        {/* Step size 0.0039 (~1/256) matches HyperHDR's 8-bit backlight threshold increments. */}
+        {/* Display as 0–100% (100 steps) while storing HyperHDR's 0.0–1.0 backlightThreshold. */}
         <InlineSliderRow
           disabled={disabled}
           label="Minimum Backlight Level"
           description="Keeps a subtle minimum LED glow on dark scenes to prevent black-to-on snap"
-          value={Number(channel.backlightThreshold ?? 0.0039)}
+          value={(() => {
+            const raw = Number(channel.backlightThreshold ?? 0);
+            const pct = Math.round(raw * 100);
+            return raw > 0 && pct === 0 ? 1 : pct;
+          })()}
           min={0}
-          max={0.9984}
-          step={0.0039}
-          decimals={4}
+          max={100}
+          step={1}
+          valueSuffix="%"
           onChange={(v) =>
-            updateChannel({ backlightThreshold: Number(v.toFixed(4)) })
+            updateChannel({
+              backlightThreshold: Number((v / 100).toFixed(2)),
+            })
           }
         />
 
+        {/* Display as 0–100% while storing HyperHDR's 0.0–1.0 powerLimit. */}
         <InlineSliderRow
           disabled={disabled}
           label="Limit Power Output"
           description="Caps maximum LED output scale to stay within power or thermal limits"
-          value={Number(channel.powerLimit ?? 1)}
+          value={Math.round(Number(channel.powerLimit ?? 1) * 100)}
           min={0}
-          max={1}
-          step={0.01}
-          decimals={2}
+          max={100}
+          step={1}
+          valueSuffix="%"
           onChange={(v) =>
-            updateChannel({ powerLimit: Number(v.toFixed(2)) })
+            updateChannel({ powerLimit: Number((v / 100).toFixed(2)) })
           }
         />
       </PanelSection>

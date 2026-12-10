@@ -37,7 +37,7 @@ export const DEFAULT_CHANNEL: ChannelAdjustment = {
   gamma: 1.5,
   luminanceGain: 1.0,
   saturationGain: 1.0,
-  backlightThreshold: 0.0039,
+  backlightThreshold: 0,
   backlightColored: false,
   powerLimit: 1.0,
 };
