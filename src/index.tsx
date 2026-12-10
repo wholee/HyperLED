@@ -6,6 +6,7 @@
  * notifications, plus full teardown in `onDismount`.
  */
 import { addEventListener, definePlugin, removeEventListener } from "@decky/api";
+import { Router } from "@decky/ui";
 import { FaLightbulb } from "react-icons/fa";
 import { consumePendingUpdateToast, onGameStateChanged, showUpdateAvailableToast } from "./api";
 import { Content } from "./components/Content";
@@ -14,86 +15,95 @@ import { getRunningAppInfo } from "./hooks/usePluginState";
 import { UpdateToastPayload } from "./types";
 import { restoreModalOpenSounds } from "./utils/steamUi";
 
-export default definePlugin(() => {
-  // Tracks the last appId successfully sent to the backend so polling and
-  // Steam lifetime callbacks do not repeatedly trigger profile switches.
-  let lastNotifiedAppId: string | null = null;
-  // Steam's `Router.MainRunningApp` can lag several seconds behind a game exit.
-  // When `RegisterForAppLifetimeNotifications` reports `bRunning === false`, we
-  // suppress that appId for 5 seconds so polls do not re-apply the exited game's profile.
-  let recentlyExitedAppId: string | null = null;
-  let recentlyExitedUntil = 0;
+function resolveAppName(appIdNum: number): string {
+  const fromStore = window.appStore?.GetAppOverviewByAppID?.(appIdNum)?.display_name;
+  if (fromStore) return fromStore;
+  const mainApp = Router.MainRunningApp;
+  if (mainApp?.appid === appIdNum && mainApp.display_name) {
+    return mainApp.display_name;
+  }
+  return "";
+}
 
-  const notifyCurrentGame = () => {
-    const raw = getRunningAppInfo();
-    let { appId, appName } = raw;
-    if (recentlyExitedAppId) {
-      if (appId === recentlyExitedAppId && Date.now() < recentlyExitedUntil) {
-        // Treat the lagging appId as exited until the suppression window expires.
-        appId = "";
-        appName = "";
-      } else if (appId !== recentlyExitedAppId) {
-        // Router caught up or switched to a different game; clear suppression early.
-        recentlyExitedAppId = null;
-      }
-    }
-    if (appId === lastNotifiedAppId) return;
+export default definePlugin(() => {
+  let disposed = false;
+  // Tracks the last appId sent to the backend so duplicate callbacks or
+  // fallback polls do not repeatedly trigger profile switches.
+  let lastNotifiedAppId: string | null = null;
+  // Event-driven set of running apps (appId -> display_name), ordered by most recent start.
+  const runningApps = new Map<string, string>();
+  let hasLifetimeEvent = false;
+
+  const notifyBackend = (appId: string, appName: string) => {
+    if (disposed || appId === lastNotifiedAppId) return;
     lastNotifiedAppId = appId;
     void onGameStateChanged(appId, appName).catch(() => {
-      // Reset so the next poll retries if the backend call failed.
-      lastNotifiedAppId = null;
+      // Only reset if a newer transition has not already superseded this one.
+      if (!disposed && lastNotifiedAppId === appId) {
+        lastNotifiedAppId = null;
+      }
     });
   };
 
-  // Defer initial sync briefly so Steam's Router has time to populate after plugin load.
-  setTimeout(notifyCurrentGame, 1000);
+  const syncFromRouter = () => {
+    const { appId, appName } = getRunningAppInfo();
+    notifyBackend(appId, appName);
+  };
 
-  // Undocumented Steam Client API for immediate game start/exit events.
-  const steamClient = (
-    window as unknown as {
-      SteamClient?: {
-        GameSessions?: {
-          RegisterForAppLifetimeNotifications?: (
-            cb: (data: { unAppID?: number; bRunning?: boolean }) => void
-          ) => { unregister?: () => void };
-        };
-      };
+  const seedFromRouter = () => {
+    // If a lifetime event already fired before initial sync, trust event state.
+    if (disposed || hasLifetimeEvent) return;
+    const routerApps = Array.isArray(Router.RunningApps) ? Router.RunningApps : [];
+    for (const app of routerApps) {
+      if (app?.appid) {
+        runningApps.set(String(app.appid), app.display_name || "");
+      }
     }
-  ).SteamClient;
+    const { appId, appName } = getRunningAppInfo();
+    if (appId) {
+      // Ensure MainRunningApp is last (active) in insertion order.
+      runningApps.delete(appId);
+      runningApps.set(appId, appName);
+    }
+    notifyBackend(appId, appName);
+  };
+
+  // Defer initial sync briefly so Steam's Router has time to populate after plugin load.
+  const initialSyncTimer = setTimeout(seedFromRouter, 1000);
 
   const lifetimeReg =
-    steamClient?.GameSessions?.RegisterForAppLifetimeNotifications?.(
+    window.SteamClient?.GameSessions?.RegisterForAppLifetimeNotifications?.(
       (data) => {
-        if (data?.bRunning && data?.unAppID) {
-          const startedId = String(data.unAppID);
-          if (recentlyExitedAppId === startedId) {
-            // Same game was relaunched within the exit suppression window.
-            recentlyExitedAppId = null;
-          }
-          // Pre-emptively mark as notified so the fallback poller does not race
-          // with the 300ms delay below.
-          lastNotifiedAppId = startedId;
-          // Wait briefly for `Router.MainRunningApp.display_name` to become available.
-          setTimeout(() => {
-            const { appId, appName } = getRunningAppInfo();
-            const resolvedName = appId === startedId ? appName : "";
-            void onGameStateChanged(startedId, resolvedName).catch(() => {
-              lastNotifiedAppId = null;
-            });
-          }, 300);
+        if (disposed || !data?.unAppID) return;
+        hasLifetimeEvent = true;
+        const appId = String(data.unAppID);
+
+        if (data.bRunning) {
+          const appName = resolveAppName(data.unAppID);
+          runningApps.delete(appId);
+          runningApps.set(appId, appName);
+          notifyBackend(appId, appName);
         } else {
-          if (data?.bRunning === false && data?.unAppID) {
-            recentlyExitedAppId = String(data.unAppID);
-            recentlyExitedUntil = Date.now() + 5000;
+          runningApps.delete(appId);
+          // Pick the remaining active app (preferring Router.MainRunningApp if still tracked).
+          const main = getRunningAppInfo();
+          if (main.appId && runningApps.has(main.appId)) {
+            notifyBackend(main.appId, runningApps.get(main.appId) || main.appName);
+            return;
           }
-          setTimeout(notifyCurrentGame, 150);
+          let nextAppId = "";
+          let nextAppName = "";
+          for (const [id, name] of runningApps) {
+            nextAppId = id;
+            nextAppName = name;
+          }
+          notifyBackend(nextAppId, nextAppName);
         }
       }
     );
 
-  // Fallback poller in case SteamClient lifetime events are unavailable or miss
-  // a transition (e.g. non-Steam apps or Steam UI reloads).
-  const gamePollInterval = setInterval(notifyCurrentGame, 3000);
+  // Only poll Router.MainRunningApp if SteamClient lifetime events are unavailable.
+  const fallbackPollInterval = lifetimeReg ? null : setInterval(syncFromRouter, 3000);
 
   // Live update notification emitted by the Python backend.
   const handleUpdateToastEvent = (payload: UpdateToastPayload) => {
@@ -122,8 +132,12 @@ export default definePlugin(() => {
     content: <Content />,
     icon: <FaLightbulb />,
     onDismount: () => {
+      disposed = true;
       restoreModalOpenSounds();
-      clearInterval(gamePollInterval);
+      clearTimeout(initialSyncTimer);
+      if (fallbackPollInterval !== null) {
+        clearInterval(fallbackPollInterval);
+      }
       clearTimeout(pendingToastTimer);
       removeEventListener("hyperled_update_available", handleUpdateToastEvent);
       lifetimeReg?.unregister?.();
