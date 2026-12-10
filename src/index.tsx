@@ -12,7 +12,6 @@ import { Content } from "./components/Content";
 import { TitleView, clearStatusBanner } from "./components/StatusBanner";
 import { getRunningAppInfo } from "./hooks/usePluginState";
 import { UpdateToastPayload } from "./types";
-import { restoreModalOpenSounds } from "./utils/steamUi";
 
 export default definePlugin(() => {
   // Tracks the last appId successfully sent to the backend so polling and
@@ -122,7 +121,6 @@ export default definePlugin(() => {
     content: <Content />,
     icon: <FaLightbulb />,
     onDismount: () => {
-      restoreModalOpenSounds();
       clearInterval(gamePollInterval);
       clearTimeout(pendingToastTimer);
       removeEventListener("hyperled_update_available", handleUpdateToastEvent);

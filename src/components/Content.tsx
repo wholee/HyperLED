@@ -17,7 +17,7 @@ import { STATUS_POLL_MS } from "../constants";
 import { usePluginConfigDraft, useRunningAppInfo } from "../hooks/usePluginState";
 import { BackgroundEffectStatus, BridgeStatus, PluginStatusSnapshot } from "../types";
 import { getErrorMessage } from "../utils/normalize";
-import { closeAllSideMenus, resolveModalTarget, suppressModalOpenSounds } from "../utils/steamUi";
+import { closeAllSideMenus, resolveModalTarget } from "../utils/steamUi";
 
 export function Content() {
   const status = useStatusBanner();
@@ -208,7 +208,6 @@ export function Content() {
     }
 
     const { browserWindow, menuStore } = resolveModalTarget();
-    suppressModalOpenSounds(650);
     openSettingsTimerRef.current = setTimeout(() => {
       openSettingsTimerRef.current = null;
       if (!mountedRef.current || settingsModalMountedRef.current) {
