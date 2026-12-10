@@ -112,10 +112,12 @@ function CpuProcessItem({
  */
 export function HyperledSettingsModal({
   closeModal,
+  targetWindow,
   targetMenuStore,
   onMountedChange,
 }: {
   closeModal?: () => void;
+  targetWindow?: Window;
   targetMenuStore?: ModalMenuStoreLike;
   onMountedChange?: (mounted: boolean) => void;
 }) {
@@ -482,6 +484,11 @@ export function HyperledSettingsModal({
     dropdownPopup,
     targetMenuStore,
   ]);
+
+  const getModalWindow = useCallback(
+    () => modalHeaderRef.current?.ownerDocument?.defaultView ?? targetWindow,
+    [targetWindow]
+  );
 
   const customGameActive = Boolean(
     runningApp.appId && runningApp.appId !== "default" && hasExistingGameProfile
@@ -967,6 +974,7 @@ export function HyperledSettingsModal({
               showHdrOption={showHdrOption}
               perProfileCaptureResolution={perProfileCaptureResolution}
               showAutorestartNote={hyperhdrBuild === "normal"}
+              getModalWindow={getModalWindow}
             />
           )}
           {activeTab === "per-game" && (
@@ -976,6 +984,7 @@ export function HyperledSettingsModal({
               showHdrOption={showHdrOption}
               perProfileCaptureResolution={perProfileCaptureResolution}
               showAutorestartNote={hyperhdrBuild === "normal"}
+              getModalWindow={getModalWindow}
             />
           )}
           {activeTab === "settings" && (
@@ -984,6 +993,7 @@ export function HyperledSettingsModal({
               perProfileCaptureResolution={perProfileCaptureResolution}
               showAlwaysSendBridgeData={showAlwaysSendBridgeData}
               onHyperhdrBuildChange={setHyperhdrBuild}
+              getModalWindow={getModalWindow}
             />
           )}
         </div>

@@ -180,26 +180,15 @@ function isSharedJsContextWindow(win: Window | undefined): boolean {
   return Boolean(win && win === window && document.title !== "SP");
 }
 
-function getSteamWindowStore() {
-  return (
-    Router.WindowStore ??
-    (Router as unknown as { m_WindowStore?: typeof Router.WindowStore })
-      .m_WindowStore
-  );
-}
-
 /**
  * Resolves the visible Steam `BrowserWindow` and its `MenuStore` for hosting a
- * centered modal, walking a priority fallback chain:
+ * centered modal, walking a 3-step fallback chain:
  * 1. Currently focused GamepadUI or in-game overlay window (best when invoked in-game).
- * 2. `GamepadUIMainWindowInstance` (main Big Picture / SteamOS `SP` window).
- * 3. Any GamepadUI/overlay window in `SteamUIWindows`.
- * 4. Any non-`SharedJSContext` window in `SteamUIWindows`.
- * 5. Decky's `findSP()` fallback.
+ * 2. `Router.WindowStore.GamepadUIMainWindowInstance` (main Big Picture / SteamOS `SP` window).
+ * 3. Decky's `findSP()` fallback.
  */
 export function resolveModalTarget(): ModalTarget {
-  const windowStore = getSteamWindowStore();
-  const mainInstance = windowStore?.GamepadUIMainWindowInstance;
+  const mainInstance = Router.WindowStore?.GamepadUIMainWindowInstance;
 
   try {
     const focused = Router.GetFocusedWindowInstance?.();
@@ -234,33 +223,6 @@ export function resolveModalTarget(): ModalTarget {
     };
   }
 
-  const gamepadWindow = windowStore?.SteamUIWindows?.find(
-    (w) =>
-      Boolean(w?.BrowserWindow) &&
-      !isSharedJsContextWindow(w.BrowserWindow) &&
-      (w.IsGamepadUIWindow?.() ||
-        w.IsMainGamepadUIWindow?.() ||
-        w.IsGamepadUIOverlayWindow?.())
-  );
-  if (gamepadWindow?.BrowserWindow) {
-    return {
-      browserWindow: gamepadWindow.BrowserWindow,
-      menuStore: gamepadWindow.MenuStore,
-    };
-  }
-
-  const firstWindow = windowStore?.SteamUIWindows?.find(
-    (w) =>
-      Boolean(w?.BrowserWindow) &&
-      !isSharedJsContextWindow(w.BrowserWindow)
-  );
-  if (firstWindow?.BrowserWindow) {
-    return {
-      browserWindow: firstWindow.BrowserWindow,
-      menuStore: firstWindow.MenuStore,
-    };
-  }
-
   let spWindow: Window | undefined;
   try {
     spWindow = findSP();
@@ -271,7 +233,7 @@ export function resolveModalTarget(): ModalTarget {
   return {
     browserWindow:
       spWindow && !isSharedJsContextWindow(spWindow) ? spWindow : undefined,
-    menuStore: mainInstance?.MenuStore ?? firstWindow?.MenuStore,
+    menuStore: mainInstance?.MenuStore,
   };
 }
 
@@ -300,7 +262,7 @@ export function closeAllSideMenus(preferredMenuStore?: ModalMenuStoreLike) {
 
   tryClose(preferredMenuStore);
 
-  const mainMenuStore = getSteamWindowStore()?.GamepadUIMainWindowInstance
+  const mainMenuStore = Router.WindowStore?.GamepadUIMainWindowInstance
     ?.MenuStore;
   if (mainMenuStore && mainMenuStore !== preferredMenuStore) {
     try {

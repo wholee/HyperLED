@@ -25,7 +25,6 @@ import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG, HYPERHDR_BUILD_O
 import { useAvailableEffects, usePluginConfigDraft } from "../../hooks/usePluginState";
 import { ApplyUpdateResult, EffectValue, HyperhdrBuild, HyperhdrForegroundEffectConfig, UpdateStatus } from "../../types";
 import { getErrorMessage, normalizeForegroundEffectConfig } from "../../utils/normalize";
-import { resolveModalTarget } from "../../utils/steamUi";
 
 /**
  * Tab content for global plugin preferences, HyperHDR build selection, startup
@@ -36,11 +35,13 @@ export function SettingsTabContent({
   perProfileCaptureResolution,
   showAlwaysSendBridgeData,
   onHyperhdrBuildChange,
+  getModalWindow,
 }: {
   onCloseModal?: () => void;
   perProfileCaptureResolution: boolean;
   showAlwaysSendBridgeData: boolean;
   onHyperhdrBuildChange?: (build: HyperhdrBuild) => void;
+  getModalWindow?: () => Window | undefined;
 }) {
   const { draft, draftRef, updateDraft, commitDraft } = usePluginConfigDraft();
   const effectOptions = useAvailableEffects();
@@ -304,7 +305,7 @@ export function SettingsTabContent({
           setUpdateStatus(refreshed);
         }
         const versionLabel = res.version ? `v${res.version}` : "the latest version";
-        const { browserWindow } = resolveModalTarget();
+        const targetWindow = getModalWindow?.();
         const confirmElement = (
           <ConfirmModal
             strTitle="Restart Decky Loader?"
@@ -349,7 +350,7 @@ export function SettingsTabContent({
           />
         );
         try {
-          showModal(confirmElement, browserWindow);
+          showModal(confirmElement, targetWindow);
         } catch {
           showModal(confirmElement);
         }

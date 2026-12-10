@@ -220,6 +220,7 @@ export function Content() {
       // instead of bouncing focus back to the running game.
       const modalElement = (
         <HyperledSettingsModal
+          targetWindow={browserWindow}
           targetMenuStore={menuStore}
           onMountedChange={(mounted) => {
             settingsModalMountedRef.current = mounted;

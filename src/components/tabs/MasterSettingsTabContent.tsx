@@ -23,7 +23,6 @@ import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_BACKGROUND_EFFECT_CFG, DEFAULT_BLACKBOR
 import { useAvailableEffects } from "../../hooks/usePluginState";
 import { EffectValue, GameProfileSummary, HyperhdrBackgroundEffectConfig, HyperhdrBlackborderConfig, HyperhdrColorConfig, HyperhdrSmoothingConfig } from "../../types";
 import { getErrorMessage, normalizeBackgroundEffectConfig, normalizeBlackborderConfig, normalizeColorConfig, normalizeSmoothingConfig, parseIntInRange } from "../../utils/normalize";
-import { resolveModalTarget } from "../../utils/steamUi";
 
 /**
  * Tab content for viewing, editing, and copying into the Global (`"default"`)
@@ -35,12 +34,14 @@ export function MasterSettingsTabContent({
   showHdrOption,
   perProfileCaptureResolution,
   showAutorestartNote,
+  getModalWindow,
 }: {
   customGameActive: boolean;
   customGameLabel: string;
   showHdrOption: boolean;
   perProfileCaptureResolution: boolean;
   showAutorestartNote: boolean;
+  getModalWindow?: () => Window | undefined;
 }) {
   const effectOptions = useAvailableEffects();
   const [enabled, setEnabled] = useState<boolean>(true);
@@ -282,7 +283,7 @@ export function MasterSettingsTabContent({
 
   const openLoadProfileModal = () => {
     if (customGameActive) return;
-    const { browserWindow } = resolveModalTarget();
+    const targetWindow = getModalWindow?.();
     const modalElement = (
       <LoadGameProfileModal
         targetAppId="default"
@@ -291,7 +292,7 @@ export function MasterSettingsTabContent({
       />
     );
     try {
-      showModal(modalElement, browserWindow);
+      showModal(modalElement, targetWindow);
     } catch {
       showModal(modalElement);
     }

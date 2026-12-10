@@ -25,7 +25,6 @@ import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_BACKGROUND_EFFECT_CFG, DEFAULT_BLACKBOR
 import { useAvailableEffects } from "../../hooks/usePluginState";
 import { EffectValue, GameProfileSummary, HyperhdrBackgroundEffectConfig, HyperhdrBlackborderConfig, HyperhdrColorConfig, HyperhdrSmoothingConfig } from "../../types";
 import { getErrorMessage, normalizeBackgroundEffectConfig, normalizeBlackborderConfig, normalizeColorConfig, normalizeSmoothingConfig, parseIntInRange } from "../../utils/normalize";
-import { resolveModalTarget } from "../../utils/steamUi";
 
 /**
  * Tab content for creating, editing, copying, and removing a per-game HyperHDR
@@ -37,12 +36,14 @@ export function PerGameTabContent({
   showHdrOption,
   perProfileCaptureResolution,
   showAutorestartNote,
+  getModalWindow,
 }: {
   runningApp: { appId: string; appName: string };
   onProfilePresenceChange: (exists: boolean, resolvedName?: string) => void;
   showHdrOption: boolean;
   perProfileCaptureResolution: boolean;
   showAutorestartNote: boolean;
+  getModalWindow?: () => Window | undefined;
 }) {
   const effectOptions = useAvailableEffects();
   const [selectedAppId, setSelectedAppId] = useState<string>("");
@@ -413,7 +414,7 @@ export function PerGameTabContent({
 
   const openLoadProfileModal = () => {
     if (!selectedAppId) return;
-    const { browserWindow } = resolveModalTarget();
+    const targetWindow = getModalWindow?.();
     const modalElement = (
       <LoadGameProfileModal
         targetAppId={selectedAppId}
@@ -422,7 +423,7 @@ export function PerGameTabContent({
       />
     );
     try {
-      showModal(modalElement, browserWindow);
+      showModal(modalElement, targetWindow);
     } catch {
       showModal(modalElement);
     }
