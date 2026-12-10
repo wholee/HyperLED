@@ -282,9 +282,10 @@ export interface ColorMatrixValues {
   black: RgbTuple;
 }
 
-/** Request payload to open the 8-point RGB color matrix calibration overlay. */
+/** Request payload to open the RGB color matrix calibration overlay (8-point in ICE mode, 3-channel RGB in classic mode). */
 export interface ColorMatrixOverlayRequest {
   initialValues: ColorMatrixValues;
+  classicConfig?: boolean;
   onChange: (next: ColorMatrixValues) => void;
   triggerEl: HTMLElement | null;
 }

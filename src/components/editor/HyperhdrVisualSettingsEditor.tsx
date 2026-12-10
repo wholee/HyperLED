@@ -87,6 +87,7 @@ export function HyperhdrVisualSettingsEditor({
         white: [...channel.white] as RgbTuple,
         black: [...channel.black] as RgbTuple,
       },
+      classicConfig: !iceEnabled,
       onChange: (next) => {
         updateChannel({
           red: next.red,
@@ -146,18 +147,6 @@ export function HyperhdrVisualSettingsEditor({
               onChange={(v) =>
                 onChangeColor({ ...color, sparse_processing: v })
               }
-            />
-          </div>
-        </PanelSectionRow>
-
-        <PanelSectionRow>
-          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-            <ToggleField
-              disabled={disabled}
-              label="Infinite Color Engine"
-              description="Uses HyperHDR's floating-point linear sRGB pipeline instead of legacy color processing"
-              checked={iceEnabled}
-              onChange={(v) => updateChannel({ classic_config: !v })}
             />
           </div>
         </PanelSectionRow>
@@ -244,9 +233,25 @@ export function HyperhdrVisualSettingsEditor({
 
         <PanelSectionRow>
           <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              disabled={disabled}
+              label="Infinite Color Engine"
+              description="Uses HyperHDR's floating-point linear sRGB pipeline instead of legacy color processing"
+              checked={iceEnabled}
+              onChange={(v) => updateChannel({ classic_config: !v })}
+            />
+          </div>
+        </PanelSectionRow>
+
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
             <Field
               label="Color Calibration Matrix"
-              description="Maps each channel and secondary hue to output RGB values for white balance and tint correction"
+              description={
+                iceEnabled
+                  ? "8-color matrix (Infinite Color Engine on): maps primary, secondary, white, and black channels to output RGB values"
+                  : "3-color matrix (Infinite Color Engine off): maps primary Red, Green, and Blue channels to output RGB values"
+              }
             >
               <div
                 ref={matrixBtnWrapRef}

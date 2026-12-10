@@ -15,10 +15,12 @@ import { ColorMatrixValues, RgbTuple } from "../../types";
  */
 export function RgbCalibrationMatrix({
   values,
+  classicConfig = false,
   disabled = false,
   onChange,
 }: {
   values: ColorMatrixValues;
+  classicConfig?: boolean;
   disabled?: boolean;
   onChange: (next: ColorMatrixValues) => void;
 }) {
@@ -30,7 +32,7 @@ export function RgbCalibrationMatrix({
     return Math.max(0, Math.min(255, Math.round(n)));
   };
 
-  const rows: {
+  const allRows: {
     key: keyof ColorMatrixValues;
     label: string;
     accent: string;
@@ -50,6 +52,10 @@ export function RgbCalibrationMatrix({
     { key: "white", label: "White", accent: "#f8f9fa", value: values.white },
     { key: "black", label: "Black", accent: "#adb5bd", value: values.black },
   ];
+
+  // In HyperHDR v22 classic mode (`classic_config: true`), only primary RGB
+  // channels are active; cyan/magenta/yellow/white/black are ICE-only.
+  const rows = classicConfig ? allRows.slice(0, 3) : allRows;
 
   const columns: { label: string; color: string }[] = [
     { label: "R", color: "#ff6b6b" },

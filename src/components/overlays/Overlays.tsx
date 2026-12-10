@@ -363,8 +363,9 @@ export function ColorMatrixOverlay({
               lineHeight: 1.35,
             }}
           >
-            Maps each channel and secondary hue to output RGB values. Changes
-            save and apply automatically 2 seconds after any change.
+            {request.classicConfig
+              ? "3-color matrix (Infinite Color Engine off): maps primary Red, Green, and Blue channels to output RGB values."
+              : "8-color matrix (Infinite Color Engine on): maps primary, secondary, white, and black channels to output RGB values."}
           </div>
         </div>
 
@@ -382,7 +383,11 @@ export function ColorMatrixOverlay({
             padding: "12px 16px 20px 16px",
           }}
         >
-          <RgbCalibrationMatrix values={values} onChange={handleMatrixChange} />
+          <RgbCalibrationMatrix
+            values={values}
+            classicConfig={Boolean(request.classicConfig)}
+            onChange={handleMatrixChange}
+          />
         </div>
 
         <div ref={footerRef}>
