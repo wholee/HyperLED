@@ -215,8 +215,9 @@ export function Content() {
         return;
       }
 
-      closeAllSideMenus(menuStore);
-
+      // Defer closing side menus to `HyperledSettingsModal`'s post-mount effect
+      // so Steam keeps ClientUI focused while the modal attaches its focus tree
+      // instead of bouncing focus back to the running game.
       const modalElement = (
         <HyperledSettingsModal
           targetMenuStore={menuStore}
