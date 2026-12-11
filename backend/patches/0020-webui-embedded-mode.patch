@@ -2,9 +2,7 @@ diff --git a/www/index.html b/www/index.html
 index bf85ba4..e31a9c2 100644
 --- a/www/index.html
 +++ b/www/index.html
-@@ -78,6 +78,19 @@
- 			box-shadow: 0 2px 5px rgba(0,0,0,0.2);
- 		}
+@@ -80,6 +80,22 @@
  
 +		body.hyperled-embedded #main-window-aside,
 +		body.hyperled-embedded .main-header,
@@ -25,3 +23,5 @@ index bf85ba4..e31a9c2 100644
 +	</script>
  
      <body class="sidebar-mini layout-fixed layout-navbar-not-fixed dark-mode">
+ 		<div class="wrapper">
+ 			<noscript>
