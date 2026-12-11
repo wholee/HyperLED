@@ -1,6 +1,5 @@
 # Maintainer: HyperLED Maintainers <https://github.com/wholee/HyperLED>
 pkgname=hyperled-desktop-bin
-_pkgver=2.0.0-beta
 pkgver=2.0.0beta
 pkgrel=1
 pkgdesc="Standalone HyperLED ambient lighting daemon, bundled HyperHDR, Local Web UI, and tray icon"
@@ -15,7 +14,7 @@ optdepends=(
 provides=('hyperled-bridge')
 conflicts=('hyperled-bridge')
 install=hyperled-desktop-bin.install
-source=("HyperLED-desktop-${_pkgver}.tar.gz::${url}/releases/download/v${_pkgver}/HyperLED-desktop.tar.gz")
+source=("HyperLED-desktop-${pkgver}.tar.gz::${url}/releases/download/v${pkgver}/HyperLED-desktop.tar.gz")
 sha256sums=('SKIP')
 
 package() {

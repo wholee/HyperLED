@@ -100,7 +100,11 @@ class UpdaterMixin:
         if "-" in raw:
             core, pre = raw.split("-", 1)
         else:
-            core, pre = raw, ""
+            m = re.match(r"^(\d+(?:\.\d+)*)([A-Za-z][A-Za-z0-9.]*)$", raw)
+            if m:
+                core, pre = m.group(1), m.group(2)
+            else:
+                core, pre = raw, ""
 
         nums: list[int] = []
         for part in core.split("."):
