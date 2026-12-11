@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      create_draft_release:
+        description: 'Create a Draft GitHub Release (no public tag created until published)'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -49,9 +54,20 @@ jobs:
               echo "::error::Git tag '${GITHUB_REF_NAME}' (${tag_version}) does not match package.json version (${pkg_version})"
               exit 1
             fi
+            release_tag="${GITHUB_REF_NAME}"
+          else
+            release_tag="v${pkg_version}"
+          fi
+
+          is_prerelease="false"
+          if [[ "${pkg_version}" =~ (alpha|beta|rc) ]]; then
+            is_prerelease="true"
           fi
 
           echo "PLUGIN_NAME=${plugin_name}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=${release_tag}" >> "$GITHUB_ENV"
+          echo "RELEASE_REF=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=${is_prerelease}" >> "$GITHUB_ENV"
 
       - name: Install Decky CLI
         shell: bash
@@ -255,10 +271,14 @@ jobs:
           ls -lh out/HyperLED-desktop.tar.gz out/hyperled-bridge-linux-x86_64.tar.gz
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_draft_release)
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           draft: true
+          prerelease: ${{ env.IS_PRERELEASE }}
           files: |
             out/${{ env.PLUGIN_NAME }}.zip
             out/${{ env.PLUGIN_NAME }}-root.zip
@@ -276,10 +296,10 @@ jobs:
             - **`hyperled-bridge-linux-x86_64.tar.gz`** — Lightweight capture-bridge-only archive for streaming to an existing local or remote HyperHDR server.
 
             > **Why does `HyperLED-root.zip` request root?**
-            > Root is used **only** to apply the `cap_sys_admin+ep` capability to `hyperled-bridge` ([`py_modules/hyperled/capabilities.py`](https://github.com/wholee/HyperLED/blob/${{ github.ref_name }}/py_modules/hyperled/capabilities.py)) so it can read the display framebuffer in Desktop Mode without screen-sharing dialogs. Both HyperHDR and `hyperled-bridge` immediately drop privileges and run as the normal `deck` user.
+            > Root is used **only** to apply the `cap_sys_admin+ep` capability to `hyperled-bridge` ([`py_modules/hyperled/capabilities.py`](https://github.com/wholee/HyperLED/blob/${{ env.RELEASE_REF }}/py_modules/hyperled/capabilities.py)) so it can read the display framebuffer in Desktop Mode without screen-sharing dialogs. Both HyperHDR and `hyperled-bridge` immediately drop privileges and run as the desktop user.
 
             ### Upstream HyperHDR Source & Licenses
-            Bundled `bin/HyperHDR-custom.AppImage` and `bin/HyperHDR.AppImage` are built from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) using [`backend/Dockerfile`](https://github.com/wholee/HyperLED/blob/${{ github.ref_name }}/backend/Dockerfile) and [`backend/patches/`](https://github.com/wholee/HyperLED/tree/${{ github.ref_name }}/backend/patches). License texts for HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled SteamOS Holo/Arch shared libraries are included inside each release zip (`bin/` and `usr/share/licenses/` inside each AppImage).
+            Bundled `bin/HyperHDR-custom.AppImage` and `bin/HyperHDR.AppImage` are built from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) using [`backend/Dockerfile`](https://github.com/wholee/HyperLED/blob/${{ env.RELEASE_REF }}/backend/Dockerfile) and [`backend/patches/`](https://github.com/wholee/HyperLED/tree/${{ env.RELEASE_REF }}/backend/patches). License texts for HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled SteamOS Holo/Arch shared libraries are included inside each release zip (`bin/` and `usr/share/licenses/` inside each AppImage).
 
             Report issues with these bundled HyperHDR builds to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
           generate_release_notes: true
