@@ -220,6 +220,7 @@ static void print_usage(const char *prog) {
             "  -a  Gamescope focus AppID: 0=composite with overlay, >0=game only (default: %" PRIu64 ", env: FLATBUF_APPID)\n"
             "  -D  Disable Desktop Mode capture   (env: FLATBUF_DESKTOP_CAPTURE=0)\n"
             "  -N  Never request Wayland ScreenCast portal sharing (env: FLATBUF_PORTAL_CAPTURE=0)\n"
+            "  -m  KMS monitor policy: auto|external|internal|<connector> (default: auto, env: FLATBUF_MONITOR)\n"
             "  -s  Control UNIX socket path         (env: FLATBUF_CTL_SOCK)\n"
             "  -P  Pause active instance (keeps PipeWire stream attached)\n"
             "  -R  Resume paused instance (applies -u/-i/-p/-t/-T/-w/-h/-f/-a/-D/-N if passed)\n"
@@ -252,6 +253,9 @@ int main(int argc, char *argv[]) {
         unix_sock = "";
 
     const char *ctl_override = NULL;
+    const char *monitor_policy = getenv("FLATBUF_MONITOR");
+    if (!monitor_policy || !*monitor_policy)
+        monitor_policy = "auto";
     int port = DEFAULT_PORT;
     int startup_timeout_ms = DEFAULT_STARTUP_TIMEOUT_MS;
     int runtime_timeout_ms = DEFAULT_RUNTIME_TIMEOUT_MS;
@@ -306,7 +310,7 @@ int main(int argc, char *argv[]) {
         verbose = 1;
 
     int opt;
-    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNs:PRSqv")) != -1) {
+    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNm:s:PRSqv")) != -1) {
         switch (opt) {
         case 'u':
             unix_sock = optarg;
@@ -363,6 +367,9 @@ int main(int argc, char *argv[]) {
             break;
         case 'N':
             portal_capture = 0;
+            break;
+        case 'm':
+            monitor_policy = optarg;
             break;
         case 's':
             ctl_override = optarg;
@@ -445,6 +452,7 @@ int main(int argc, char *argv[]) {
     };
     snprintf(ctx.host, sizeof(ctx.host), "%s", host);
     snprintf(ctx.unix_sock, sizeof(ctx.unix_sock), "%s", unix_sock);
+    snprintf(ctx.monitor_policy, sizeof(ctx.monitor_policy), "%s", monitor_policy);
 
     if (!ctx.packet || !ctx.rgba_tmp) {
         perror("malloc");
@@ -597,7 +605,7 @@ int main(int argc, char *argv[]) {
         } else if (running && !ctx.core_error && !ctx.reconnect_stream &&
                    ctx.pending_source == CAPTURE_KMS) {
             /* Priority 2: Silent DRM/KMS Desktop Mode (keep PipeWire registry attached to detect Gamescope return) */
-            if (kms_open(&ctx.kms) == 0) {
+            if (kms_open(&ctx.kms, ctx.monitor_policy) == 0) {
                 ctx.active_source = CAPTURE_KMS;
                 ctx.capture_inactive_since_ns = 0;
 
