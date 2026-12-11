@@ -62,6 +62,7 @@ from hyperled.network_db import HyperhdrDatabaseMixin
 from hyperled.processes import ProcessBridgeMixin
 from hyperled.profiles import ProfilesMixin
 from hyperled.updater import UpdaterMixin
+from hyperled.web_server import HyperledWebServer
 
 
 class Plugin(
@@ -113,6 +114,7 @@ class Plugin(
         self._update_startup_task = None
         self._update_restart_task = None
         self._cpu_monitor_task = None
+        self._web_server: HyperledWebServer | None = None
         # Threading locks guard state accessed from asyncio.to_thread workers
         # (CPU /proc sampling, SQLite DB I/O, tokens.json, and default profile).
         self._cpu_lock = threading.Lock()
@@ -450,6 +452,20 @@ class Plugin(
         self._cpu_monitor_task = asyncio.create_task(self._cpu_monitor_loop())
         self._handle_startup_update_boot()
         self._update_startup_task = asyncio.create_task(self._startup_update_check_loop())
+
+        if os.environ.get("HYPERLED_NO_WEB", "") != "1":
+            web_host = os.environ.get("HYPERLED_WEB_HOST") or str(
+                self.config.get("web_ui_host", "127.0.0.1") or "127.0.0.1"
+            )
+            web_port_env = os.environ.get("HYPERLED_WEB_PORT")
+            web_port = (
+                int(web_port_env)
+                if web_port_env and web_port_env.isdigit()
+                else int(self.config.get("web_ui_port", 8095) or 8095)
+            )
+            self._web_server = HyperledWebServer(self, host=web_host, port=web_port)
+            await self._web_server.start()
+
         await self._emit_status_update(force=True)
 
     async def _unload(self):
@@ -489,6 +505,10 @@ class Plugin(
             self._cpu_monitor_task.cancel()
             await self._finish_task(self._cpu_monitor_task, timeout=1.0)
             self._cpu_monitor_task = None
+
+        if self._web_server is not None:
+            await self._web_server.stop()
+            self._web_server = None
 
         results = await asyncio.gather(
             self.quit_pipe(),
