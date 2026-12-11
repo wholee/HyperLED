@@ -1,0 +1,8 @@
+post_install() {
+  echo ":: For silent zero-copy DRM/KMS Desktop Mode capture (no Wayland portal prompt), run:"
+  echo "   sudo setcap cap_sys_admin+ep /usr/bin/hyperled-bridge"
+}
+
+post_upgrade() {
+  post_install
+}

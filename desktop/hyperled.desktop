@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HyperLED
+Comment=Ambient lighting controller and HyperHDR setup
+Exec=xdg-open http://127.0.0.1:8095
+Icon=video-display
+Terminal=false
+Categories=Utility;AudioVideo;

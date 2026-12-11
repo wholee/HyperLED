@@ -1,0 +1,13 @@
+[Unit]
+Description=HyperLED System Tray Icon
+After=graphical-session.target hyperled.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/hyperled/hyperled-tray.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

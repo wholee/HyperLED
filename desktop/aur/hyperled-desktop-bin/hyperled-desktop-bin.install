@@ -1,0 +1,13 @@
+post_install() {
+  echo ":: Enable HyperLED user services with:"
+  echo "   systemctl --user enable --now hyperled.service hyperled-tray.service"
+  echo ":: Local Web UI: http://127.0.0.1:8095"
+  echo ":: For silent zero-copy DRM/KMS Desktop Mode capture (no Wayland portal prompt), run:"
+  echo "   sudo setcap cap_sys_admin+ep /usr/bin/hyperled-bridge"
+}
+
+post_upgrade() {
+  echo ":: Restart HyperLED after upgrade: systemctl --user restart hyperled.service"
+  echo ":: Re-apply KMS capability if using silent KMS capture:"
+  echo "   sudo setcap cap_sys_admin+ep /usr/bin/hyperled-bridge"
+}

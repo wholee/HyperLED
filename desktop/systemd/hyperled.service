@@ -1,0 +1,13 @@
+[Unit]
+Description=HyperLED Standalone Ambient Lighting Daemon
+After=graphical-session.target pipewire.service
+Wants=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/hyperled/main.py --plugin-dir %h/.local/share/hyperled
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

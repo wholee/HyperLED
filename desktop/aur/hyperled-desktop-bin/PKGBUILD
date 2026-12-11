@@ -1,0 +1,44 @@
+# Maintainer: HyperLED Maintainers <https://github.com/wholee/HyperLED>
+pkgname=hyperled-desktop-bin
+pkgver=0.0.0
+pkgrel=1
+pkgdesc="Standalone HyperLED ambient lighting daemon, bundled HyperHDR, Local Web UI, and tray icon"
+arch=('x86_64')
+url="https://github.com/wholee/HyperLED"
+license=('MIT' 'GPL-3.0-or-later')
+depends=('python' 'libpipewire' 'libdrm' 'libglvnd' 'mesa' 'wayland' 'libx11' 'libxext' 'systemd-libs' 'fuse3')
+optdepends=(
+  'python-gobject: System tray icon (hyperled-tray)'
+  'python-psutil: Optional faster process/network inspection'
+)
+provides=('hyperled-bridge')
+conflicts=('hyperled-bridge')
+install=hyperled-desktop-bin.install
+source=("HyperLED-desktop-${pkgver}.tar.gz::${url}/releases/download/v${pkgver}/HyperLED-desktop.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "${srcdir}/HyperLED-desktop"
+
+  install -dm755 "${pkgdir}/usr/lib/hyperled/bin" "${pkgdir}/usr/bin"
+  cp -a main.py py_modules web hyperled-tray.py "${pkgdir}/usr/lib/hyperled/"
+  install -Dm755 bin/hyperled-bridge "${pkgdir}/usr/bin/hyperled-bridge"
+  ln -sf /usr/bin/hyperled-bridge "${pkgdir}/usr/lib/hyperled/bin/hyperled-bridge"
+  install -Dm755 bin/HyperHDR-custom.AppImage "${pkgdir}/usr/lib/hyperled/bin/HyperHDR-custom.AppImage"
+
+  cat > "${pkgdir}/usr/bin/hyperled" <<'EOF'
+#!/usr/bin/env bash
+exec /usr/bin/python3 /usr/lib/hyperled/main.py --plugin-dir /usr/lib/hyperled "$@"
+EOF
+  chmod 755 "${pkgdir}/usr/bin/hyperled"
+  ln -sf /usr/lib/hyperled/hyperled-tray.py "${pkgdir}/usr/bin/hyperled-tray"
+
+  install -Dm644 systemd/hyperled.service "${pkgdir}/usr/lib/systemd/user/hyperled.service"
+  install -Dm644 systemd/hyperled-tray.service "${pkgdir}/usr/lib/systemd/user/hyperled-tray.service"
+  sed -i 's|%h/.local/share/hyperled|/usr/lib/hyperled|g' \
+    "${pkgdir}/usr/lib/systemd/user/hyperled.service" \
+    "${pkgdir}/usr/lib/systemd/user/hyperled-tray.service"
+
+  install -Dm644 hyperled.desktop "${pkgdir}/usr/share/applications/hyperled.desktop"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
