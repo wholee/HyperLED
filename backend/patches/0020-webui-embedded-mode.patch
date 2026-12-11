@@ -1,0 +1,27 @@
+diff --git a/www/index.html b/www/index.html
+index bf85ba4..e31a9c2 100644
+--- a/www/index.html
++++ b/www/index.html
+@@ -78,6 +78,19 @@
+ 			box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+ 		}
+ 
++		body.hyperled-embedded #main-window-aside,
++		body.hyperled-embedded .main-header,
++		body.hyperled-embedded .main-footer,
++		body.hyperled-embedded #sidebar-overlay {
++			display: none !important;
++		}
++		body.hyperled-embedded .content-wrapper {
++			margin-left: 0 !important;
++			min-height: 100vh !important;
++		}
++
+ 	</style>
++	<script>
++		if (window.location.search.indexOf('embedded=1') !== -1) {
++			document.addEventListener('DOMContentLoaded', function() { document.body.classList.add('hyperled-embedded'); });
++		}
++	</script>
+ 
+     <body class="sidebar-mini layout-fixed layout-navbar-not-fixed dark-mode">

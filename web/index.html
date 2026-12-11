@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HyperLED</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="hdr-dot"></span>
+      <h1>HyperLED</h1>
+      <span class="badge" id="mode-badge">...</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="dashboard" role="tab">Dashboard</button>
+      <button class="tab" data-tab="settings" role="tab">Capture Settings</button>
+      <button class="tab" data-tab="hardware" role="tab">LED Hardware</button>
+    </nav>
+    <div class="quick-actions">
+      <button id="btn-quick-pause" class="btn secondary">Pause</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Dashboard Tab -->
+    <section id="tab-dashboard" class="tab-panel active">
+      <div class="grid">
+        <div class="card">
+          <div class="card-head">
+            <h2>HyperHDR Daemon</h2>
+            <span class="pill" id="pill-hyperhdr">Unknown</span>
+          </div>
+          <p class="muted" id="hyperhdr-meta">Target: —</p>
+          <div class="row-actions">
+            <button id="btn-hyperhdr-start" class="btn primary">Start</button>
+            <button id="btn-hyperhdr-stop" class="btn danger">Stop</button>
+            <a href="/hyperhdr/" target="_blank" rel="noopener" class="btn secondary">Open Full WebUI</a>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Capture Bridge</h2>
+            <span class="pill" id="pill-bridge">Unknown</span>
+          </div>
+          <p class="muted" id="bridge-meta">Source: —</p>
+          <div class="row-actions">
+            <button id="btn-bridge-start" class="btn primary">Start / Resume</button>
+            <button id="btn-bridge-pause" class="btn secondary">Pause</button>
+            <button id="btn-bridge-stop" class="btn danger">Stop</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Display / Monitor (KMS)</h2>
+            <span class="pill" id="pill-monitor">auto</span>
+          </div>
+          <p class="muted">Select which active DRM output to capture in Desktop Mode.</p>
+          <div class="form-row">
+            <select id="select-monitor">
+              <option value="auto">Auto (prefer external)</option>
+              <option value="external">External</option>
+              <option value="internal">Internal panel</option>
+            </select>
+            <button id="btn-monitor-apply" class="btn primary">Apply</button>
+            <button id="btn-monitor-next" class="btn secondary">Next</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Profiles</h2>
+            <span class="pill" id="pill-profile">Master</span>
+          </div>
+          <p class="muted">Apply your Master profile or any saved game profile.</p>
+          <div class="form-row">
+            <select id="select-profile">
+              <option value="default">Master (default)</option>
+            </select>
+            <button id="btn-profile-apply" class="btn primary">Apply</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Capture Settings Tab -->
+    <section id="tab-settings" class="tab-panel">
+      <form id="settings-form" class="card form-card">
+        <h2>Capture &amp; Connection Settings</h2>
+
+        <div class="form-grid">
+          <label>
+            <span>FPS</span>
+            <input type="number" name="fps" min="0" max="240" required />
+          </label>
+          <label>
+            <span>Width (px)</span>
+            <input type="number" name="width" min="16" max="1920" required />
+          </label>
+          <label>
+            <span>Height (px)</span>
+            <input type="number" name="height" min="16" max="1080" required />
+          </label>
+          <label>
+            <span>Connection Type</span>
+            <select name="connection_type">
+              <option value="socket">Local Unix Socket</option>
+              <option value="tcp">TCP Network</option>
+            </select>
+          </label>
+          <label>
+            <span>Unix Socket Path</span>
+            <input type="text" name="socket_path" />
+          </label>
+          <label>
+            <span>Host (TCP / RPC)</span>
+            <input type="text" name="host" />
+          </label>
+          <label>
+            <span>FlatBuffers Port</span>
+            <input type="number" name="port" min="1" max="65535" />
+          </label>
+          <label>
+            <span>Web UI Bind Host</span>
+            <input type="text" name="web_ui_host" placeholder="127.0.0.1 or 0.0.0.0" />
+          </label>
+          <label>
+            <span>Web UI Port</span>
+            <input type="number" name="web_ui_port" min="1" max="65535" />
+          </label>
+        </div>
+
+        <div class="checks">
+          <label class="check">
+            <input type="checkbox" name="desktop_mode_capture" />
+            <span>Enable Desktop Mode capture</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" name="autostart_hyperhdr" />
+            <span>Autostart HyperHDR</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" name="autostart_bridge" />
+            <span>Autostart Capture Bridge</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" name="debug_logging" />
+            <span>Debug logging</span>
+          </label>
+        </div>
+
+        <p class="muted small">Note: changing Web UI Host/Port takes effect after restarting HyperLED.</p>
+
+        <div class="row-actions">
+          <button type="submit" class="btn primary">Save Settings</button>
+          <button type="button" id="btn-settings-reload" class="btn secondary">Reload</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Embedded HyperHDR Tab -->
+    <section id="tab-hardware" class="tab-panel hardware-panel">
+      <div class="iframe-bar">
+        <div class="row-actions">
+          <button class="btn secondary small-btn" data-hdr-hash="#conf_leds">LED Hardware</button>
+          <button class="btn secondary small-btn" data-hdr-hash="#conf_general">General</button>
+          <button class="btn secondary small-btn" data-hdr-hash="#conf_network">Network</button>
+          <button class="btn secondary small-btn" data-hdr-hash="#dashboard">HyperHDR Dashboard</button>
+        </div>
+        <div class="row-actions">
+          <button id="btn-iframe-reload" class="btn secondary small-btn">Reload Frame</button>
+          <a href="/hyperhdr/" target="_blank" rel="noopener" class="btn secondary small-btn">Open Standalone ↗</a>
+        </div>
+      </div>
+      <iframe
+        id="hyperhdr-frame"
+        title="HyperHDR LED Hardware Setup"
+        src="about:blank"
+        data-src="/hyperhdr/?embedded=1#conf_leds"
+      ></iframe>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
