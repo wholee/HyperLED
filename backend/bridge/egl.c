@@ -82,6 +82,132 @@ void destroy_egl(struct egl_ctx *e) {
 }
 
 /*
+ * Try to initialize an EGLDisplay and create a headless GLES2 context on it.
+ * Returns 0 on success (leaving e->dpy and e->ctx valid and current), or -1
+ * on failure (cleaning up any partial EGL state on dpy).
+ */
+static int try_setup_egl_display(struct egl_ctx *e, EGLDisplay dpy, const char *label) {
+    if (dpy == EGL_NO_DISPLAY)
+        return -1;
+
+    EGLint major = 0, minor = 0;
+    if (!eglInitialize(dpy, &major, &minor)) {
+        log_msg("EGL", "eglInitialize(%s) failed (err=0x%x)", label, eglGetError());
+        return -1;
+    }
+
+    PFNEGLCREATEIMAGEKHRPROC create_image =
+        (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+    PFNEGLDESTROYIMAGEKHRPROC destroy_image =
+        (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target_tex2d =
+        (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+    if (!create_image || !destroy_image || !image_target_tex2d) {
+        log_msg("EGL", "Display %s missing required EGL/GLES image extensions", label);
+        eglTerminate(dpy);
+        return -1;
+    }
+
+    eglBindAPI(EGL_OPENGL_ES_API);
+    const EGLint cfg_attrs_pbuf[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_NONE
+    };
+    const EGLint cfg_attrs_any[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_NONE
+    };
+    EGLConfig cfg;
+    EGLint num_cfg = 0;
+    if ((!eglChooseConfig(dpy, cfg_attrs_pbuf, &cfg, 1, &num_cfg) || num_cfg == 0) &&
+        (!eglChooseConfig(dpy, cfg_attrs_any, &cfg, 1, &num_cfg) || num_cfg == 0)) {
+        log_msg("EGL", "eglChooseConfig(%s) failed (err=0x%x)", label, eglGetError());
+        eglTerminate(dpy);
+        return -1;
+    }
+
+    const EGLint ctx_attrs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    EGLContext ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attrs);
+    if (ctx == EGL_NO_CONTEXT) {
+        log_msg("EGL", "eglCreateContext(%s) failed (err=0x%x)", label, eglGetError());
+        eglTerminate(dpy);
+        return -1;
+    }
+
+    if (!eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx)) {
+        log_msg("EGL", "eglMakeCurrent(%s) failed (err=0x%x)", label, eglGetError());
+        eglDestroyContext(dpy, ctx);
+        eglTerminate(dpy);
+        return -1;
+    }
+
+    e->dpy = dpy;
+    e->ctx = ctx;
+    e->create_image = create_image;
+    e->destroy_image = destroy_image;
+    e->image_target_tex2d = image_target_tex2d;
+#ifdef EGL_EXT_image_dma_buf_import_modifiers
+    e->query_dmabuf_modifiers =
+        (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
+#endif
+    log_msg("EGL", "Initialized headless EGL %d.%d via %s", major, minor, label);
+    return 0;
+}
+
+/*
+ * Enumerate EGLDeviceEXT devices and try EGL_PLATFORM_DEVICE_EXT.
+ * When preferred_drm_node is non-NULL, only devices whose
+ * EGL_DRM_DEVICE_FILE_EXT matches preferred_drm_node are tried; otherwise all
+ * devices are tried in enumeration order (essential for headless NVIDIA
+ * proprietary drivers where EGL_PLATFORM_SURFACELESS_MESA is unavailable).
+ */
+static int try_init_egl_device_ext(struct egl_ctx *e,
+                                   PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display,
+                                   const char *preferred_drm_node) {
+#ifdef EGL_EXT_device_enumeration
+    if (!get_platform_display)
+        return -1;
+
+    PFNEGLQUERYDEVICESEXTPROC query_devices =
+        (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
+    if (!query_devices)
+        return -1;
+
+    PFNEGLQUERYDEVICESTRINGEXTPROC query_device_string =
+        (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+
+    EGLDeviceEXT devices[16];
+    EGLint num_devices = 0;
+    if (!query_devices(16, devices, &num_devices) || num_devices <= 0)
+        return -1;
+
+    for (EGLint i = 0; i < num_devices; i++) {
+        const char *drm_file = NULL;
+        if (query_device_string)
+            drm_file = query_device_string(devices[i], EGL_DRM_DEVICE_FILE_EXT);
+
+        if (preferred_drm_node) {
+            if (!drm_file || strcmp(drm_file, preferred_drm_node) != 0)
+                continue;
+        }
+
+        char label[128];
+        snprintf(label, sizeof(label), "EGL_PLATFORM_DEVICE_EXT[%d:%s]",
+                 i, drm_file ? drm_file : "unknown");
+        EGLDisplay dpy = get_platform_display(EGL_PLATFORM_DEVICE_EXT, devices[i], NULL);
+        if (try_setup_egl_display(e, dpy, label) == 0)
+            return 0;
+    }
+#else
+    (void)e;
+    (void)get_platform_display;
+    (void)preferred_drm_node;
+#endif
+    return -1;
+}
+
+/*
  * Initialize a headless (surfaceless) EGL + GLES2 context for zero-copy
  * DMA-BUF import and GPU bilinear downscaling into an out_w x out_h RGBA FBO.
  *
@@ -92,63 +218,39 @@ void destroy_egl(struct egl_ctx *e) {
  *   at FBO y=0; glReadPixels() then reads from FBO y=0 upward, producing a
  *   top-to-bottom RGB24 image directly with no CPU row flip required.
  */
-int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h) {
+int init_egl_for_drm_node(struct egl_ctx *e, int32_t out_w, int32_t out_h,
+                          const char *drm_node_path) {
     memset(e, 0, sizeof(*e));
     e->dpy = EGL_NO_DISPLAY;
     e->ctx = EGL_NO_CONTEXT;
 
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
         (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
-    if (get_platform_display)
-        e->dpy = get_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
-    if (e->dpy == EGL_NO_DISPLAY)
-        e->dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (e->dpy == EGL_NO_DISPLAY) {
-        log_msg("EGL", "eglGetDisplay failed (err=0x%x)", eglGetError());
-        return -1;
+
+    int ok = -1;
+    /* 1. If a specific DRM card node was requested (multi-GPU KMS), match it first. */
+    if (drm_node_path && drm_node_path[0] != '\0')
+        ok = try_init_egl_device_ext(e, get_platform_display, drm_node_path);
+
+    /* 2. Standard Mesa surfaceless display (AMD/Intel on SteamOS/CachyOS/Bazzite). */
+    if (ok < 0 && get_platform_display) {
+        EGLDisplay dpy = get_platform_display(
+            EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+        ok = try_setup_egl_display(e, dpy, "EGL_PLATFORM_SURFACELESS_MESA");
     }
 
-    EGLint major = 0, minor = 0;
-    if (!eglInitialize(e->dpy, &major, &minor)) {
-        log_msg("EGL", "eglInitialize failed (err=0x%x)", eglGetError());
-        return -1;
+    /* 3. EGL_PLATFORM_DEVICE_EXT fallback (NVIDIA proprietary & headless multi-GPU). */
+    if (ok < 0)
+        ok = try_init_egl_device_ext(e, get_platform_display, NULL);
+
+    /* 4. Final fallback to EGL_DEFAULT_DISPLAY. */
+    if (ok < 0) {
+        EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        ok = try_setup_egl_display(e, dpy, "EGL_DEFAULT_DISPLAY");
     }
 
-    e->create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
-    e->destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-    e->image_target_tex2d =
-        (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
-#ifdef EGL_EXT_image_dma_buf_import_modifiers
-    e->query_dmabuf_modifiers =
-        (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
-#endif
-    if (!e->create_image || !e->destroy_image || !e->image_target_tex2d) {
-        log_msg("EGL", "Missing required EGL/GLES image extensions");
-        return -1;
-    }
-
-    eglBindAPI(EGL_OPENGL_ES_API);
-    const EGLint cfg_attrs[] = {
-        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_NONE
-    };
-    EGLConfig cfg;
-    EGLint num_cfg = 0;
-    if (!eglChooseConfig(e->dpy, cfg_attrs, &cfg, 1, &num_cfg) || num_cfg == 0) {
-        log_msg("EGL", "eglChooseConfig failed (err=0x%x)", eglGetError());
-        return -1;
-    }
-
-    const EGLint ctx_attrs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
-    e->ctx = eglCreateContext(e->dpy, cfg, EGL_NO_CONTEXT, ctx_attrs);
-    if (e->ctx == EGL_NO_CONTEXT) {
-        log_msg("EGL", "eglCreateContext failed (err=0x%x)", eglGetError());
-        return -1;
-    }
-
-    if (!eglMakeCurrent(e->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, e->ctx)) {
-        log_msg("EGL", "eglMakeCurrent failed (err=0x%x)", eglGetError());
+    if (ok < 0) {
+        log_msg("EGL", "All headless EGL display backends failed");
         return -1;
     }
 
@@ -215,10 +317,14 @@ int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h) {
         return -1;
     }
 
-    log_msg("EGL", "Initialized surfaceless EGL %d.%d (%s)",
-            major, minor, (const char *)glGetString(GL_RENDERER));
+    const char *renderer = (const char *)glGetString(GL_RENDERER);
+    log_msg("EGL", "EGL/GLES2 downscaler ready (%s)", renderer ? renderer : "unknown");
     e->ready = 1;
     return 0;
+}
+
+int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h) {
+    return init_egl_for_drm_node(e, out_w, out_h, NULL);
 }
 
 /*

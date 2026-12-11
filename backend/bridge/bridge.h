@@ -89,6 +89,14 @@ struct addrinfo;
 #define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
 #endif
 
+#ifndef EGL_PLATFORM_DEVICE_EXT
+#define EGL_PLATFORM_DEVICE_EXT 0x313F
+#endif
+
+#ifndef EGL_DRM_DEVICE_FILE_EXT
+#define EGL_DRM_DEVICE_FILE_EXT 0x3233
+#endif
+
 /*
  * Gamescope-specific PipeWire/SPA video format property ID.
  * When negotiated with value > 0, Gamescope streams only the focused game
@@ -272,6 +280,8 @@ void sleep_interruptible(struct bridge_ctx *ctx, int timeout_ms);
 /* EGL/GLES2 DMA-BUF & CPU downscaling (egl.c) */
 const char *spa_video_fmt_str(enum spa_video_format fmt);
 int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h);
+int init_egl_for_drm_node(struct egl_ctx *e, int32_t out_w, int32_t out_h,
+                          const char *drm_node_path);
 void destroy_egl(struct egl_ctx *e);
 int resize_egl_fbo(struct egl_ctx *e, int32_t out_w, int32_t out_h);
 uint32_t spa_format_to_drm_fourcc(enum spa_video_format fmt);
