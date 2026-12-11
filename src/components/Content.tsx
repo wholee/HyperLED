@@ -39,9 +39,6 @@ export function Content() {
   const hyperhdrBusyRef = useRef(false);
   const pipeBusyRef = useRef(false);
   // Guards against launching duplicate settings modals on rapid double-taps.
-  const openSettingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
   const settingsModalMountedRef = useRef(false);
 
   const { draft, updateDraft } = usePluginConfigDraft();
@@ -119,15 +116,6 @@ export function Content() {
     };
   }, [runningApp.appId]);
 
-  useEffect(() => {
-    return () => {
-      if (openSettingsTimerRef.current !== null) {
-        clearTimeout(openSettingsTimerRef.current);
-        openSettingsTimerRef.current = null;
-      }
-    };
-  }, []);
-
   // Optimistically flips the HyperHDR toggle, calls start/stop, and reconciles
   // against `statusRunning()` in `finally` so UI always reflects daemon truth.
   const handleHyperhdrToggle = async (v: boolean) => {
@@ -194,51 +182,41 @@ export function Content() {
   };
 
   /**
-   * Closes the QAM and mounts `HyperledSettingsModal` inside the visible Steam
-   * `SP`/overlay window. Defers 16ms (~1 frame) so the button activation event
-   * finishes before side menus close and focus transfers to the modal.
+   * Opens `HyperledSettingsModal` inside the visible Steam `SP`/overlay window.
+   * Side menus are closed by the modal's post-mount effect so Steam keeps
+   * ClientUI focused while the modal attaches its focus tree instead of
+   * bouncing focus back to the running game.
    */
   const openCenteredSettingsModal = () => {
     if (settingsModalMountedRef.current) {
       closeAllSideMenus();
       return;
     }
-    if (openSettingsTimerRef.current !== null) {
-      return;
-    }
 
     const { browserWindow, menuStore } = resolveModalTarget();
-    suppressModalOpenSounds(650);
-    openSettingsTimerRef.current = setTimeout(() => {
-      openSettingsTimerRef.current = null;
-      if (!mountedRef.current || settingsModalMountedRef.current) {
-        return;
-      }
+    settingsModalMountedRef.current = true;
+    suppressModalOpenSounds(200);
 
-      // Defer closing side menus to `HyperledSettingsModal`'s post-mount effect
-      // so Steam keeps ClientUI focused while the modal attaches its focus tree
-      // instead of bouncing focus back to the running game.
-      const modalElement = (
-        <HyperledSettingsModal
-          targetWindow={browserWindow}
-          targetMenuStore={menuStore}
-          onMountedChange={(mounted) => {
-            settingsModalMountedRef.current = mounted;
-          }}
-        />
-      );
+    const modalElement = (
+      <HyperledSettingsModal
+        targetWindow={browserWindow}
+        targetMenuStore={menuStore}
+        onMountedChange={(mounted) => {
+          settingsModalMountedRef.current = mounted;
+        }}
+      />
+    );
 
+    try {
+      showModal(modalElement, browserWindow);
+    } catch {
+      // Fallback to Decky's default modal host if explicit BrowserWindow targeting fails.
       try {
-        showModal(modalElement, browserWindow);
+        showModal(modalElement);
       } catch {
-        // Fallback to Decky's default modal host if explicit BrowserWindow targeting fails.
-        try {
-          showModal(modalElement);
-        } catch {
-          settingsModalMountedRef.current = false;
-        }
+        settingsModalMountedRef.current = false;
       }
-    }, 16);
+    }
   };
 
   // When a HyperHDR background effect is active, the backend intentionally pauses

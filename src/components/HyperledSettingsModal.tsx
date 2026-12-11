@@ -128,7 +128,6 @@ export function HyperledSettingsModal({
   const [webUiInfo, setWebUiInfo] = useState<HyperhdrWebUiInfo | null>(
     () => cachedHyperhdrWebUiInfo
   );
-  const [allowBgDismiss, setAllowBgDismiss] = useState(false);
   const [hasExistingGameProfile, setHasExistingGameProfile] = useState(false);
   const [profileDisplayName, setProfileDisplayName] = useState("");
   const [showHdrOption, setShowHdrOption] = useState(false);
@@ -145,6 +144,7 @@ export function HyperledSettingsModal({
 
   const modalHeaderRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusRestoreRef = useRef<(() => HTMLElement | null) | null>(null);
   const settingsTabClickCountRef = useRef(0);
   const settingsTabClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -156,59 +156,23 @@ export function HyperledSettingsModal({
   onMountedChangeRef.current = onMountedChange;
 
   // Post-mount coordination with SteamOS side menus (QAM):
-  // Wait two animation frames (with a 120ms fallback) before closing side menus
-  // so Steam finishes attaching the modal's focus tree first, then ensure focus
-  // lands on the tab bar. Background dismissal is also gated for 250ms so the
-  // opening click/press from QAM cannot immediately dismiss the modal.
+  // React runs child effects (`ModalRoot`, `Focusable`, `autoFocus`) before
+  // this parent effect, so the modal's focus tree is already attached when we
+  // close the QAM. Immediately claim focus on the tab bar if closing the side
+  // menus moved focus outside the modal.
   useEffect(() => {
     onMountedChangeRef.current?.(true);
-    let cancelled = false;
-    let menusClosed = false;
-    let raf1 = 0;
-    let raf2 = 0;
-    let focusTimer: ReturnType<typeof setTimeout> | null = null;
+    closeAllSideMenus(targetMenuStore);
 
-    const targetWin = modalHeaderRef.current?.ownerDocument?.defaultView ?? window;
-
-    const closeSideMenusAfterMount = () => {
-      if (cancelled || menusClosed) return;
-      menusClosed = true;
-      closeAllSideMenus(targetMenuStore);
-      focusTimer = setTimeout(() => {
-        if (cancelled) return;
-        const headerEl = modalHeaderRef.current;
-        const doc = headerEl?.ownerDocument;
-        if (headerEl && doc && !headerEl.parentElement?.contains(doc.activeElement)) {
-          headerEl
-            .querySelector<HTMLElement>(".hyperled-segment-btn")
-            ?.focus?.({ preventScroll: true });
-        }
-      }, 30);
-    };
-
-    if (typeof targetWin.requestAnimationFrame === "function") {
-      raf1 = targetWin.requestAnimationFrame(() => {
-        raf2 = targetWin.requestAnimationFrame(closeSideMenusAfterMount);
-      });
+    const headerEl = modalHeaderRef.current;
+    const doc = headerEl?.ownerDocument;
+    if (headerEl && doc && !headerEl.parentElement?.contains(doc.activeElement)) {
+      headerEl
+        .querySelector<HTMLElement>(".hyperled-segment-btn")
+        ?.focus?.({ preventScroll: true });
     }
-    const fallbackCloseTimer = setTimeout(closeSideMenusAfterMount, 120);
-    const bgDismissTimer = setTimeout(() => {
-      if (!cancelled) {
-        setAllowBgDismiss(true);
-      }
-    }, 250);
 
     return () => {
-      cancelled = true;
-      if (typeof targetWin.cancelAnimationFrame === "function") {
-        targetWin.cancelAnimationFrame(raf1);
-        targetWin.cancelAnimationFrame(raf2);
-      }
-      clearTimeout(fallbackCloseTimer);
-      clearTimeout(bgDismissTimer);
-      if (focusTimer !== null) {
-        clearTimeout(focusTimer);
-      }
       if (settingsTabClickTimerRef.current !== null) {
         clearTimeout(settingsTabClickTimerRef.current);
         settingsTabClickTimerRef.current = null;
@@ -339,39 +303,41 @@ export function HyperledSettingsModal({
     []
   );
 
-  // Close in-modal overlays and restore gamepad focus to the button that opened
-  // them after a brief tick so the underlying Focusable container is active again.
+  const hasSubOverlay = Boolean(
+    dropdownPopup || colorMatrixPopup || advancedOptionsOpen
+  );
+
+  // Restore gamepad focus to the originating control right after React commits
+  // the overlay unmount and re-enables the underlying modal surface.
+  useEffect(() => {
+    if (hasSubOverlay) return;
+    const resolveTarget = pendingFocusRestoreRef.current;
+    if (!resolveTarget) return;
+    pendingFocusRestoreRef.current = null;
+    const target = resolveTarget();
+    if (target?.isConnected) {
+      target.focus({ preventScroll: true });
+    }
+  }, [hasSubOverlay]);
+
   const closeDropdownPopup = useCallback(() => {
-    setDropdownPopup((prev) => {
-      const trigger = prev?.triggerEl;
-      if (trigger) {
-        setTimeout(() => {
-          trigger.focus();
-        }, 20);
-      }
-      return null;
-    });
-  }, []);
+    const trigger = dropdownPopup?.triggerEl ?? null;
+    pendingFocusRestoreRef.current = trigger ? () => trigger : null;
+    setDropdownPopup(null);
+  }, [dropdownPopup]);
 
   const closeColorMatrixPopup = useCallback(() => {
-    setColorMatrixPopup((prev) => {
-      const trigger = prev?.triggerEl;
-      if (trigger) {
-        setTimeout(() => {
-          trigger.focus();
-        }, 20);
-      }
-      return null;
-    });
-  }, []);
+    const trigger = colorMatrixPopup?.triggerEl ?? null;
+    pendingFocusRestoreRef.current = trigger ? () => trigger : null;
+    setColorMatrixPopup(null);
+  }, [colorMatrixPopup]);
 
   const closeAdvancedOptions = useCallback(() => {
+    pendingFocusRestoreRef.current = () =>
+      modalHeaderRef.current?.querySelector<HTMLElement>(
+        '[data-tab="settings"]'
+      ) ?? null;
     setAdvancedOptionsOpen(false);
-    setTimeout(() => {
-      modalHeaderRef.current
-        ?.querySelector<HTMLElement>('[data-tab="settings"]')
-        ?.focus?.();
-    }, 25);
   }, []);
 
   const resetSettingsTabClicks = useCallback(() => {
@@ -451,7 +417,7 @@ export function HyperledSettingsModal({
    * Layered B / Cancel handler: dismisses the topmost open in-modal overlay
    * first (`dropdownPopup` -> `colorMatrixPopup` -> `advancedOptionsOpen`).
    * Only when no sub-overlay is active does it reopen Steam's Quick Access Menu
-   * and close the settings modal 50ms later for a smooth handoff.
+   * and close the settings modal.
    */
   const handleCloseAndReturnToQam = useCallback(() => {
     if (dropdownPopup) {
@@ -471,9 +437,7 @@ export function HyperledSettingsModal({
     } else {
       Navigation.OpenSideMenu(SideMenu.QuickAccess);
     }
-    setTimeout(() => {
-      closeModal?.();
-    }, 50);
+    closeModal?.();
   }, [
     advancedOptionsOpen,
     closeAdvancedOptions,
@@ -504,9 +468,6 @@ export function HyperledSettingsModal({
     ? `${runningApp.appName || runningApp.appId} (${runningApp.appId})`
     : "Global profile in use";
 
-  const hasSubOverlay = Boolean(
-    dropdownPopup || colorMatrixPopup || advancedOptionsOpen
-  );
   const hyperhdrAccessText = webUiInfo
     ? webUiInfo.http_port === webUiInfo.https_port
       ? `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port}`
@@ -521,7 +482,6 @@ export function HyperledSettingsModal({
     <ModalRoot
       className="hyperled-modal-dialog"
       modalClassName="hyperled-modal-position"
-      bDisableBackgroundDismiss={!allowBgDismiss}
       onCancel={handleCloseAndReturnToQam}
       closeModal={handleCloseAndReturnToQam}
     >

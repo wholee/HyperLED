@@ -9,81 +9,27 @@
  * 3. Reliably closing side menus before presenting a modal.
  * 4. Nudging scroll containers so gamepad focus rings are not clipped at the bottom.
  */
-import { ESteamUISound, Navigation, Router, SideMenu, findSP } from "@decky/ui";
+import {
+  ESteamUISound,
+  Navigation,
+  Patch,
+  Router,
+  SideMenu,
+  callOriginal,
+  findModuleExport,
+  findSP,
+  replacePatch,
+} from "@decky/ui";
 
-interface NavAudioStoreLike {
-  PlayNavSound?: (type: ESteamUISound) => void;
-  PlayNavSoundInternal?: (type: ESteamUISound) => void;
-}
-
-type AudioMethodKey = "PlayNavSound" | "PlayNavSoundInternal";
+const SUPPRESSED_OPEN_SOUNDS = new Set<ESteamUISound>([
+  ESteamUISound.ShowModal,
+  ESteamUISound.CloseSideMenu,
+  ESteamUISound.BasicNav,
+  ESteamUISound.FailedNav,
+]);
 
 let modalSoundRestoreTimer: ReturnType<typeof setTimeout> | null = null;
-let hookedAudioStore: NavAudioStoreLike | null = null;
-let restorePlayNavSound: (() => void) | null = null;
-let restorePlayNavSoundInternal: (() => void) | null = null;
-
-/**
- * Monkey-patches a single nav-sound method on Steam's audio store and returns
- * a teardown closure that restores the exact prior property descriptor.
- * Handles both non-configurable writable own properties and prototype-inherited
- * / configurable properties cleanly.
- */
-function patchAudioMethod(
-  store: NavAudioStoreLike,
-  key: AudioMethodKey,
-  shouldSuppress: (type: ESteamUISound) => boolean
-): (() => void) | null {
-  try {
-    const current = store[key];
-    if (typeof current !== "function") return null;
-
-    const orig = current.bind(store);
-    const wrapped = (type: ESteamUISound) => {
-      if (shouldSuppress(type)) return;
-      orig(type);
-    };
-
-    const ownDesc = Object.getOwnPropertyDescriptor(store, key);
-    if (ownDesc && !ownDesc.configurable) {
-      // Cannot redefine via `Object.defineProperty`; fall back to direct assignment
-      // only if the property is writable or has a setter.
-      if (!ownDesc.writable && !ownDesc.set) {
-        return null;
-      }
-      store[key] = wrapped;
-      return () => {
-        try {
-          store[key] = current;
-        } catch {
-          // Ignore restore failure on non-configurable property
-        }
-      };
-    }
-
-    Object.defineProperty(store, key, {
-      configurable: true,
-      enumerable: ownDesc?.enumerable ?? false,
-      writable: true,
-      value: wrapped,
-    });
-
-    return () => {
-      try {
-        if (ownDesc) {
-          Object.defineProperty(store, key, ownDesc);
-        } else {
-          // Method originally lived on the prototype; delete our shadowing property.
-          delete (store as Record<string, unknown>)[key];
-        }
-      } catch {
-        // Ignore restore failure
-      }
-    };
-  } catch {
-    return null;
-  }
-}
+let modalSoundPatches: Patch[] = [];
 
 /** Immediately restores any patched Steam nav-audio methods and cancels the auto-restore timer. */
 export function restoreModalOpenSounds() {
@@ -91,68 +37,48 @@ export function restoreModalOpenSounds() {
     clearTimeout(modalSoundRestoreTimer);
     modalSoundRestoreTimer = null;
   }
-  const restoreMain = restorePlayNavSound;
-  const restoreInternal = restorePlayNavSoundInternal;
-  hookedAudioStore = null;
-  restorePlayNavSound = null;
-  restorePlayNavSoundInternal = null;
-
-  restoreMain?.();
-  restoreInternal?.();
+  for (const patch of modalSoundPatches) {
+    try {
+      patch.unpatch();
+    } catch {
+      // Ignore already-unpatched or torn-down targets
+    }
+  }
+  modalSoundPatches = [];
 }
 
 /**
- * Temporarily silences Steam's `ShowModal` and `FailedNav` UI sounds for
- * `durationMs` (default 450ms).
- *
- * Closing the QAM while simultaneously opening a Decky modal often causes Steam
- * to emit a jarring `FailedNav` buzz or double-chime as focus transfers between
- * windows. Patching both `PlayNavSound` and `PlayNavSoundInternal` covers both
- * public and internal Steam call sites, and auto-restores after `durationMs`.
+ * Temporarily silences Steam's modal/side-menu transition sounds for
+ * `durationMs` (default 200ms) while opening `HyperledSettingsModal`.
  */
-export function suppressModalOpenSounds(durationMs = 450) {
+export function suppressModalOpenSounds(durationMs = 200) {
   try {
-    const audioStore = (Router?.m_GamepadUIAudioStore ??
-      (
-        window as unknown as {
-          SteamUIStore?: { m_GamepadUIAudioStore?: NavAudioStoreLike };
+    if (modalSoundPatches.length === 0) {
+      const dispatcher = findModuleExport(
+        (e) =>
+          typeof e?.PlayNavSound === "function" &&
+          typeof e?.RegisterCallbackOnPlaySound === "function"
+      );
+      const audioStore = Router?.m_GamepadUIAudioStore;
+      const filter = (args: unknown[]) =>
+        SUPPRESSED_OPEN_SOUNDS.has(args[0] as ESteamUISound)
+          ? undefined
+          : callOriginal;
+
+      for (const [target, key] of [
+        [dispatcher, "PlayNavSound"],
+        [audioStore, "PlayNavSound"],
+        [audioStore, "PlayNavSoundInternal"],
+      ] as const) {
+        if (target && typeof target[key] === "function") {
+          modalSoundPatches.push(replacePatch(target, key, filter));
         }
-      ).SteamUIStore?.m_GamepadUIAudioStore) as NavAudioStoreLike | undefined;
-    if (!audioStore) return;
-
-    // If Steam recreated its audio store instance, restore the previous one first.
-    if (hookedAudioStore && hookedAudioStore !== audioStore) {
-      restoreModalOpenSounds();
+      }
     }
 
-    const shouldSuppress = (type: ESteamUISound) =>
-      type === ESteamUISound.ShowModal || type === ESteamUISound.FailedNav;
-
-    hookedAudioStore = audioStore;
-
-    if (!restorePlayNavSound) {
-      restorePlayNavSound = patchAudioMethod(
-        audioStore,
-        "PlayNavSound",
-        shouldSuppress
-      );
-    }
-
-    if (!restorePlayNavSoundInternal) {
-      restorePlayNavSoundInternal = patchAudioMethod(
-        audioStore,
-        "PlayNavSoundInternal",
-        shouldSuppress
-      );
-    }
-
-    if (modalSoundRestoreTimer) {
-      clearTimeout(modalSoundRestoreTimer);
-    }
-    if (restorePlayNavSound || restorePlayNavSoundInternal) {
+    if (modalSoundRestoreTimer) clearTimeout(modalSoundRestoreTimer);
+    if (modalSoundPatches.length > 0) {
       modalSoundRestoreTimer = setTimeout(restoreModalOpenSounds, durationMs);
-    } else {
-      hookedAudioStore = null;
     }
   } catch {
     // Never allow sound suppression failures to block UI actions
