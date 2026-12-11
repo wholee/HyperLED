@@ -36,7 +36,8 @@ import time
 import uuid
 
 import decky
-import psutil
+
+from . import proc_compat as psutil
 
 from .constants import (
     DEFAULT_JSONSERVER_PORT,

@@ -431,6 +431,24 @@ class ConfigDockMixin:
             except (TypeError, ValueError):
                 update_boot_count = 0
 
+        kms_monitor = str(
+            cfg.get("kms_monitor", self.config.get("kms_monitor", "auto")) or "auto"
+        ).strip()[:64] or "auto"
+
+        web_ui_host = str(
+            cfg.get("web_ui_host", self.config.get("web_ui_host", "127.0.0.1")) or "127.0.0.1"
+        ).strip()[:128] or "127.0.0.1"
+
+        raw_web_port = cfg.get("web_ui_port", self.config.get("web_ui_port", 8095))
+        if isinstance(raw_web_port, bool):
+            web_ui_port = int(self.config.get("web_ui_port", 8095) or 8095)
+        else:
+            try:
+                parsed_web_port = int(raw_web_port)
+                web_ui_port = parsed_web_port if 1 <= parsed_web_port <= 65535 else 8095
+            except (TypeError, ValueError):
+                web_ui_port = 8095
+
         return {
             "connection_type": connection_type,
             "host": host,
@@ -445,6 +463,9 @@ class ConfigDockMixin:
             "per_profile_capture_resolution": per_profile_capture_resolution,
             "exclude_steam_overlay": exclude_steam_overlay,
             "desktop_mode_capture": desktop_mode_capture,
+            "kms_monitor": kms_monitor,
+            "web_ui_host": web_ui_host,
+            "web_ui_port": web_ui_port,
             "hyperhdr_build": hyperhdr_build,
             "autostart_hyperhdr": autostart_hyperhdr,
             "autostart_bridge": autostart_bridge,

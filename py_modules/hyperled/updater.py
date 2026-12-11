@@ -626,6 +626,12 @@ class UpdaterMixin:
         restart to :meth:`restart_decky`.
         """
         self._ensure_locks()
+        if getattr(decky, "DECKY_STANDALONE", False):
+            return {
+                "success": False,
+                "restarting": False,
+                "message": "Self-update is only supported in Decky Loader. Update via your package manager (AUR / install.sh).",
+            }
         if (self.plugin_dir / ".git").exists():
             return {
                 "success": False,
@@ -709,6 +715,12 @@ class UpdaterMixin:
 
     async def restart_decky(self) -> dict:
         """Schedule a detached ``systemctl restart plugin_loader`` if running as root with systemd."""
+        if getattr(decky, "DECKY_STANDALONE", False):
+            return {
+                "success": False,
+                "restarting": False,
+                "message": "Running in standalone mode; restart via systemd user service (systemctl --user restart hyperled).",
+            }
         can_restart = bool(shutil.which("systemctl")) and os.geteuid() == 0
         if not can_restart:
             return {

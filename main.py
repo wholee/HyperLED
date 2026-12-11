@@ -22,10 +22,13 @@ Decky Loader instantiates ``Plugin`` once on load, exposes every public
 ``_main`` / ``_unload`` lifecycle hooks.
 """
 
+import argparse
 import asyncio
 import json
 import logging
 import os
+import shutil
+import signal
 import sys
 import threading
 from pathlib import Path
@@ -36,7 +39,12 @@ _PY_MODULES_DIR = Path(__file__).resolve().parent / "py_modules"
 if _PY_MODULES_DIR.is_dir() and str(_PY_MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(_PY_MODULES_DIR))
 
-import decky
+from hyperled.decky_shim import install_decky_shim, notify_event_listeners
+
+try:
+    import decky
+except ImportError:
+    decky = install_decky_shim()
 
 from hyperled.capabilities import (
     ensure_bridge_kms_capability,
@@ -171,7 +179,7 @@ class Plugin(
 
         # Ensure bundled binaries are executable; Decky zip extraction or
         # filesystem copies may not preserve +x bits or Linux file capabilities.
-        self.bridge = self.plugin_dir / "bin/hyperled-bridge"
+        self.bridge = self._resolve_bridge_binary()
 
         for build_key, filename in HYPERHDR_APPIMAGE_FILES.items():
             candidate = self.plugin_dir / "bin" / filename
@@ -189,9 +197,27 @@ class Plugin(
         if not self.bridge.exists():
             decky.logger.error(f"[HyperLED] Bridge not found at {self.bridge}")
         else:
-            os.chmod(self.bridge, 0o755)
+            try:
+                os.chmod(self.bridge, 0o755)
+            except OSError:
+                pass
             self._ensure_bridge_kms_capability()
             decky.logger.debug("[HyperLED] Bridge ready")
+
+    def _resolve_bridge_binary(self) -> Path:
+        """Locate ``hyperled-bridge`` in the plugin bundle or standard desktop install paths."""
+        candidates = [
+            self.plugin_dir / "bin" / "hyperled-bridge",
+            self.user_home / ".local" / "bin" / "hyperled-bridge",
+            Path("/usr/bin/hyperled-bridge"),
+        ]
+        which_path = shutil.which("hyperled-bridge")
+        if which_path:
+            candidates.append(Path(which_path))
+        for cand in candidates:
+            if cand.is_file():
+                return cand
+        return candidates[0]
 
     def _is_root_plugin(self) -> bool:
         """Return True if Decky Loader is running this plugin with root privileges."""
@@ -228,7 +254,17 @@ class Plugin(
         """Resolve the filesystem path to the selected HyperHDR AppImage binary."""
         selected = (build or self._get_hyperhdr_build()).strip().lower()
         filename = HYPERHDR_APPIMAGE_FILES.get(selected, HYPERHDR_APPIMAGE_FILES["custom"])
-        return self.plugin_dir / "bin" / filename
+        candidates = [
+            self.plugin_dir / "bin" / filename,
+            self.user_home / ".local" / "share" / "hyperled" / "bin" / filename,
+            self.user_home / ".local" / "bin" / filename,
+            Path("/usr/share/hyperled") / filename,
+            Path("/usr/lib/hyperled") / filename,
+        ]
+        for cand in candidates:
+            if cand.is_file():
+                return cand
+        return candidates[0]
 
     def _is_debug_logging_enabled(self) -> bool:
         return bool(self.config.get("debug_logging", False))
@@ -290,6 +326,8 @@ class Plugin(
                 return
             self._last_emitted_status = payload
             await decky.emit("hyperled_status_changed", payload)
+            if not getattr(decky, "DECKY_STANDALONE", False):
+                notify_event_listeners("hyperled_status_changed", payload)
         except Exception as e:
             decky.logger.debug(f"[HyperLED] Failed emitting status update: {e}")
 
@@ -460,4 +498,96 @@ class Plugin(
         for label, result in zip(("bridge", "HyperHDR"), results):
             if isinstance(result, Exception):
                 decky.logger.error(f"[HyperLED] Error stopping {label} during unload: {result}")
+
+
+def _parse_standalone_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="hyperled",
+        description="HyperLED standalone desktop daemon (HyperHDR + capture bridge + local Web UI).",
+    )
+    parser.add_argument(
+        "--config-dir",
+        help="Directory for settings.json, tokens.json, and game profiles (default: ~/.config/hyperled)",
+    )
+    parser.add_argument(
+        "--runtime-dir",
+        help="Directory for HyperHDR userdata/SQLite DB (default: ~/.local/share/hyperled)",
+    )
+    parser.add_argument(
+        "--plugin-dir",
+        help="Base directory containing bin/ and web/ assets (default: directory of main.py)",
+    )
+    parser.add_argument(
+        "--use-decky-config",
+        action="store_true",
+        help="Use ~/homebrew/settings/HyperLED if present instead of ~/.config/hyperled",
+    )
+    parser.add_argument(
+        "--web-host",
+        help="Override Local Web UI bind address (default: settings.json web_ui_host or 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--web-port",
+        type=int,
+        help="Override Local Web UI HTTP port (default: settings.json web_ui_port or 8095)",
+    )
+    parser.add_argument(
+        "--no-web",
+        action="store_true",
+        help="Disable the embedded Local Web UI HTTP server",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable verbose debug logging",
+    )
+    return parser.parse_args(argv)
+
+
+async def _run_standalone(args: argparse.Namespace) -> None:
+    if args.config_dir:
+        decky.DECKY_PLUGIN_SETTINGS_DIR = str(Path(args.config_dir).expanduser())
+    elif args.use_decky_config:
+        decky_cfg = Path(decky.DECKY_USER_HOME) / "homebrew" / "settings" / "HyperLED"
+        if decky_cfg.is_dir():
+            decky.DECKY_PLUGIN_SETTINGS_DIR = str(decky_cfg)
+    if args.runtime_dir:
+        decky.DECKY_PLUGIN_RUNTIME_DIR = str(Path(args.runtime_dir).expanduser())
+    if args.plugin_dir:
+        decky.DECKY_PLUGIN_DIR = str(Path(args.plugin_dir).expanduser())
+    if args.web_host:
+        os.environ["HYPERLED_WEB_HOST"] = args.web_host
+    if args.web_port is not None:
+        os.environ["HYPERLED_WEB_PORT"] = str(args.web_port)
+    if args.no_web:
+        os.environ["HYPERLED_NO_WEB"] = "1"
+    if args.debug:
+        decky.logger.setLevel(logging.DEBUG)
+
+    plugin = Plugin()
+    if args.debug:
+        decky.logger.setLevel(logging.DEBUG)
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+        except NotImplementedError:
+            pass
+
+    await plugin._main()
+    try:
+        await stop_event.wait()
+    finally:
+        await plugin._unload()
+
+
+if __name__ == "__main__":
+    _args = _parse_standalone_args()
+    try:
+        asyncio.run(_run_standalone(_args))
+    except KeyboardInterrupt:
+        pass
+
 
