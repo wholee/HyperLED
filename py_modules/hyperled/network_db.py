@@ -265,6 +265,7 @@ class HyperhdrDatabaseMixin:
                     encoding="utf-8",
                 )
                 os.chmod(tmp_file, 0o600)
+                self._chown_to_user(tmp_file)
                 os.replace(tmp_file, self.tokens_file)
             except OSError as e:
                 tmp_file.unlink(missing_ok=True)

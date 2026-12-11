@@ -144,6 +144,7 @@ class Plugin(
         self.settings_dir.mkdir(parents=True, exist_ok=True)
         self.games_dir = self.settings_dir / "games"
         self.games_dir.mkdir(parents=True, exist_ok=True)
+        self._chown_to_user(self.settings_dir, recursive=True)
 
         # HyperHDR runtime dir & SQLite database
         self.hyperhdr_dir = self.runtime_dir / "hyperhdr"

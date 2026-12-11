@@ -542,6 +542,30 @@ class ConfigDockMixin:
             )
         return False
 
+    def _chown_to_user(self, path: Path | str, recursive: bool = False) -> None:
+        """Ensure ``path`` is owned by the desktop user when running as root.
+
+        In ``HyperLED-root.zip`` builds, ``main.py`` runs as ``root`` while
+        user-space tools (manual edits, standalone desktop UI, tray helpers)
+        run as the desktop user. Chowning settings/profile files before
+        ``os.replace()`` prevents root-owned files from blocking unprivileged
+        writes.
+        """
+        if os.geteuid() != 0:
+            return
+        try:
+            st = os.stat(self.user_home)
+            uid, gid = st.st_uid, st.st_gid
+            os.chown(path, uid, gid)
+            if recursive and os.path.isdir(path):
+                for root_dir, dirs, files in os.walk(path):
+                    for d_name in dirs:
+                        os.chown(os.path.join(root_dir, d_name), uid, gid)
+                    for f_name in files:
+                        os.chown(os.path.join(root_dir, f_name), uid, gid)
+        except OSError as e:
+            decky.logger.debug(f"[HyperLED] chown {path} skipped: {e}")
+
     def _save_config(self):
         """Atomically persist ``self.config`` to ``settings.json`` via temp file + ``os.replace``.
 
@@ -552,6 +576,7 @@ class ConfigDockMixin:
         try:
             data = json.dumps(self.config, indent=2)
             tmp_file.write_text(data, encoding="utf-8")
+            self._chown_to_user(tmp_file)
             os.replace(tmp_file, self.config_file)
             try:
                 self._config_file_mtime_ns = self.config_file.stat().st_mtime_ns

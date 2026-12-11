@@ -722,6 +722,7 @@ class ProfilesMixin:
             tmp_file = path.with_suffix(".tmp")
             try:
                 tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                self._chown_to_user(tmp_file)
                 os.replace(tmp_file, path)
                 decky.logger.debug(f"[HyperLED] Seeded baseline Global profile at {path}")
             except Exception as e:
@@ -822,6 +823,7 @@ class ProfilesMixin:
             tmp_file = path.with_suffix(".tmp")
             try:
                 tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                self._chown_to_user(tmp_file)
                 os.replace(tmp_file, path)
                 decky.logger.debug(f"[HyperLED] Saved startup effect to {path}")
             except Exception as e:
@@ -1022,6 +1024,7 @@ class ProfilesMixin:
                     tmp_file = path.with_suffix(".tmp")
                     try:
                         tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                        self._chown_to_user(tmp_file)
                         os.replace(tmp_file, path)
                     except Exception:
                         tmp_file.unlink(missing_ok=True)
@@ -1031,6 +1034,7 @@ class ProfilesMixin:
                 tmp_file = path.with_suffix(".tmp")
                 try:
                     tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                    self._chown_to_user(tmp_file)
                     os.replace(tmp_file, path)
                 except Exception:
                     tmp_file.unlink(missing_ok=True)
