@@ -1,6 +1,6 @@
 {
   "name": "hyperled",
-  "version": "1.1.6",
+  "version": "2.0.0-beta",
   "description": "HyperHDR and Gamescope to Flatbuffers service",
   "type": "module",
   "scripts": {

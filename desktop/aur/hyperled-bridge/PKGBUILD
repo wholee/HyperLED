@@ -1,6 +1,7 @@
 # Maintainer: HyperLED Maintainers <https://github.com/wholee/HyperLED>
 pkgname=hyperled-bridge
-pkgver=0.0.0
+_pkgver=2.0.0-beta
+pkgver=2.0.0beta
 pkgrel=1
 pkgdesc="Low-overhead PipeWire/DRM-KMS/X11/Portal screen-capture bridge for HyperHDR and Hyperion"
 arch=('x86_64')
@@ -9,18 +10,18 @@ license=('MIT')
 depends=('libpipewire' 'libdrm' 'libglvnd' 'mesa' 'wayland' 'libx11' 'libxext' 'systemd-libs')
 makedepends=('gcc' 'pkgconf')
 install=hyperled-bridge.install
-source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+source=("${pkgname}-${_pkgver}.tar.gz::${url}/archive/refs/tags/v${_pkgver}.tar.gz")
 sha256sums=('SKIP')
 
 build() {
-  cd "${srcdir}/HyperLED-${pkgver}/backend/bridge"
+  cd "${srcdir}/HyperLED-${_pkgver}/backend/bridge"
   gcc ${CFLAGS} ${LDFLAGS} -O2 -Wall -Wextra *.c \
     -o hyperled-bridge \
     $(pkg-config --cflags --libs libpipewire-0.3 libdrm egl glesv2 wayland-client x11 xext libsystemd)
 }
 
 package() {
-  cd "${srcdir}/HyperLED-${pkgver}"
+  cd "${srcdir}/HyperLED-${_pkgver}"
   install -Dm755 backend/bridge/hyperled-bridge "${pkgdir}/usr/bin/hyperled-bridge"
   install -Dm644 desktop/systemd/hyperled-bridge.service "${pkgdir}/usr/lib/systemd/user/hyperled-bridge.service"
   sed -i 's|%h/.local/bin/hyperled-bridge|/usr/bin/hyperled-bridge|g' \
