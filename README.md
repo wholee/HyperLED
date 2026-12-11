@@ -10,7 +10,7 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 
 [![Version](https://img.shields.io/github/package-json/v/wholee/HyperLED?style=flat-square&label=version&color=blue)](https://github.com/wholee/HyperLED/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-SteamOS-1a9fff.svg?style=flat-square)](https://github.com/ValveSoftware/SteamOS)
+[![Platform](https://img.shields.io/badge/platform-SteamOS%20%7C%20CachyOS%20%7C%20Bazzite%20%7C%20Linux-1a9fff.svg?style=flat-square)](docs/other-os-guide.md)
 [![HyperHDR](https://img.shields.io/badge/HyperHDR-v22.0.0.0-purple.svg?style=flat-square)](https://github.com/awawa-dev/HyperHDR)
 
 [Features](#features) • [Screenshots](#screenshots) • [How It Works](#how-it-works) • [Installation](#installation) • [First-Time Setup](#first-time-setup) • [FAQ](#faq)
@@ -27,7 +27,7 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 > Report issues with HyperLED or its bundled HyperHDR builds to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
 
 > [!TIP]
-> **Prefer running without Decky Loader?** Follow the [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md) to run HyperHDR and `hyperled-bridge` as systemd user services.
+> **Running on CachyOS, Bazzite, or without Decky Loader?** See the [Other OS & Standalone Desktop Guide](docs/other-os-guide.md) (all-in-one `HyperLED-desktop.tar.gz` with Local Web UI + system tray, or AUR packages) or the [Manual SteamOS Systemd Instructions](docs/extras/manual-install-instructions.md).
 
 ## Highlights
 
@@ -36,8 +36,9 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 - **Centered Calibration Modal:** Opens Settings in the center of the screen so the edges of your game stay visible while calibrating.
 - **Global & Per-Game Profiles:** Keep a baseline **Global** profile, override any game with a **Custom Game Profile**, or copy settings from saved profiles.
 - **Exclude Steam Overlay:** Filters capture to the active game window by default so the Steam Menu and Quick Access Menu don't flash your LEDs.
-- **Desktop Mode Capture (`HyperLED-root.zip`):** Switches to zero-copy DRM/KMS capture in Desktop Mode without screen-sharing prompts, and returns to Gamescope in Gaming Mode.
-- **Zero-Copy Native Bridge:** Downscales frames on the GPU via PipeWire, DRM/KMS, DMA-BUF, and GLES2, streaming over a local UNIX socket or TCP/IP FlatBuffers.
+- **Desktop Mode Capture (`HyperLED-root.zip`):** Switches to zero-copy DRM/KMS capture in Desktop Mode without screen-sharing prompts, supports multi-GPU & multi-monitor selection, and returns to Gamescope in Gaming Mode.
+- **Local Web UI & Standalone Desktop Mode:** Built-in Local Web UI at `http://127.0.0.1:8095` (with an embedded, reverse-proxied HyperHDR **LED Hardware** tab and optional LAN/phone access), plus a standalone desktop bundle (`HyperLED-desktop.tar.gz`) and D-Bus system tray icon for CachyOS, Bazzite, and standard Linux.
+- **Zero-Copy Native Bridge:** Downscales frames on the GPU via PipeWire, DRM/KMS, DMA-BUF, and GLES2 (including `EGL_PLATFORM_DEVICE_EXT` fallback for headless NVIDIA), streaming over a local UNIX socket or TCP/IP FlatBuffers.
 - **Broad App Compatibility:** Tested with Steam games, DeckTube, RetroArch, Dolphin, Cemu, and other Gamescope apps.
 
 ---
@@ -131,7 +132,7 @@ Set **Target FPS** per profile (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–
 - **Bundled HyperHDR (Decky Plugin):** Both release zips bundle two **HyperHDR v22.0.0.0** AppImages, switchable under **Settings → Settings → HyperHDR → HyperHDR Build**:
   - **`Integrated (Recommended)` (`bin/HyperHDR-custom.AppImage`, default):** Custom-patched headless build ([`backend/patches/`](backend/patches/), [`backend/Dockerfile`](backend/Dockerfile)) adding live loopback updates, live HDR tone mapping, bundled LUT generation, and a simplified Web UI.
   - **`Standard (Upstream)` (`bin/HyperHDR.AppImage`, unsupported):** Unpatched upstream build with all capture backends and the full Web UI; some changes require a HyperHDR restart.
-- **Standalone & Remote Installs:** Extract `HyperLED/bin/HyperHDR.AppImage` and `HyperLED/bin/hyperled-bridge` from `HyperLED.zip` to run as systemd user services without Decky Loader, or stream FlatBuffers over TCP/IP to a remote HyperHDR server. See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md).
+- **Standalone & Remote Installs:** Use **`HyperLED-desktop.tar.gz`** (all-in-one daemon, `HyperHDR-custom.AppImage`, `hyperled-bridge`, Local Web UI, tray icon, and `install.sh`), **`hyperled-bridge-linux-x86_64.tar.gz`** (bridge-only for remote/existing HyperHDR), or extract `HyperLED/bin/HyperHDR.AppImage` and `HyperLED/bin/hyperled-bridge` from `HyperLED.zip`. See [Other OS & Standalone Desktop Guide](docs/other-os-guide.md) and [Manual SteamOS Install Instructions](docs/extras/manual-install-instructions.md).
 
 ### Other Features
 
@@ -169,15 +170,17 @@ Set **Target FPS** per profile (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–
 
 ### Prerequisites
 
-- Stock **SteamOS** in Gaming Mode
-- **[Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader)**
+- **SteamOS**, **CachyOS**, **Bazzite**, or standard Linux (x86_64)
+- **[Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader)** *(optional — only needed for Gaming Mode QAM UI; standalone desktop installs do not require Decky)*
 - A **HyperHDR**-supported LED controller (e.g., WLED, USB serial/Adalight, Arduino, RP2040)
 
 ### Install
 
-1. Download a release zip from [**Releases**](https://github.com/wholee/HyperLED/releases):
-   - **`HyperLED.zip`** — Unprivileged Decky plugin for Gaming Mode capture (also contains binaries for [standalone installs](docs/extras/manual-install-instructions.md)).
-   - **`HyperLED-root.zip`** — Applies `cap_sys_admin+ep` to `hyperled-bridge` to enable **Desktop Mode Capture** (both HyperHDR and the bridge still drop privileges and run as `deck`).
+1. Download a release archive from [**Releases**](https://github.com/wholee/HyperLED/releases):
+   - **`HyperLED.zip`** — Unprivileged Decky plugin for Gaming Mode capture.
+   - **`HyperLED-root.zip`** — Applies `cap_sys_admin+ep` to `hyperled-bridge` to enable silent **Desktop Mode Capture** (both HyperHDR and the bridge drop privileges to the desktop user while preserving supplementary groups).
+   - **`HyperLED-desktop.tar.gz`** — Standalone desktop Linux bundle with `install.sh`, Local Web UI (`:8095`), and system tray helper (see [Other OS Guide](docs/other-os-guide.md)).
+   - **`hyperled-bridge-linux-x86_64.tar.gz`** — Lightweight capture-bridge-only archive for existing local or remote HyperHDR servers.
 2. Install via **Decky Loader → Settings → Developer → Install Plugin from ZIP**, or extract into `~/homebrew/plugins/HyperLED`.
 3. Restart Decky Loader (or reboot) and open **HyperLED** from the Quick Access Menu.
 
@@ -213,7 +216,7 @@ Verify **Exclude Steam Overlay** is enabled under **Settings → Settings → Ca
 <details>
 <summary><strong>Does HyperLED work in Desktop Mode?</strong></summary>
 
-Yes, with **`HyperLED-root.zip`**. On the standard `HyperLED.zip` build, you can also enable it manually by running `sudo setcap cap_sys_admin+ep ~/homebrew/plugins/HyperLED/bin/hyperled-bridge` and restarting Decky Loader (must be re-run after plugin updates; the Settings toggle is only available in `HyperLED-root.zip`).
+Yes, with **`HyperLED-root.zip`** (or standalone via `HyperLED-desktop.tar.gz`). You can also manage capture, monitors, profiles, and HyperHDR LED hardware in Desktop Mode via the built-in Local Web UI at `http://127.0.0.1:8095`. On the standard `HyperLED.zip` build, you can enable KMS manually by running `sudo setcap cap_sys_admin+ep ~/homebrew/plugins/HyperLED/bin/hyperled-bridge` and restarting Decky Loader (must be re-run after plugin updates; the Settings toggle is only available in `HyperLED-root.zip`).
 
 </details>
 

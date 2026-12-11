@@ -31,6 +31,7 @@ Reference for all command-line flags, `FLATBUF_*` environment variables, and UNI
 | **`-a`** | `<appid>` | `FLATBUF_APPID` | `0` | Gamescope focus AppID filter (`0`–`9223372036854775807`). `0` captures the full Gamescope composite output (including Steam menus and overlays). A value `> 0` instructs Gamescope to stream only the focused game window for that Steam AppID, excluding overlays. |
 | **`-D`** | *(none)* | `FLATBUF_DESKTOP_CAPTURE` | *(enabled)* | Disable Desktop Mode capture fallback (DRM/KMS, X11, and Wayland ScreenCast portal) when `gamescope` is not running. Set `FLATBUF_DESKTOP_CAPTURE=0` when using the env variable. |
 | **`-N`** | *(none)* | `FLATBUF_PORTAL_CAPTURE` | *(enabled)* | Never request Wayland `xdg-desktop-portal` ScreenCast sharing (prevents Wayland screen-sharing permission dialogs; direct DRM/KMS and X11 Desktop Mode still work without prompting). Set `FLATBUF_PORTAL_CAPTURE=0` when using the env variable. |
+| **`-m`** | `<policy>` | `FLATBUF_MONITOR` | `auto` | DRM/KMS Desktop Mode monitor selection policy: `auto` (prefer active external connector, fallback to internal/first), `external`, `internal`, or a specific DRM connector name such as `DP-1`, `HDMI-A-1`, `eDP-1`, or `card1:DP-1`. |
 | **`-v`** | *(none)* | `FLATBUF_VERBOSE` | *(off)* | Enable verbose per-frame logging and immediate error logging (instead of throttling repeated errors to 5-second intervals). Set `FLATBUF_VERBOSE=1` when using the env variable. |
 
 ### Control Socket Switches
@@ -42,7 +43,7 @@ Instead of starting a new capture loop, `-P`, `-R`, `-S`, and `-q` act as client
 | **`-s`** | `<ctl_sock>` | `FLATBUF_CTL_SOCK` | `$XDG_RUNTIME_DIR/hyperled-bridge.sock` *(or `/tmp/hyperled-bridge.sock` if `XDG_RUNTIME_DIR` is unset)* | Control UNIX socket path (max 107 chars). When starting the bridge, it binds and listens here; when combined with `-P`, `-R`, `-S`, or `-q`, it connects to this socket. |
 | **`-P`** | *(none)* | — | — | **Pause** the active bridge instance. Stops sending frames and closes the FlatBuffers connection, while keeping the PipeWire stream attached for fast resume. |
 | **`-R`** | *(none)* | — | — | **Resume** (and optionally reconfigure) a paused or running bridge instance. Applies target/capture flags (`-u`, `-i`, `-p`, `-t`, `-T`, `-w`, `-h`, `-f`, `-a`, `-D`, `-N`). |
-| **`-S`** | *(none)* | — | — | **Status** query. Prints `OK connected=<0\|1> paused=<0\|1> target=<unix:path\|host:port> source=<none\|gamescope\|kms\|x11\|portal>` and exits `0` if running (`1` otherwise). |
+| **`-S`** | *(none)* | — | — | **Status** query. Prints `OK connected=<0\|1> paused=<0\|1> target=<unix:path\|host:port> source=<none\|gamescope\|kms\|x11\|portal> monitor=<connector\|->` and exits `0` if running (`1` otherwise). |
 | **`-q`** | *(none)* | — | — | **Quit** gracefully. Signals the running bridge to disconnect from PipeWire, clean up its control socket, and exit. |
 
 > [!WARNING]
@@ -55,7 +56,7 @@ Instead of starting a new capture loop, `-P`, `-R`, `-S`, and `-q` act as client
 `hyperled-bridge` uses **two** separate UNIX domain sockets:
 
 1. **FlatBuffers Frame Socket (`-u`):** Sends captured video frames to a local HyperHDR daemon.
-2. **Control Socket (`-s`):** Sends runtime commands (`STATUS`, `PAUSE`, `RESUME`, `QUIT`) to a running `hyperled-bridge` process.
+2. **Control Socket (`-s`):** Sends runtime commands (`STATUS`, `PAUSE`, `RESUME`, `MONITOR`, `MONITORS`, `QUIT`) to a running `hyperled-bridge` process.
 
 ### 1. FlatBuffers Frame Socket (`-u`) — Local Video Streaming
 
@@ -88,7 +89,7 @@ Run these commands from Konsole or SSH as `deck` (if `XDG_RUNTIME_DIR` is unset 
   ```
   Example output:
   ```text
-  OK connected=1 paused=0 target=unix:/tmp/hyperhdr-domain source=gamescope
+  OK connected=1 paused=0 target=unix:/tmp/hyperhdr-domain source=gamescope monitor=-
   ```
 - **Pause capture (keeps PipeWire attached, releases HyperHDR FlatBuffers source):**
   ```bash
@@ -114,7 +115,9 @@ Any tool or script that speaks to UNIX stream sockets can send newline-terminate
 
 | Command | Reply | Behavior |
 | :--- | :--- | :--- |
-| `STATUS` | `OK connected=<0\|1> paused=<0\|1> target=<unix:path\|host:port> source=<none\|gamescope\|kms\|x11\|portal>` | Reports whether the FlatBuffers socket is connected, whether capture is paused, the active target, and the active capture source (`gamescope` in Gaming Mode, `kms`/`x11`/`portal` in Desktop Mode, or `none`). |
+| `STATUS` | `OK connected=<0\|1> paused=<0\|1> target=<unix:path\|host:port> source=<none\|gamescope\|kms\|x11\|portal> monitor=<connector\|->` | Reports whether the FlatBuffers socket is connected, whether capture is paused, the active target, the active capture source (`gamescope` in Gaming Mode, `kms`/`x11`/`portal` in Desktop Mode, or `none`), and the active DRM/KMS monitor connector (or `-` when not in KMS capture). |
+| `MONITORS` | `OK <conn1,conn2,...>` | Enumerates active PRIME-exportable DRM/KMS monitor connectors across `/dev/dri/card0..7` (comma-separated, empty if none). |
+| `MONITOR <policy\|next>` | `OK monitor=<name>` or `ERR ...` | Updates the KMS monitor policy (`auto`, `external`, `internal`, `<connector>`, or `next` to cycle active outputs). Switches immediately in-place when KMS capture is active. |
 | `PAUSE` | `OK` | Pauses frame capture and drops the FlatBuffers connection while keeping the PipeWire stream attached. |
 | `RESUME` | `OK` | Resumes capture using the current configuration unchanged. |
 | `RESUME <host> <port> <w> <h> <fps> [unix_sock\|-] [startup_ms] [runtime_ms] [appid] [desktop_capture] [portal_capture]` | `OK` or `ERR invalid config` | Resumes capture and applies new settings live without restarting the process. At least the first 5 arguments are required (passing fewer than 5 arguments behaves like a bare `RESUME`). Pass `-` for `unix_sock` to use TCP `<host>:<port>`, or omit fields after argument 5 to keep their existing values. `desktop_capture` and `portal_capture` are `1` (enabled) or `0` (disabled). Changing `appid` automatically reconnects the PipeWire stream, and disabling `desktop_capture` or `portal_capture` immediately stops active Desktop Mode / portal capture. |
@@ -148,7 +151,7 @@ echo "RESUME" | socat - UNIX-CONNECT:"${XDG_RUNTIME_DIR:-/tmp}/hyperled-bridge.s
 
 When `gamescope` is not running (for example, after switching from Gaming Mode to Desktop Mode) and `-D` is not set, `hyperled-bridge` automatically probes Desktop Mode capture backends in the following priority order and switches back to `gamescope` as soon as Gaming Mode returns:
 
-1. **`kms` (DRM/KMS GPU zero-copy — no prompts):** Reads the active CRTC scanout framebuffer via `drmModeGetFB2` / `drmPrimeHandleToFD` and downscales it via EGL/GLES2 with **no permission dialogs** on both Wayland and X11. Requires `CAP_SYS_ADMIN` (the `HyperLED-root.zip` Decky plugin applies `cap_sys_admin+ep` automatically; standalone users can enable it with `sudo setcap cap_sys_admin+ep ~/hyperled/hyperled-bridge`).
+1. **`kms` (DRM/KMS GPU zero-copy — no prompts):** Reads the active CRTC scanout framebuffer via `drmModeGetFB2` / `drmPrimeHandleToFD` and downscales it via EGL/GLES2 (with `EGL_PLATFORM_DEVICE_EXT` fallback for headless NVIDIA and automatic cross-GPU EGL re-init on multi-GPU systems) with **no permission dialogs** on both Wayland and X11. Requires `CAP_SYS_ADMIN` (the `HyperLED-root.zip` Decky plugin applies `cap_sys_admin+ep` automatically; standalone users can enable it with `sudo setcap cap_sys_admin+ep ~/hyperled/hyperled-bridge`).
 2. **`x11` (Xorg MIT-SHM / `XGetImage` — no prompts):** Used on Xorg Desktop Mode when `kms` is unavailable (automatically skipped on XWayland).
 3. **`portal` (Wayland `xdg-desktop-portal` ScreenCast):** Unprivileged Wayland fallback available when running `hyperled-bridge` standalone without `-N`. Prompts once on first use and saves a persistent `restore_token` at `$XDG_STATE_HOME/hyperled/portal-restore-token` (falling back to `~/.local/state/hyperled/portal-restore-token`, or `/tmp/hyperled-portal-restore-token`) so subsequent sessions restore without prompting.
 

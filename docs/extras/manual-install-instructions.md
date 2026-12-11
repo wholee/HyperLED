@@ -4,6 +4,9 @@ This guide tells you how to operate **HyperHDR** and **`hyperled-bridge`** direc
 
 Follow the [Manual Installation](#manual-installation-step-by-step) steps below, or use the [Automated Setup Script](#automated-setup-script) at the end of this guide.
 
+> [!TIP]
+> **On CachyOS, Bazzite, or standard desktop Linux?** Consider using the all-in-one `HyperLED-desktop.tar.gz` bundle (includes `main.py`, Local Web UI on `:8095`, system tray icon, and `install.sh`) documented in [Running HyperLED on CachyOS, Bazzite, and Standard Linux](../other-os-guide.md).
+
 > [!IMPORTANT]
 > - Do all commands as your regular SteamOS user (`deck`). Do **not** use `sudo`.
 > - Do not move or delete the `~/hyperled/` folder after installation. The systemd services point directly to the binary files in that folder.
@@ -167,9 +170,9 @@ By default, `hyperled-bridge` captures Gamescope in Gaming Mode and falls back t
 To capture **Wayland and X11 Desktop Mode directly without prompts** (GPU zero-copy via DRM/KMS):
 
 **Requirements:**
-- `setcap` installed (`/usr/bin/setcap`, pre-installed on SteamOS).
+- `setcap` installed (`/usr/bin/setcap` or `/usr/sbin/setcap`, pre-installed on SteamOS, CachyOS, and Bazzite).
 - `hyperled-bridge` stored on a filesystem that supports file capabilities and is **not** mounted `nosuid` (SteamOS `/home` is `ext4` without `nosuid`).
-- A DRM/KMS GPU driver supporting `drmModeGetFB2` + `drmPrimeHandleToFD` DMA-BUF export with EGL (works out of the box on AMD and Intel Mesa, including Steam Deck / SteamOS).
+- A DRM/KMS GPU driver supporting `drmModeGetFB2` + `drmPrimeHandleToFD` DMA-BUF export with EGL (works out of the box on AMD/Intel Mesa and headless NVIDIA proprietary drivers via `EGL_PLATFORM_DEVICE_EXT`).
 
 **Setup:**
 1. Grant `CAP_SYS_ADMIN` to the bridge binary:

@@ -1,6 +1,6 @@
 # HyperHDR Build Patches (`v22.0.0.0`)
 
-`backend/Dockerfile` builds two `HyperHDR` AppImages from the same upstream source and packages both in `HyperLED.zip` and `HyperLED-root.zip` (`bin/`):
+`backend/Dockerfile` builds two `HyperHDR` AppImages from the same upstream source and packages both in `HyperLED.zip` and `HyperLED-root.zip` (`bin/`), while `HyperLED-desktop.tar.gz` bundles `HyperHDR-custom.AppImage`:
 1. **`HyperHDR.AppImage`**: `backend/Dockerfile` builds this image first from the clean, unpatched upstream source. This build enables capture backends and systray (`ENABLE_PIPEWIRE`, `ENABLE_PIPEWIRE_EGL`, `ENABLE_X11`, `ENABLE_FRAMEBUFFER`, `ENABLE_V4L2`, `ENABLE_SYSTRAY`).
 2. **`HyperHDR-custom.AppImage`**: `backend/Dockerfile` builds this image after it applies all patches in `backend/patches/` in alphabetical order. This build disables capture backends and systray, and includes the pre-generated default 3D LUT.
 
@@ -24,7 +24,7 @@ RUN set -e && \
 - **Change:**
   - Changes `FlatBuffersServer::requestLUT()` (`if (videoGrabber != nullptr)` to `if (true)`). Automatic LUT generation remains available at runtime if needed in grabber-less builds.
   - Changes `sources/hyperhdr/main.cpp` to add a hidden `--export-lut` CLI flag. This flag calls `LutCalibrator::CreateDefaultLut(<userdata>)` and waits on `QThreadPool::globalInstance()` until all worker threads finish. It then verifies the 150,994,944-byte (`3 * 256^3 * 3`) `lut_lin_tables.3d` file.
-- **Order:** Apply this patch first (`0000-`), before `0001` to `0019`.
+- **Order:** Apply this patch first (`0000-`), before `0001` to `0020`.
 
 ---
 
@@ -87,6 +87,7 @@ Patches `0003`–`0009` remove unused sidebar navigation items from `www/index.h
 7. **`0017-webui-default-dark-mode.patch`** (`www/index.html`, `www/js/index.js`) — Enables dark mode by default on initial load. (Manual switch with `#btn_darkmode` remains available.)
 8. **`0018-webui-remove-notification-popups.patch`** (`www/js/ui_utils.js`) — Disables `showNotification()`. This prevents all slide-in notification popups, such as log error warnings, default password warnings, and missing LUT warnings.
 9. **`0019-webui-logo-for-hyperled.patch`** (`www/index.html`, `www/content/connection_lost.html`) — Adds a right-aligned `for HyperLED` subtitle that links to `https://github.com/wholee/HyperLED`. The subtitle appears below the top-left HyperHDR sidebar logo (`#left_top_hyperhdr_logo`) and below `#no_connection_img` on the **Lost connection to HyperHDR service!** screen. The HyperHDR logo link (`http://www.hyperhdr.eu/`) remains unchanged, and `.logo-xl` hides the subtitle automatically when you collapse the sidebar.
+10. **`0020-webui-embedded-mode.patch`** (`www/index.html`) — Detects `?embedded=1` in the URL query string and adds `body.hyperled-embedded` to hide HyperHDR's sidebar, top navbar, and footer when embedded inside HyperLED's Local Web UI (`http://127.0.0.1:8095`) **LED Hardware** tab.
 
 > [!NOTE]
 > Patches `0011` to `0015` are a sequential patch series on `www/js/network.js`, and adjacent sections share diff context. If you remove one patch from the middle of the series, update the context lines of the next patch so `git apply` still works.
