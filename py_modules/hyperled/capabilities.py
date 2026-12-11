@@ -39,8 +39,10 @@ def ensure_bridge_kms_capability(bridge_path: Path) -> None:
     """
     if os.geteuid() != 0 or not bridge_path.exists():
         return
-    setcap_bin = shutil.which("setcap") or (
-        "/usr/bin/setcap" if os.path.exists("/usr/bin/setcap") else None
+    setcap_bin = (
+        shutil.which("setcap")
+        or ("/usr/bin/setcap" if os.path.exists("/usr/bin/setcap") else None)
+        or ("/usr/sbin/setcap" if os.path.exists("/usr/sbin/setcap") else None)
     )
     if not setcap_bin:
         decky.logger.debug("[HyperLED] setcap not found; silent KMS desktop capture unavailable")

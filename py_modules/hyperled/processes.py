@@ -19,6 +19,7 @@ sampling with a 30-second rolling average.
 import asyncio
 import json
 import os
+import pwd
 import signal
 import time
 from collections import deque
@@ -232,7 +233,13 @@ class ProcessBridgeMixin:
 
                 if not self.hyperhdr_proc and (
                     exe_name in HYPERHDR_APPIMAGE_FILES.values()
-                    or (exe_name == "hyperhdr" and "/tmp/.mount_" in cmdline[0])
+                    or (
+                        exe_name == "hyperhdr"
+                        and (
+                            "/tmp/.mount_" in cmdline[0]
+                            or "/tmp/appimage_extracted_" in cmdline[0]
+                        )
+                    )
                 ):
                     has_matching_userdata = (
                         userdata_str in cmdline
@@ -523,9 +530,10 @@ class ProcessBridgeMixin:
         )
         await self._resolve_stale_socket()
 
+        uid, gid, username, extra_groups = self._resolve_user_identity()
         env = {
             "HOME": str(self.user_home),
-            "USER": str(getattr(decky, "DECKY_USER", "") or "deck"),
+            "USER": str(getattr(decky, "DECKY_USER", "") or username or "deck"),
             "PATH": "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
             "LANG": "en_US.UTF-8",
         }
@@ -551,8 +559,6 @@ class ProcessBridgeMixin:
             if os.geteuid() == 0:
                 # Drop privileges to the desktop user owning user_home and
                 # ensure the HyperHDR userdata directory is writable by them.
-                st = os.stat(self.user_home)
-                uid, gid = st.st_uid, st.st_gid
                 try:
                     os.chown(self.hyperhdr_dir, uid, gid)
                     for root_dir, dirs, files in os.walk(self.hyperhdr_dir):
@@ -564,34 +570,55 @@ class ProcessBridgeMixin:
                     decky.logger.debug(f"[HyperLED] chown hyperhdr_dir skipped: {e}")
                 popen_kwargs["user"] = uid
                 popen_kwargs["group"] = gid
+                if extra_groups is not None:
+                    popen_kwargs["extra_groups"] = extra_groups
 
-            proc = await asyncio.create_subprocess_exec(*cmd, **popen_kwargs)
+            async def _spawn_and_check(launch_kwargs):
+                p = await asyncio.create_subprocess_exec(*cmd, **launch_kwargs)
+                await self._finish_task(self.hyperhdr_log_task)
+                await self._finish_task(self.hyperhdr_watch_task)
 
-            await self._finish_task(self.hyperhdr_log_task)
-            await self._finish_task(self.hyperhdr_watch_task)
-
-            self._hyperhdr_stopping = False
-            self._last_applied_fg = None
-            self.hyperhdr_proc = proc
-            self.hyperhdr_log_task = asyncio.create_task(
-                self._forward_process_logs(proc.stdout, "HyperHDR-Daemon")
-            )
-            self.hyperhdr_watch_task = asyncio.create_task(
-                self._watch_process_exit(
-                    proc, "hyperhdr_proc", "_hyperhdr_stopping", "HyperHDR"
+                self._hyperhdr_stopping = False
+                self._last_applied_fg = None
+                self.hyperhdr_proc = p
+                self.hyperhdr_log_task = asyncio.create_task(
+                    self._forward_process_logs(p.stdout, "HyperHDR-Daemon")
                 )
-            )
+                self.hyperhdr_watch_task = asyncio.create_task(
+                    self._watch_process_exit(
+                        p, "hyperhdr_proc", "_hyperhdr_stopping", "HyperHDR"
+                    )
+                )
+                # Briefly wait to catch immediate exec/FUSE/AppImage startup failures.
+                await asyncio.sleep(0.2)
+                return p
 
-            # Briefly wait to catch immediate exec/FUSE/AppImage startup failures.
-            await asyncio.sleep(0.2)
+            proc = await _spawn_and_check(popen_kwargs)
+
             if proc.returncode is not None:
+                first_rc = proc.returncode
                 await self._finish_task(self.hyperhdr_log_task)
                 await self._finish_task(self.hyperhdr_watch_task)
                 self.hyperhdr_proc = None
                 self._reset_hyperhdr_runtime_state()
-                raise RuntimeError(
-                    f"HyperHDR exited immediately with code {proc.returncode}"
+
+                decky.logger.warning(
+                    f"[HyperLED] HyperHDR exited immediately (code {first_rc}); "
+                    "retrying with APPIMAGE_EXTRACT_AND_RUN=1"
                 )
+                fallback_env = dict(env)
+                fallback_env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+                fallback_kwargs = dict(popen_kwargs, env=fallback_env)
+                proc = await _spawn_and_check(fallback_kwargs)
+
+                if proc.returncode is not None:
+                    await self._finish_task(self.hyperhdr_log_task)
+                    await self._finish_task(self.hyperhdr_watch_task)
+                    self.hyperhdr_proc = None
+                    self._reset_hyperhdr_runtime_state()
+                    raise RuntimeError(
+                        f"HyperHDR exited immediately with code {proc.returncode}"
+                    )
 
             self._hyperhdr_state_key = f"local:{proc.pid}"
             self._live_applied_state = boot_live_state
@@ -970,22 +997,41 @@ class ProcessBridgeMixin:
                 self._active_bridge_args = list(cfg_args)
                 decky.logger.info("[HyperLED] Bridge reconfigured successfully")
 
+    def _resolve_user_identity(self) -> tuple[int, int, str | None, list[int] | None]:
+        """Resolve ``(uid, gid, username, extra_groups)`` for the owner of ``self.user_home``.
+
+        Preserving supplementary groups (e.g. ``dialout``/``uucp`` for USB
+        serial LED controllers and ``render``/``video`` for DRM nodes) is
+        required when dropping privileges from root on CachyOS and Bazzite.
+        """
+        st = os.stat(self.user_home)
+        uid, gid = st.st_uid, st.st_gid
+        username: str | None = None
+        extra_groups: list[int] | None = None
+        try:
+            username = pwd.getpwuid(uid).pw_name
+            extra_groups = os.getgrouplist(username, gid)
+        except (KeyError, OSError) as e:
+            decky.logger.debug(
+                f"[HyperLED] Could not resolve supplementary groups for uid {uid}: {e}"
+            )
+        return uid, gid, username, extra_groups
+
     def _get_bridge_popen_kwargs(self):
         """Build subprocess kwargs for ``hyperled-bridge`` with Wayland/DBus env and dropped UID/GID.
 
         Probes ``/run/user/<uid>`` for ``gamescope-0`` (Game Mode) first, then
         ``wayland-0`` (Desktop Mode) to populate ``WAYLAND_DISPLAY``. Dropping
-        root privileges to the Steam Deck user lets the bridge connect to the
+        root privileges to the desktop user lets the bridge connect to the
         user's compositor sockets while relying on ``cap_sys_admin+ep`` for
         silent KMS capture.
         """
-        st = os.stat(self.user_home)
-        uid, gid = st.st_uid, st.st_gid
+        uid, gid, username, extra_groups = self._resolve_user_identity()
         user_runtime = Path(f"/run/user/{uid}")
 
         env = {
             "HOME": str(self.user_home),
-            "USER": str(getattr(decky, "DECKY_USER", "") or "deck"),
+            "USER": str(getattr(decky, "DECKY_USER", "") or username or "deck"),
             "PATH": "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
             "LANG": "en_US.UTF-8",
             "XDG_RUNTIME_DIR": str(user_runtime),
@@ -1008,6 +1054,8 @@ class ProcessBridgeMixin:
         if os.geteuid() == 0:
             popen_kwargs["user"] = uid
             popen_kwargs["group"] = gid
+            if extra_groups is not None:
+                popen_kwargs["extra_groups"] = extra_groups
 
         return popen_kwargs
 
