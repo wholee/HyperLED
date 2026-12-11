@@ -80,6 +80,16 @@ jobs:
           mkdir -p out
           decky plugin build -o ./out .
 
+          # Ensure Local Web UI static assets (web/) are included inside the Decky zip
+          web_stage="$(mktemp -d)"
+          trap 'rm -rf "${web_stage}"' EXIT
+          mkdir -p "${web_stage}/${PLUGIN_NAME}"
+          cp -a web "${web_stage}/${PLUGIN_NAME}/web"
+          (
+            cd "${web_stage}"
+            zip -qr "${GITHUB_WORKSPACE}/out/${PLUGIN_NAME}.zip" "${PLUGIN_NAME}/web"
+          )
+
       - name: Verify packaged plugin zip
         shell: bash
         run: |
@@ -97,11 +107,17 @@ jobs:
             "${PLUGIN_NAME}/py_modules/hyperled/capabilities.py"
             "${PLUGIN_NAME}/py_modules/hyperled/constants.py"
             "${PLUGIN_NAME}/py_modules/hyperled/config.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/decky_shim.py"
             "${PLUGIN_NAME}/py_modules/hyperled/hyperhdr_rpc.py"
             "${PLUGIN_NAME}/py_modules/hyperled/network_db.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/proc_compat.py"
             "${PLUGIN_NAME}/py_modules/hyperled/processes.py"
             "${PLUGIN_NAME}/py_modules/hyperled/profiles.py"
             "${PLUGIN_NAME}/py_modules/hyperled/updater.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/web_server.py"
+            "${PLUGIN_NAME}/web/index.html"
+            "${PLUGIN_NAME}/web/style.css"
+            "${PLUGIN_NAME}/web/app.js"
             "${PLUGIN_NAME}/LICENSE"
             "${PLUGIN_NAME}/README.md"
             "${PLUGIN_NAME}/dist/index.js"
@@ -208,6 +224,36 @@ jobs:
 
           ls -lh "${base_zip}" "${root_zip}"
 
+      - name: Build standalone desktop tarballs (HyperLED-desktop.tar.gz & hyperled-bridge-linux-x86_64.tar.gz)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_zip="out/${PLUGIN_NAME}.zip"
+          stage="$(mktemp -d)"
+          trap 'rm -rf "${stage}"' EXIT
+
+          # 1. All-in-one standalone desktop bundle
+          desk="${stage}/HyperLED-desktop"
+          mkdir -p "${desk}/bin" "${desk}/systemd"
+          cp -a main.py py_modules web LICENSE LICENSE-HyperHDR "${desk}/"
+          cp -a desktop/hyperled-tray.py desktop/install.sh desktop/uninstall.sh desktop/hyperled.desktop "${desk}/"
+          cp -a desktop/systemd/hyperled.service desktop/systemd/hyperled-tray.service "${desk}/systemd/"
+          unzip -p "${base_zip}" "${PLUGIN_NAME}/bin/hyperled-bridge" > "${desk}/bin/hyperled-bridge"
+          unzip -p "${base_zip}" "${PLUGIN_NAME}/bin/HyperHDR-custom.AppImage" > "${desk}/bin/HyperHDR-custom.AppImage"
+          chmod +x "${desk}/bin/hyperled-bridge" "${desk}/bin/HyperHDR-custom.AppImage" \
+            "${desk}/hyperled-tray.py" "${desk}/install.sh" "${desk}/uninstall.sh"
+          tar -C "${stage}" -czf "out/HyperLED-desktop.tar.gz" HyperLED-desktop
+
+          # 2. Lightweight bridge-only tarball
+          br="${stage}/hyperled-bridge-linux-x86_64"
+          mkdir -p "${br}"
+          cp -a "${desk}/bin/hyperled-bridge" "${br}/hyperled-bridge"
+          cp -a desktop/systemd/hyperled-bridge.service "${br}/hyperled-bridge.service"
+          cp -a LICENSE "${br}/LICENSE"
+          tar -C "${stage}" -czf "out/hyperled-bridge-linux-x86_64.tar.gz" hyperled-bridge-linux-x86_64
+
+          ls -lh out/HyperLED-desktop.tar.gz out/hyperled-bridge-linux-x86_64.tar.gz
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -216,6 +262,8 @@ jobs:
           files: |
             out/${{ env.PLUGIN_NAME }}.zip
             out/${{ env.PLUGIN_NAME }}-root.zip
+            out/HyperLED-desktop.tar.gz
+            out/hyperled-bridge-linux-x86_64.tar.gz
           body: |
             ### Highlights
             <!-- Replace or remove this section before publishing -->
@@ -224,6 +272,8 @@ jobs:
             ### Release Builds
             - **`HyperLED.zip`** — Standard unprivileged Decky plugin (Gaming Mode capture; no root required).
             - **`HyperLED-root.zip`** — Includes **Desktop Mode capture** (zero-copy DRM/KMS on Wayland & X11, no permission prompts) in addition to Gaming Mode capture.
+            - **`HyperLED-desktop.tar.gz`** — Standalone desktop Linux bundle (CachyOS, Bazzite, standard Linux; includes `main.py`, `hyperled-bridge`, `HyperHDR-custom.AppImage`, Local Web UI, tray icon, systemd user units, and `install.sh`).
+            - **`hyperled-bridge-linux-x86_64.tar.gz`** — Lightweight capture-bridge-only archive for streaming to an existing local or remote HyperHDR server.
 
             > **Why does `HyperLED-root.zip` request root?**
             > Root is used **only** to apply the `cap_sys_admin+ep` capability to `hyperled-bridge` ([`py_modules/hyperled/capabilities.py`](https://github.com/wholee/HyperLED/blob/${{ github.ref_name }}/py_modules/hyperled/capabilities.py)) so it can read the display framebuffer in Desktop Mode without screen-sharing dialogs. Both HyperHDR and `hyperled-bridge` immediately drop privileges and run as the normal `deck` user.
