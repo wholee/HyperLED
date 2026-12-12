@@ -209,10 +209,12 @@ While HyperHDR is set to the default `Debug / file` controller, the Settings hea
   1. Open **HyperLED → Settings → LED Hardware**.
   2. Select your **Controller Type** (e.g., WLED, Adalight/USB Serial, DDP, Philips Hue, Nanoleaf), click **Scan** to auto-discover devices (or enter the IP / serial port), and optionally run the **2-Click RGB Byte-Order Wizard**.
   3. Set your Top, Bottom, Left, and Right LED counts, stand gap, start corner, and strip direction while checking the live **2D SVG Perimeter Preview** (use **Highlight Physical LED #1 & Direction** to confirm physical wiring).
+     - Select **Open Full-Screen LED Picker (Controller)** to verify individual LEDs with a gamepad: move with the **D-pad**, step along the wiring order with **L1 / R1**, press **A** to blink the selected physical LED, and **hold B for 5 seconds** to exit.
   4. Select **Save LED Hardware & Layout** to apply live without restarting HyperHDR.
 - **In SteamOS Desktop Mode (System Tray & Browser):**
   - Click the **HyperLED** icon in the KDE Plasma system tray and choose **LED Hardware & Layout Setup...** (or click **Open Web Setup** under **HyperLED → Settings → Settings → Desktop Mode & Web Setup**).
   - You can toggle **Desktop Mode Tray Icon** on or off anytime under **Settings → Desktop Mode & Web Setup** (enabled by default; also works as a standalone Desktop Mode fallback if Decky Loader is unavailable).
+  - The 2D perimeter diagram in the Web UI is keyboard and gamepad friendly: focus it and press **Enter / A** to pick an LED, use the **arrow keys / D-pad** to move, **PageUp / PageDown / L1 / R1** to step, and **Esc / B** to finish.
 
 ---
 
