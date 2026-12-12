@@ -100,7 +100,11 @@ class UpdaterMixin:
         if "-" in raw:
             core, pre = raw.split("-", 1)
         else:
-            core, pre = raw, ""
+            m = re.match(r"^(\d+(?:\.\d+)*)([A-Za-z][A-Za-z0-9.]*)$", raw)
+            if m:
+                core, pre = m.group(1), m.group(2)
+            else:
+                core, pre = raw, ""
 
         nums: list[int] = []
         for part in core.split("."):
@@ -117,10 +121,17 @@ class UpdaterMixin:
         if pre:
             for item in pre.split("."):
                 clean_item = item.strip()
+                if not clean_item:
+                    continue
                 if clean_item.isdigit():
                     pre_parts.append((0, int(clean_item)))
                 else:
-                    pre_parts.append((1, clean_item.lower()))
+                    alpha_num = re.match(r"^([A-Za-z]+)(\d+)$", clean_item)
+                    if alpha_num:
+                        pre_parts.append((1, alpha_num.group(1).lower()))
+                        pre_parts.append((0, int(alpha_num.group(2))))
+                    else:
+                        pre_parts.append((1, clean_item.lower()))
 
         return tuple(nums), is_stable, tuple(pre_parts)
 
@@ -683,6 +694,7 @@ class UpdaterMixin:
                 )
 
                 await asyncio.to_thread(self._swap_plugin_directory, staged_root)
+                await asyncio.to_thread(self._ensure_bridge_kms_capability)
             except Exception as e:
                 decky.logger.error(f"[HyperLED] Failed applying update v{target_ver}: {e}")
                 return {
