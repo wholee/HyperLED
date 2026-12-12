@@ -3,8 +3,8 @@
  *
  * Manages plugin-wide configuration that is not scoped to a single game profile:
  * - **Capture Preferences**: Steam overlay exclusion, root-only Desktop Mode
- *   capture, optional Always Send Bridge Data, and global Capture Resolution
- *   (hidden here when per-profile capture resolution is enabled).
+ *   capture, Always Send Bridge Data, and global Capture Resolution (hidden
+ *   here when per-profile capture resolution is enabled).
  * - **HyperHDR Build**: Switches between the integrated custom HyperHDR build
  *   (live settings updates) and the upstream normal build.
  * - **Startup Effect**: Global HyperHDR foreground boot animation, saved with
@@ -32,7 +32,6 @@ import { getErrorMessage, normalizeForegroundEffectConfig } from "../../utils/no
  */
 export function SettingsTabContent({
   onCloseModal,
-  showAlwaysSendBridgeData,
   webUiInfo,
   onPerProfileCaptureResolutionChange,
   onShowHdrOptionChange,
@@ -40,7 +39,6 @@ export function SettingsTabContent({
   getModalWindow,
 }: {
   onCloseModal?: () => void;
-  showAlwaysSendBridgeData: boolean;
   webUiInfo: HyperhdrWebUiInfo | null;
   onPerProfileCaptureResolutionChange?: (enabled: boolean) => void;
   onShowHdrOptionChange?: (enabled: boolean) => void;
@@ -432,18 +430,16 @@ export function SettingsTabContent({
           </PanelSectionRow>
         )}
 
-        {showAlwaysSendBridgeData && (
-          <PanelSectionRow>
-            <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-              <ToggleField
-                label="Always Send Bridge Data"
-                description="Keep streaming screen frames even when LEDs are turned off for the active profile"
-                checked={draft.alwaysSendBridgeData}
-                onChange={(v) => updateDraft({ alwaysSendBridgeData: v }, true)}
-              />
-            </div>
-          </PanelSectionRow>
-        )}
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Always Send Bridge Data"
+              description="Keep streaming screen frames even when LEDs are turned off for the active profile"
+              checked={draft.alwaysSendBridgeData}
+              onChange={(v) => updateDraft({ alwaysSendBridgeData: v }, true)}
+            />
+          </div>
+        </PanelSectionRow>
 
         <PanelSectionRow>
           <div className="hyperled-transparent-field" style={{ width: "100%" }}>

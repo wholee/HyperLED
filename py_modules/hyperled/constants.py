@@ -38,7 +38,6 @@ DEFAULT_CONFIG = {
     "autostart_bridge": False,
     "disable_when_undocked": False,
     "always_send_bridge_data": False,
-    "show_always_send_bridge_data": False,
     "show_hdr_option": False,
     "auto_hdr": True,
     "debug_logging": False,

@@ -43,7 +43,6 @@ export interface PluginConfig {
   autostart_bridge: boolean;
   disable_when_undocked: boolean;
   always_send_bridge_data: boolean;
-  show_always_send_bridge_data?: boolean;
   show_hdr_option?: boolean;
   auto_hdr?: boolean;
   debug_logging: boolean;

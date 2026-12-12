@@ -11,24 +11,23 @@
  * - Polls live HyperHDR & Bridge CPU telemetry every second.
  * - Tracks whether the currently running game has a saved custom profile so the
  *   header badge, tab label, and Global-profile edit lock stay in sync.
- * - Hosts in-modal stacked overlays (`DropdownSelectOverlay`, `ColorMatrixOverlay`,
- *   `AdvancedOptionsOverlay`) via React context with deterministic focus restoration.
+ * - Hosts in-modal stacked overlays (`DropdownSelectOverlay` and
+ *   `ColorMatrixOverlay`) via React context with deterministic focus restoration.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Focusable, ModalRoot, Navigation, SideMenu } from "@decky/ui";
 import { FaExclamationTriangle, FaGamepad, FaPalette, FaSlidersH } from "react-icons/fa";
-import { getConfig, getCpuUsage, getGameProfile, getHyperhdrWebUiInfo, setConfig } from "../api";
-import { StatusBannerBadge, setStatusBanner, useStatusBanner } from "./StatusBanner";
+import { getConfig, getCpuUsage, getGameProfile, getHyperhdrWebUiInfo } from "../api";
+import { StatusBannerBadge, useStatusBanner } from "./StatusBanner";
 import { SegmentButton } from "./common/Controls";
 import { ColorMatrixOverlayContext, DropdownOverlayContext } from "./common/OverlayContexts";
-import { AdvancedOptionsOverlay, ColorMatrixOverlay, DropdownSelectOverlay } from "./overlays/Overlays";
+import { ColorMatrixOverlay, DropdownSelectOverlay } from "./overlays/Overlays";
 import { MasterSettingsTabContent } from "./tabs/MasterSettingsTabContent";
 import { PerGameTabContent } from "./tabs/PerGameTabContent";
 import { SettingsTabContent } from "./tabs/SettingsTabContent";
 import { SEGMENT_TRACK_STYLE, TRAP_FOCUS_NAV_PROPS } from "../constants";
 import { useRunningAppInfo } from "../hooks/usePluginState";
 import { ColorMatrixOverlayRequest, CpuUsageSnapshot, DropdownOverlayRequest, HyperhdrBuild, HyperhdrWebUiInfo, ProcessCpuStat, SettingsTabKey } from "../types";
-import { getErrorMessage } from "../utils/normalize";
 import { ModalMenuStoreLike, closeAllSideMenus, ensureBottomFocusVisible } from "../utils/steamUi";
 
 // Module-level cache prevents the HyperHDR Web UI URL line in the header from
@@ -133,10 +132,7 @@ export function HyperledSettingsModal({
   const [showHdrOption, setShowHdrOption] = useState(false);
   const [perProfileCaptureResolution, setPerProfileCaptureResolution] =
     useState(false);
-  const [showAlwaysSendBridgeData, setShowAlwaysSendBridgeData] =
-    useState(false);
   const [hyperhdrBuild, setHyperhdrBuild] = useState<HyperhdrBuild>("custom");
-  const [advancedOptionsOpen, setAdvancedOptionsOpen] = useState(false);
   const [dropdownPopup, setDropdownPopup] =
     useState<DropdownOverlayRequest | null>(null);
   const [colorMatrixPopup, setColorMatrixPopup] =
@@ -145,13 +141,6 @@ export function HyperledSettingsModal({
   const modalHeaderRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const pendingFocusRestoreRef = useRef<(() => HTMLElement | null) | null>(null);
-  const settingsTabClickCountRef = useRef(0);
-  const settingsTabClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
-  // Serializes rapid toggles in AdvancedOptionsOverlay so concurrent read-modify-write
-  // `setConfig` calls cannot overwrite each other out of order.
-  const advancedSaveChainRef = useRef<Promise<void>>(Promise.resolve());
   const onMountedChangeRef = useRef(onMountedChange);
   onMountedChangeRef.current = onMountedChange;
 
@@ -173,10 +162,6 @@ export function HyperledSettingsModal({
     }
 
     return () => {
-      if (settingsTabClickTimerRef.current !== null) {
-        clearTimeout(settingsTabClickTimerRef.current);
-        settingsTabClickTimerRef.current = null;
-      }
       onMountedChangeRef.current?.(false);
     };
   }, [targetMenuStore]);
@@ -187,8 +172,8 @@ export function HyperledSettingsModal({
     }
   }, [activeTab]);
 
-  // Re-sync hidden-option flags and HyperHDR build mode whenever switching tabs
-  // so changes made in Settings or Advanced Options reflect immediately.
+  // Re-sync profile option flags and HyperHDR build mode whenever switching tabs
+  // so changes made in Settings reflect immediately.
   useEffect(() => {
     let cancelled = false;
     void getConfig()
@@ -198,16 +183,13 @@ export function HyperledSettingsModal({
           setPerProfileCaptureResolution(
             Boolean(cfg?.per_profile_capture_resolution)
           );
-          setShowAlwaysSendBridgeData(
-            Boolean(cfg?.show_always_send_bridge_data)
-          );
           setHyperhdrBuild(
             cfg?.hyperhdr_build === "normal" ? "normal" : "custom"
           );
         }
       })
       .catch(() => {
-        // Keep default hidden state on error
+        // Keep default state on error
       });
     return () => {
       cancelled = true;
@@ -303,9 +285,7 @@ export function HyperledSettingsModal({
     []
   );
 
-  const hasSubOverlay = Boolean(
-    dropdownPopup || colorMatrixPopup || advancedOptionsOpen
-  );
+  const hasSubOverlay = Boolean(dropdownPopup || colorMatrixPopup);
 
   // Restore gamepad focus to the originating control right after React commits
   // the overlay unmount and re-enables the underlying modal surface.
@@ -332,80 +312,10 @@ export function HyperledSettingsModal({
     setColorMatrixPopup(null);
   }, [colorMatrixPopup]);
 
-  const closeAdvancedOptions = useCallback(() => {
-    pendingFocusRestoreRef.current = () =>
-      modalHeaderRef.current?.querySelector<HTMLElement>(
-        '[data-tab="settings"]'
-      ) ?? null;
-    setAdvancedOptionsOpen(false);
-  }, []);
-
-  const resetSettingsTabClicks = useCallback(() => {
-    settingsTabClickCountRef.current = 0;
-    if (settingsTabClickTimerRef.current !== null) {
-      clearTimeout(settingsTabClickTimerRef.current);
-      settingsTabClickTimerRef.current = null;
-    }
-  }, []);
-
-  /**
-   * Switches to the Settings tab and counts rapid consecutive clicks; 5 clicks
-   * within a 3-second window unlock the hidden `AdvancedOptionsOverlay`.
-   */
-  const handleSettingsTabClick = useCallback(() => {
-    if (advancedOptionsOpen) return;
-    setActiveTab("settings");
-    if (settingsTabClickTimerRef.current !== null) {
-      clearTimeout(settingsTabClickTimerRef.current);
-    }
-    const nextCount = settingsTabClickCountRef.current + 1;
-    if (nextCount >= 5) {
-      settingsTabClickCountRef.current = 0;
-      settingsTabClickTimerRef.current = null;
-      setAdvancedOptionsOpen(true);
-      return;
-    }
-    settingsTabClickCountRef.current = nextCount;
-    settingsTabClickTimerRef.current = setTimeout(() => {
-      settingsTabClickCountRef.current = 0;
-      settingsTabClickTimerRef.current = null;
-    }, 3000);
-  }, [advancedOptionsOpen]);
-
-  /**
-   * Optimistically updates a hidden advanced-option flag in React state and
-   * queues a serialized read-modify-write against `getConfig`/`setConfig`.
-   */
-  const updateAdvancedOption = useCallback(
-    (key: "show_always_send_bridge_data", value: boolean) => {
-      setShowAlwaysSendBridgeData(value);
-
-      advancedSaveChainRef.current = advancedSaveChainRef.current.then(
-        async () => {
-          try {
-            const latest = await getConfig();
-            await setConfig({
-              ...latest,
-              [key]: value,
-            });
-            setStatusBanner({ text: "Applied", isError: false });
-          } catch (e: unknown) {
-            setStatusBanner({
-              text: `Failed: ${getErrorMessage(e)}`,
-              isError: true,
-            });
-          }
-        }
-      );
-    },
-    []
-  );
-
   /**
    * Layered B / Cancel handler: dismisses the topmost open in-modal overlay
-   * first (`dropdownPopup` -> `colorMatrixPopup` -> `advancedOptionsOpen`).
-   * Only when no sub-overlay is active does it reopen Steam's Quick Access Menu
-   * and close the settings modal.
+   * first (`dropdownPopup` -> `colorMatrixPopup`). Only when no sub-overlay is
+   * active does it reopen Steam's Quick Access Menu and close the settings modal.
    */
   const handleCloseAndReturnToQam = useCallback(() => {
     if (dropdownPopup) {
@@ -416,10 +326,6 @@ export function HyperledSettingsModal({
       closeColorMatrixPopup();
       return;
     }
-    if (advancedOptionsOpen) {
-      closeAdvancedOptions();
-      return;
-    }
     if (targetMenuStore?.OpenSideMenu) {
       targetMenuStore.OpenSideMenu(SideMenu.QuickAccess);
     } else {
@@ -427,8 +333,6 @@ export function HyperledSettingsModal({
     }
     closeModal?.();
   }, [
-    advancedOptionsOpen,
-    closeAdvancedOptions,
     closeColorMatrixPopup,
     closeDropdownPopup,
     closeModal,
@@ -804,10 +708,7 @@ export function HyperledSettingsModal({
               selected={activeTab === "master"}
               autoFocus
               dataTab="master"
-              onClick={() => {
-                resetSettingsTabClicks();
-                setActiveTab("master");
-              }}
+              onClick={() => setActiveTab("master")}
             >
               <FaPalette />
               <span>Global profile</span>
@@ -815,10 +716,7 @@ export function HyperledSettingsModal({
             <SegmentButton
               selected={activeTab === "per-game"}
               dataTab="per-game"
-              onClick={() => {
-                resetSettingsTabClicks();
-                setActiveTab("per-game");
-              }}
+              onClick={() => setActiveTab("per-game")}
             >
               <FaGamepad />
               <span
@@ -834,7 +732,7 @@ export function HyperledSettingsModal({
             <SegmentButton
               selected={activeTab === "settings"}
               dataTab="settings"
-              onClick={handleSettingsTabClick}
+              onClick={() => setActiveTab("settings")}
             >
               <FaSlidersH />
               <span>Settings</span>
@@ -975,7 +873,6 @@ export function HyperledSettingsModal({
           {activeTab === "settings" && (
             <SettingsTabContent
               onCloseModal={() => closeModal?.()}
-              showAlwaysSendBridgeData={showAlwaysSendBridgeData}
               webUiInfo={webUiInfo}
               onPerProfileCaptureResolutionChange={setPerProfileCaptureResolution}
               onShowHdrOptionChange={setShowHdrOption}
@@ -984,17 +881,6 @@ export function HyperledSettingsModal({
             />
           )}
         </div>
-
-        {/* In-Modal Advanced / Hidden Options Overlay */}
-        {advancedOptionsOpen && (
-          <AdvancedOptionsOverlay
-            showAlwaysSendBridgeData={showAlwaysSendBridgeData}
-            onChangeShowAlwaysSendBridgeData={(v) =>
-              updateAdvancedOption("show_always_send_bridge_data", v)
-            }
-            onClose={closeAdvancedOptions}
-          />
-        )}
 
         {/* In-Modal Dropdown Selection Overlay */}
         {dropdownPopup && (

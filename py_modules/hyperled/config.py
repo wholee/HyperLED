@@ -377,12 +377,6 @@ class ConfigDockMixin:
         always_send_bridge_data = bool(
             cfg.get("always_send_bridge_data", self.config["always_send_bridge_data"])
         )
-        show_always_send_bridge_data = bool(
-            cfg.get(
-                "show_always_send_bridge_data",
-                self.config.get("show_always_send_bridge_data", False),
-            )
-        )
         show_hdr_option = bool(
             cfg.get("show_hdr_option", self.config.get("show_hdr_option", False))
         )
@@ -464,7 +458,6 @@ class ConfigDockMixin:
             "autostart_bridge": autostart_bridge,
             "disable_when_undocked": disable_when_undocked,
             "always_send_bridge_data": always_send_bridge_data,
-            "show_always_send_bridge_data": show_always_send_bridge_data,
             "show_hdr_option": show_hdr_option,
             "auto_hdr": auto_hdr,
             "debug_logging": debug_logging,
@@ -501,7 +494,6 @@ class ConfigDockMixin:
                     if (
                         "show_hdr_option" not in loaded
                         or "auto_hdr" not in loaded
-                        or "show_always_send_bridge_data" not in loaded
                         or "debug_logging" not in loaded
                         or "per_profile_capture_resolution" not in loaded
                         or "hyperhdr_build" not in loaded
