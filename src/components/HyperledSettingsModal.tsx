@@ -131,7 +131,6 @@ export function HyperledSettingsModal({
   const [hasExistingGameProfile, setHasExistingGameProfile] = useState(false);
   const [profileDisplayName, setProfileDisplayName] = useState("");
   const [showHdrOption, setShowHdrOption] = useState(false);
-  const [autoHdr, setAutoHdr] = useState(true);
   const [perProfileCaptureResolution, setPerProfileCaptureResolution] =
     useState(false);
   const [showAlwaysSendBridgeData, setShowAlwaysSendBridgeData] =
@@ -196,7 +195,6 @@ export function HyperledSettingsModal({
       .then((cfg) => {
         if (!cancelled) {
           setShowHdrOption(Boolean(cfg?.show_hdr_option));
-          setAutoHdr(cfg?.auto_hdr !== false);
           setPerProfileCaptureResolution(
             Boolean(cfg?.per_profile_capture_resolution)
           );
@@ -379,23 +377,8 @@ export function HyperledSettingsModal({
    * queues a serialized read-modify-write against `getConfig`/`setConfig`.
    */
   const updateAdvancedOption = useCallback(
-    (
-      key:
-        | "per_profile_capture_resolution"
-        | "show_hdr_option"
-        | "auto_hdr"
-        | "show_always_send_bridge_data",
-      value: boolean
-    ) => {
-      if (key === "per_profile_capture_resolution") {
-        setPerProfileCaptureResolution(value);
-      } else if (key === "show_hdr_option") {
-        setShowHdrOption(value);
-      } else if (key === "auto_hdr") {
-        setAutoHdr(value);
-      } else if (key === "show_always_send_bridge_data") {
-        setShowAlwaysSendBridgeData(value);
-      }
+    (key: "show_always_send_bridge_data", value: boolean) => {
+      setShowAlwaysSendBridgeData(value);
 
       advancedSaveChainRef.current = advancedSaveChainRef.current.then(
         async () => {
@@ -971,6 +954,7 @@ export function HyperledSettingsModal({
             <MasterSettingsTabContent
               customGameActive={customGameActive}
               customGameLabel={resolvedGameLabel}
+              signal={cpuUsage?.signal ?? null}
               showHdrOption={showHdrOption}
               perProfileCaptureResolution={perProfileCaptureResolution}
               showAutorestartNote={hyperhdrBuild === "normal"}
@@ -981,6 +965,7 @@ export function HyperledSettingsModal({
             <PerGameTabContent
               runningApp={runningApp}
               onProfilePresenceChange={handleProfilePresenceChange}
+              signal={cpuUsage?.signal ?? null}
               showHdrOption={showHdrOption}
               perProfileCaptureResolution={perProfileCaptureResolution}
               showAutorestartNote={hyperhdrBuild === "normal"}
@@ -990,8 +975,10 @@ export function HyperledSettingsModal({
           {activeTab === "settings" && (
             <SettingsTabContent
               onCloseModal={() => closeModal?.()}
-              perProfileCaptureResolution={perProfileCaptureResolution}
               showAlwaysSendBridgeData={showAlwaysSendBridgeData}
+              webUiInfo={webUiInfo}
+              onPerProfileCaptureResolutionChange={setPerProfileCaptureResolution}
+              onShowHdrOptionChange={setShowHdrOption}
               onHyperhdrBuildChange={setHyperhdrBuild}
               getModalWindow={getModalWindow}
             />
@@ -1001,24 +988,10 @@ export function HyperledSettingsModal({
         {/* In-Modal Advanced / Hidden Options Overlay */}
         {advancedOptionsOpen && (
           <AdvancedOptionsOverlay
-            perProfileCaptureResolution={perProfileCaptureResolution}
-            showHdrOption={showHdrOption}
-            autoHdr={autoHdr}
             showAlwaysSendBridgeData={showAlwaysSendBridgeData}
-            onChangePerProfileCaptureResolution={(v) =>
-              updateAdvancedOption("per_profile_capture_resolution", v)
-            }
-            onChangeShowHdrOption={(v) =>
-              updateAdvancedOption("show_hdr_option", v)
-            }
-            onChangeAutoHdr={(v) =>
-              updateAdvancedOption("auto_hdr", v)
-            }
             onChangeShowAlwaysSendBridgeData={(v) =>
               updateAdvancedOption("show_always_send_bridge_data", v)
             }
-            webUiInfo={webUiInfo}
-            onCloseModal={() => closeModal?.()}
             onClose={closeAdvancedOptions}
           />
         )}

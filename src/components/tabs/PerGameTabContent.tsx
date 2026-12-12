@@ -33,6 +33,7 @@ import { getErrorMessage, normalizeBackgroundEffectConfig, normalizeBlackborderC
 export function PerGameTabContent({
   runningApp,
   onProfilePresenceChange,
+  signal,
   showHdrOption,
   perProfileCaptureResolution,
   showAutorestartNote,
@@ -40,6 +41,7 @@ export function PerGameTabContent({
 }: {
   runningApp: { appId: string; appName: string };
   onProfilePresenceChange: (exists: boolean, resolvedName?: string) => void;
+  signal: "HDR" | "SDR" | null;
   showHdrOption: boolean;
   perProfileCaptureResolution: boolean;
   showAutorestartNote: boolean;
@@ -309,7 +311,10 @@ export function PerGameTabContent({
     scheduleCommit();
   };
 
+  const isHdrSignal = signal === "HDR";
+
   const handleHdrToggle = (nextHdr: boolean) => {
+    if (!isHdrSignal) return;
     latestRef.current.hdr = nextHdr;
     setHdr(nextHdr);
     scheduleCommit();
@@ -518,13 +523,23 @@ export function PerGameTabContent({
               <>
                 {showHdrOption && (
                   <PanelSectionRow>
-                    <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+                    <div
+                      className="hyperled-transparent-field"
+                      style={{ width: "100%", opacity: isHdrSignal ? 1 : 0.55 }}
+                    >
                       <ToggleField
+                        disabled={!isHdrSignal}
                         label="HDR"
-                        description={withAutorestartNote(
-                          `Enable HyperHDR HDR-to-SDR tone mapping for ${displayGameLabel}.`,
-                          showAutorestartNote
-                        )}
+                        description={
+                          isHdrSignal
+                            ? withAutorestartNote(
+                                `Enable HyperHDR HDR-to-SDR tone mapping for ${displayGameLabel}.`,
+                                showAutorestartNote
+                              )
+                            : signal === "SDR"
+                              ? "HDR-to-SDR tone mapping is disabled while receiving an SDR signal. Switch to an HDR source to enable."
+                              : "HDR-to-SDR tone mapping is disabled because no active HDR signal is detected."
+                        }
                         checked={hdr}
                         onChange={handleHdrToggle}
                       />

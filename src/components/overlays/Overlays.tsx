@@ -7,12 +7,12 @@
  * to the originating trigger control predictable and glitch-free.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DialogButton, Field, Focusable, Navigation, ToggleField } from "@decky/ui";
-import { FaCheck, FaExternalLinkAlt } from "react-icons/fa";
+import { DialogButton, Focusable, ToggleField } from "@decky/ui";
+import { FaCheck } from "react-icons/fa";
 import { StatusBannerBadge, useStatusBanner } from "../StatusBanner";
 import { RgbCalibrationMatrix } from "../editor/RgbCalibrationMatrix";
 import { POPUP_BACKDROP_STYLE, TRAP_FOCUS_NAV_PROPS } from "../../constants";
-import { ColorMatrixOverlayRequest, ColorMatrixValues, DropdownOptionEntry, DropdownOverlayRequest, HyperhdrWebUiInfo, RgbTuple } from "../../types";
+import { ColorMatrixOverlayRequest, ColorMatrixValues, DropdownOptionEntry, DropdownOverlayRequest, RgbTuple } from "../../types";
 import { ensureBottomFocusVisible } from "../../utils/steamUi";
 
 /** Single selectable option row inside `DropdownSelectOverlay`. */
@@ -415,33 +415,16 @@ export function ColorMatrixOverlay({
 
 /**
  * Hidden "Advanced Options" overlay unlocked by clicking the Settings tab
- * 5 times within 3 seconds. Exposes opt-in power-user toggles (per-profile
- * capture resolution, per-profile HDR toggle, Always Send Bridge Data) and a
- * shortcut to open the local HyperHDR Web UI in Steam's built-in browser.
+ * 5 times within 3 seconds. Exposes opt-in power-user toggles (Always Send
+ * Bridge Data).
  */
 export function AdvancedOptionsOverlay({
-  perProfileCaptureResolution,
-  showHdrOption,
-  autoHdr,
   showAlwaysSendBridgeData,
-  onChangePerProfileCaptureResolution,
-  onChangeShowHdrOption,
-  onChangeAutoHdr,
   onChangeShowAlwaysSendBridgeData,
-  webUiInfo,
-  onCloseModal,
   onClose,
 }: {
-  perProfileCaptureResolution: boolean;
-  showHdrOption: boolean;
-  autoHdr: boolean;
   showAlwaysSendBridgeData: boolean;
-  onChangePerProfileCaptureResolution: (enabled: boolean) => void;
-  onChangeShowHdrOption: (enabled: boolean) => void;
-  onChangeAutoHdr: (enabled: boolean) => void;
   onChangeShowAlwaysSendBridgeData: (enabled: boolean) => void;
-  webUiInfo: HyperhdrWebUiInfo | null;
-  onCloseModal?: () => void;
   onClose: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -466,31 +449,6 @@ export function AdvancedOptionsOverlay({
   const clearMashGuard = useCallback(() => {
     ignoreActionsUntilRef.current = 0;
   }, []);
-
-  const hyperhdrWebUiUrl = `http://127.0.0.1:${webUiInfo?.http_port ?? 8090}`;
-
-  /**
-   * Dismisses the overlay, main settings modal, and any open Steam side menus
-   * before navigating to the local HyperHDR Web UI after a brief delay so
-   * Steam's built-in browser opens cleanly in the foreground.
-   */
-  const handleOpenHyperhdrWebUi = () => {
-    if (isGuardedAction()) return;
-    onClose();
-    onCloseModal?.();
-    try {
-      Navigation.CloseSideMenus();
-    } catch {
-      // Ignore if side menus are already closed
-    }
-    setTimeout(() => {
-      try {
-        Navigation.NavigateToExternalWeb(hyperhdrWebUiUrl);
-      } catch {
-        window.open(hyperhdrWebUiUrl, "_blank");
-      }
-    }, 50);
-  };
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -605,42 +563,6 @@ export function AdvancedOptionsOverlay({
         >
           <div className="hyperled-transparent-field" style={{ width: "100%" }}>
             <ToggleField
-              label="Enable per profile capture resolution"
-              description="Configure Capture Resolution separately for Global and Custom Game profiles"
-              checked={perProfileCaptureResolution}
-              onChange={(v) => {
-                if (isGuardedAction()) return;
-                onChangePerProfileCaptureResolution(v);
-              }}
-            />
-          </div>
-
-          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-            <ToggleField
-              label="Automatic HDR detection & tone mapping"
-              description="Detect 10-bit PQ/HLG HDR from capture bridge and automatically toggle HDR-to-SDR tone mapping"
-              checked={autoHdr}
-              onChange={(v) => {
-                if (isGuardedAction()) return;
-                onChangeAutoHdr(v);
-              }}
-            />
-          </div>
-
-          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-            <ToggleField
-              label="Enable per profile HDR enable/disable button"
-              description="Show the HDR toggle in Global and Custom Game profiles"
-              checked={showHdrOption}
-              onChange={(v) => {
-                if (isGuardedAction()) return;
-                onChangeShowHdrOption(v);
-              }}
-            />
-          </div>
-
-          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-            <ToggleField
               label="Enable Always Send Bridge Data button"
               description="Show the Always Send Bridge Data toggle in the Settings tab"
               checked={showAlwaysSendBridgeData}
@@ -649,33 +571,6 @@ export function AdvancedOptionsOverlay({
                 onChangeShowAlwaysSendBridgeData(v);
               }}
             />
-          </div>
-
-          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-            <Field
-              label="Open HyperHDR Web UI"
-              description={`Open ${hyperhdrWebUiUrl} in Steam's built-in browser`}
-            >
-              <DialogButton
-                onClick={handleOpenHyperhdrWebUi}
-                style={{
-                  minWidth: "148px",
-                  width: "auto",
-                  height: "36px",
-                  margin: 0,
-                  padding: "0 14px",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "6px",
-                }}
-              >
-                <FaExternalLinkAlt />
-                <span>Open Web UI</span>
-              </DialogButton>
-            </Field>
           </div>
         </div>
       </Focusable>

@@ -61,6 +61,7 @@ export interface DraftState {
   customFps: string;
   width: string;
   height: string;
+  perProfileCaptureResolution: boolean;
   excludeSteamOverlay: boolean;
   desktopModeCapture: boolean;
   hyperhdrBuild: HyperhdrBuild;
@@ -68,6 +69,8 @@ export interface DraftState {
   autostartBridge: boolean;
   disableWhenUndocked: boolean;
   alwaysSendBridgeData: boolean;
+  showHdrOption: boolean;
+  autoHdr: boolean;
   debugLogging: boolean;
   autoCheckUpdates: boolean;
   notifyUpdates: boolean;

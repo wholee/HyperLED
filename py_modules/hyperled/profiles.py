@@ -352,7 +352,12 @@ class ProfilesMixin:
             raw_profile = await self.get_game_profile(active_id)
             target = self._normalize_profile_dict(raw_profile)
             led_enabled = bool(target["enabled"])
-            manual_hdr = bool(target["hdr"])
+            has_live_sdr = bool(
+                self._bridge_process_alive()
+                and self.pipe_active
+                and not self._bridge_hdr_detected
+            )
+            manual_hdr = bool(target["hdr"] and not has_live_sdr)
             auto_hdr = self._is_auto_hdr_enabled()
             desired_hdr = bool(manual_hdr or (auto_hdr and self._bridge_hdr_detected))
 
@@ -1313,7 +1318,12 @@ class ProfilesMixin:
             is_local = self._is_local_host(self.config.get("host", "127.0.0.1"))
 
             led_enabled = bool(target["enabled"])
-            hdr_enabled = bool(target["hdr"])
+            has_live_sdr = bool(
+                self._bridge_process_alive()
+                and self.pipe_active
+                and not self._bridge_hdr_detected
+            )
+            hdr_enabled = bool(target["hdr"] and not has_live_sdr)
             runtime_hdr = bool(
                 hdr_enabled
                 or (
