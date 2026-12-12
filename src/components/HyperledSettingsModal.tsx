@@ -453,8 +453,8 @@ export function HyperledSettingsModal({
         .hyperled-master-tab [class*="gamepaddialog_Field_"].gpfocus,
         .hyperled-master-tab [class*="gamepaddialog_Field_"].gpfocuswithin,
         .hyperled-master-tab [class*="gamepaddialog_Field_"]:focus-within,
-        .hyperled-master-tab [class*="PanelSectionRow"]:not(.hyperled-danger-row).gpfocuswithin,
-        .hyperled-master-tab [class*="PanelSectionRow"]:not(.hyperled-danger-row):focus-within {
+        .hyperled-master-tab [class*="PanelSectionRow"]:not(.hyperled-danger-row):not(.hyperled-primary-row).gpfocuswithin,
+        .hyperled-master-tab [class*="PanelSectionRow"]:not(.hyperled-danger-row):not(.hyperled-primary-row):focus-within {
           background-color: rgba(255, 255, 255, 0.12) !important;
           box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85) !important;
           border-radius: 6px !important;
@@ -469,17 +469,17 @@ export function HyperledSettingsModal({
         .hyperled-color-matrix-popup .hyperled-rgb-matrix {
           background-color: rgba(0, 0, 0, 0.14) !important;
         }
-        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn),
+        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-primary-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn),
         .hyperled-master-tab input[class*="DialogInput"],
         .hyperled-color-matrix-popup input[class*="DialogInput"] {
           background-color: rgba(255, 255, 255, 0.07) !important;
           color: #ffffff !important;
         }
-        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn).gpfocus,
-        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn):focus,
-        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn):focus-visible,
-        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn).gpfocus *,
-        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn):focus *,
+        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-primary-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn).gpfocus,
+        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-primary-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn):focus,
+        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-primary-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn):focus-visible,
+        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-primary-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn).gpfocus *,
+        .hyperled-master-tab button[class*="DialogButton"]:not(.hyperled-segment-btn):not(.hyperled-danger-btn):not(.hyperled-primary-btn):not(.hyperled-action-btn):not(.hyperled-dropdown-btn):focus *,
         .hyperled-master-tab input[class*="DialogInput"].gpfocus,
         .hyperled-master-tab input[class*="DialogInput"]:focus,
         .hyperled-master-tab input[class*="DialogInput"]:focus-visible,
@@ -832,7 +832,7 @@ export function HyperledSettingsModal({
             ensureBottomFocusVisible(
               scrollBodyRef.current,
               e.target,
-              '.hyperled-transparent-field, .hyperled-danger-btn, .gamepaddialog_Field_S-_La, [class*="PanelSectionRow"]'
+              '.hyperled-transparent-field, .hyperled-danger-btn, .hyperled-primary-btn, .gamepaddialog_Field_S-_La, [class*="PanelSectionRow"]'
             )
           }
           style={{
