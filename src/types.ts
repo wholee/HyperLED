@@ -255,6 +255,7 @@ export interface ProcessCpuStat {
 }
 
 export interface CpuUsageSnapshot {
+  signal?: "HDR" | "SDR" | null;
   hyperhdr: ProcessCpuStat;
   bridge: ProcessCpuStat;
 }

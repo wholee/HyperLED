@@ -872,18 +872,53 @@ export function HyperledSettingsModal({
               gap: "6px 12px",
             }}
           >
-            <span
+            <div
               style={{
-                fontSize: "9.5px",
-                fontWeight: 700,
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
-                color: "rgba(255, 255, 255, 0.45)",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "12px",
                 flexShrink: 0,
               }}
             >
-              CPU
-            </span>
+              <span
+                style={{
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  lineHeight: 1.2,
+                  textTransform: "uppercase",
+                  color:
+                    cpuUsage?.signal === "HDR"
+                      ? "#74c0fc"
+                      : cpuUsage?.signal === "SDR"
+                        ? "#dce3ea"
+                        : "rgba(255, 255, 255, 0.35)",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {cpuUsage?.signal ?? "HDR/SDR"}
+              </span>
+              <span
+                style={{
+                  width: "1px",
+                  height: "11px",
+                  backgroundColor: "rgba(255, 255, 255, 0.12)",
+                  flexShrink: 0,
+                }}
+              />
+              <span
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  textTransform: "uppercase",
+                  color: "rgba(255, 255, 255, 0.45)",
+                  flexShrink: 0,
+                }}
+              >
+                CPU
+              </span>
+            </div>
             <div
               style={{
                 display: "flex",

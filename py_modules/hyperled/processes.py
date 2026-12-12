@@ -857,9 +857,23 @@ class ProcessBridgeMixin:
             pass
 
     async def get_cpu_usage(self) -> dict:
-        """Frontend RPC: return current and 30 s average CPU% for HyperHDR and bridge."""
+        """Frontend RPC: return live HDR/SDR signal state plus current and 30 s average CPU% for HyperHDR and bridge."""
         hyperhdr_alive = self._is_proc_alive(self.hyperhdr_proc)
         bridge_alive = self._is_proc_alive(self.pipe_proc)
+        bridge_st = await self._query_bridge_status() if bridge_alive else None
+        source = str(bridge_st.get("source") or "") if bridge_st is not None else ""
+        has_signal = bool(bridge_alive and bridge_st is not None and source and source != "none")
+        signal: str | None = (
+            ("HDR" if bool(bridge_st.get("hdr", False)) else "SDR")
+            if has_signal and bridge_st is not None
+            else None
+        )
+        bridge_paused = (
+            bool(bridge_st.get("paused", not self.pipe_active))
+            if bridge_st is not None
+            else bool(bridge_alive and not self.pipe_active)
+        )
+
         with self._cpu_lock:
             h_tracker = self._cpu_trackers["hyperhdr"]
             b_tracker = self._cpu_trackers["bridge"]
@@ -869,6 +883,7 @@ class ProcessBridgeMixin:
                 self._reset_cpu_tracker(b_tracker)
 
             return {
+                "signal": signal,
                 "hyperhdr": {
                     "running": hyperhdr_alive,
                     "paused": False,
@@ -878,7 +893,7 @@ class ProcessBridgeMixin:
                 },
                 "bridge": {
                     "running": bridge_alive,
-                    "paused": bool(bridge_alive and not self.pipe_active),
+                    "paused": bridge_paused,
                     "current": b_tracker["current_pct"] if bridge_alive else None,
                     "avg_30s": b_tracker["avg_30s_pct"] if bridge_alive else None,
                     "window_s": b_tracker["window_s"] if bridge_alive else 0.0,

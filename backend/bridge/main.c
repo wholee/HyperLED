@@ -155,10 +155,6 @@ int parse_hdr_mode(const char *str, enum hdr_mode *out) {
 int bridge_effective_hdr_active(const struct bridge_ctx *ctx) {
     if (!ctx || ctx->active_source == CAPTURE_NONE)
         return 0;
-    if (ctx->hdr_mode == HDR_MODE_ON)
-        return 1;
-    if (ctx->hdr_mode == HDR_MODE_OFF)
-        return 0;
     return ctx->detected_hdr != HDR_TRANSFER_SDR ? 1 : 0;
 }
 
