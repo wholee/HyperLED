@@ -124,6 +124,7 @@ jobs:
             "${PLUGIN_NAME}/py_modules/hyperled/proc_compat.py"
             "${PLUGIN_NAME}/py_modules/hyperled/processes.py"
             "${PLUGIN_NAME}/py_modules/hyperled/profiles.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/tray_helper.py"
             "${PLUGIN_NAME}/py_modules/hyperled/updater.py"
             "${PLUGIN_NAME}/py_modules/hyperled/web_tray.py"
             "${PLUGIN_NAME}/py_modules/hyperled/webui_static/index.html"

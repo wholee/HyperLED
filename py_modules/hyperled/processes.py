@@ -1121,16 +1121,24 @@ class ProcessBridgeMixin:
         """Return a valid existing ``XDG_RUNTIME_DIR`` for ``uid``, or ``None`` if absent.
 
         Avoids setting ``XDG_RUNTIME_DIR=/run/user/<uid>`` when that directory
-        does not exist (e.g. non-systemd or root-only systems), ensuring both
-        Python and ``hyperled-bridge`` consistently fall back to ``/tmp``.
+        does not exist or is not writable (e.g. non-systemd, container, or
+        root-only systems), ensuring both Python and ``hyperled-bridge``
+        consistently fall back to ``/tmp``.
         """
+        is_root = os.geteuid() == 0
+        if not is_root:
+            env_runtime = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+            if env_runtime:
+                candidate = Path(env_runtime)
+                if candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK):
+                    return candidate
         user_runtime = Path(f"/run/user/{uid}")
-        if user_runtime.is_dir():
+        if user_runtime.is_dir() and (is_root or os.access(user_runtime, os.W_OK | os.X_OK)):
             return user_runtime
         env_runtime = os.environ.get("XDG_RUNTIME_DIR", "").strip()
         if env_runtime:
             candidate = Path(env_runtime)
-            if candidate.is_dir():
+            if candidate.is_dir() and (is_root or os.access(candidate, os.W_OK | os.X_OK)):
                 return candidate
         return None
 
@@ -1361,6 +1369,8 @@ class ProcessBridgeMixin:
         elif switched and active and active.lower() != "next":
             self.config["kms_monitor"] = active
             self._save_config()
+        if switched and self.pipe_active:
+            self._active_bridge_args = self._build_bridge_cfg_args()
         await self._emit_status_update(force=True)
         return {"ok": switched, "monitor": active, "reply": reply or ""}
 
