@@ -133,8 +133,11 @@ struct kms_ctx {
     uint32_t last_h;
     uint32_t last_fourcc;
     uint64_t last_mod;
+    uint32_t connector_id;  /* Active DRM connector ID (0 if unknown) */
     int consecutive_misses; /* Consecutive failed grabs; triggers source re-probe at 90 */
+    int egl_reinit_tried;   /* One-shot guard for cross-GPU EGL re-init on this card */
     char card_path[64];
+    char connector_name[64];
 };
 
 /* State for X11 root-window capture (MIT-SHM fast path + XGetImage fallback). */
@@ -216,6 +219,7 @@ struct bridge_ctx {
     enum capture_source pending_source;     /* Chosen by on_desktop_probe_timer to start after discovery */
     int desktop_capture;                    /* 1 = allow Desktop Mode fallback (-D disables) */
     int portal_capture;                     /* 1 = allow Wayland ScreenCast portal (-N disables) */
+    char monitor_policy[64];                /* KMS monitor policy: auto|external|internal|<connector> */
     int portal_declined;                    /* Suppresses repeat portal prompts after user cancels */
     uint32_t portal_token_seq;              /* Monotonic suffix for unique D-Bus request handles */
     char host[256];
@@ -321,7 +325,10 @@ void on_keepalive_timer(void *data, uint64_t expirations);
 
 /* DRM/KMS capture backend (capture_kms.c) */
 void kms_close(struct kms_ctx *k);
-int kms_open(struct kms_ctx *k);
+int kms_open(struct kms_ctx *k, const char *policy);
+int kms_list_monitors(char *buf, size_t buf_sz);
+int kms_resolve_monitor_policy(const struct kms_ctx *k, const char *cur_policy,
+                               const char *req_policy, char *out, size_t out_sz);
 int kms_probe_available(const struct bridge_ctx *ctx);
 void kms_update_timer_interval(struct bridge_ctx *ctx);
 void on_kms_frame_timer(void *data, uint64_t expirations);

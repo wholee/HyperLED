@@ -431,6 +431,16 @@ class ConfigDockMixin:
             except (TypeError, ValueError):
                 update_boot_count = 0
 
+        raw_kms_monitor = str(
+            cfg.get("kms_monitor", self.config.get("kms_monitor", "auto")) or "auto"
+        ).strip()[:64] or "auto"
+        if raw_kms_monitor.lower() == "next" or any(ch.isspace() for ch in raw_kms_monitor):
+            kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()[:64] or "auto"
+            if kms_monitor.lower() == "next":
+                kms_monitor = "auto"
+        else:
+            kms_monitor = raw_kms_monitor
+
         return {
             "connection_type": connection_type,
             "host": host,
@@ -445,6 +455,7 @@ class ConfigDockMixin:
             "per_profile_capture_resolution": per_profile_capture_resolution,
             "exclude_steam_overlay": exclude_steam_overlay,
             "desktop_mode_capture": desktop_mode_capture,
+            "kms_monitor": kms_monitor,
             "hyperhdr_build": hyperhdr_build,
             "autostart_hyperhdr": autostart_hyperhdr,
             "autostart_bridge": autostart_bridge,

@@ -37,6 +37,7 @@ export interface PluginConfig {
   per_profile_capture_resolution?: boolean;
   exclude_steam_overlay: boolean;
   desktop_mode_capture?: boolean;
+  kms_monitor?: string;
   hyperhdr_build?: HyperhdrBuild;
   autostart_hyperhdr: boolean;
   autostart_bridge: boolean;
@@ -226,6 +227,8 @@ export type BridgeStatus = {
   connected: boolean;
   paused: boolean;
   target: string;
+  source?: string;
+  monitor?: string;
 };
 
 /** Combined live status snapshot pushed by the backend via `decky.emit("hyperled_status_changed")`. */

@@ -13,9 +13,110 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+
+#define KMS_MAX_OUTPUTS 32
+
+struct kms_output {
+    char card_path[64];
+    char connector_name[64];
+    uint32_t connector_id;
+    uint32_t crtc_id;
+    int is_internal;
+};
+
+static const char *kms_connector_type_name(uint32_t type) {
+    switch (type) {
+    case DRM_MODE_CONNECTOR_VGA:         return "VGA";
+    case DRM_MODE_CONNECTOR_DVII:        return "DVI-I";
+    case DRM_MODE_CONNECTOR_DVID:        return "DVI-D";
+    case DRM_MODE_CONNECTOR_DVIA:        return "DVI-A";
+    case DRM_MODE_CONNECTOR_Composite:   return "Composite";
+    case DRM_MODE_CONNECTOR_SVIDEO:      return "SVIDEO";
+    case DRM_MODE_CONNECTOR_LVDS:        return "LVDS";
+    case DRM_MODE_CONNECTOR_Component:   return "Component";
+    case DRM_MODE_CONNECTOR_9PinDIN:     return "DIN";
+    case DRM_MODE_CONNECTOR_DisplayPort: return "DP";
+    case DRM_MODE_CONNECTOR_HDMIA:       return "HDMI-A";
+    case DRM_MODE_CONNECTOR_HDMIB:       return "HDMI-B";
+    case DRM_MODE_CONNECTOR_TV:          return "TV";
+    case DRM_MODE_CONNECTOR_eDP:         return "eDP";
+    case DRM_MODE_CONNECTOR_VIRTUAL:     return "Virtual";
+    case DRM_MODE_CONNECTOR_DSI:         return "DSI";
+    default:                             return "Unknown";
+    }
+}
+
+static int kms_is_internal_connector(uint32_t type) {
+    return type == DRM_MODE_CONNECTOR_eDP ||
+           type == DRM_MODE_CONNECTOR_LVDS ||
+           type == DRM_MODE_CONNECTOR_DSI;
+}
+
+/*
+ * Match DRM connector names (e.g. "HDMI-A-1", "DP-1", "eDP-1") against common
+ * Xorg/RandR spellings ("HDMI-1", "HDMI1", "DisplayPort-1", "DP1", "eDP1") as
+ * well as card-qualified "cardN:<connector>" strings.
+ */
+static int kms_output_matches_name(const struct kms_output *out, const char *query,
+                                   int allow_zero_based_dp) {
+    if (!out || !query || !*query)
+        return 0;
+
+    const char *conn_q = query;
+    const char *colon = strchr(query, ':');
+    if (colon) {
+        const char *card_base = strrchr(out->card_path, '/');
+        card_base = card_base ? card_base + 1 : out->card_path;
+        size_t card_len = (size_t)(colon - query);
+        if (strlen(card_base) != card_len || strncasecmp(card_base, query, card_len) != 0)
+            return 0;
+        conn_q = colon + 1;
+    }
+
+    if (strcasecmp(out->connector_name, conn_q) == 0)
+        return 1;
+
+    /* HDMI-A-<N> <-> HDMI-<N> or HDMI<N> */
+    if (strncasecmp(out->connector_name, "HDMI-A-", 7) == 0) {
+        const char *num = out->connector_name + 7;
+        if (strncasecmp(conn_q, "HDMI-", 5) == 0 && strcmp(conn_q + 5, num) == 0)
+            return 1;
+        if (strncasecmp(conn_q, "HDMI", 4) == 0 && strcmp(conn_q + 4, num) == 0)
+            return 1;
+    }
+
+    /* DP-<N> <-> DP<N> or DisplayPort-<N> (and 0-based Xorg DisplayPort-<N-1> fallback) */
+    if (strncasecmp(out->connector_name, "DP-", 3) == 0) {
+        const char *num_str = out->connector_name + 3;
+        if (strncasecmp(conn_q, "DP", 2) == 0 && strcmp(conn_q + 2, num_str) == 0)
+            return 1;
+        if (strncasecmp(conn_q, "DisplayPort-", 12) == 0) {
+            if (strcmp(conn_q + 12, num_str) == 0)
+                return 1;
+            if (allow_zero_based_dp) {
+                char *end_drm = NULL, *end_q = NULL;
+                long drm_idx = strtol(num_str, &end_drm, 10);
+                long q_idx = strtol(conn_q + 12, &end_q, 10);
+                if (end_drm && *end_drm == '\0' && end_q && *end_q == '\0' &&
+                    q_idx >= 0 && drm_idx == q_idx + 1)
+                    return 1;
+            }
+        }
+    }
+
+    /* eDP-<N> <-> eDP<N> */
+    if (strncasecmp(out->connector_name, "eDP-", 4) == 0) {
+        const char *num = out->connector_name + 4;
+        if (strncasecmp(conn_q, "eDP", 3) == 0 && strcmp(conn_q + 3, num) == 0)
+            return 1;
+    }
+
+    return 0;
+}
 
 /* --- DRM/KMS Capture (silent GPU zero-copy desktop capture, requires CAP_SYS_ADMIN) --- */
 
@@ -143,6 +244,188 @@ static uint32_t kms_find_active_crtc_on_fd(int fd) {
     return chosen;
 }
 
+static int kms_enumerate_outputs(struct kms_output *out, int max_out) {
+    int count = 0;
+    for (int idx = 0; idx < 8 && count < max_out; idx++) {
+        char path[64];
+        snprintf(path, sizeof(path), "/dev/dri/card%d", idx);
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+
+        (void)drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+        drmModeResPtr res = drmModeGetResources(fd);
+        if (!res) {
+            close(fd);
+            continue;
+        }
+
+        /* First match active CRTCs via connected DRM connectors for friendly names. */
+        int found_on_card = 0;
+        for (int c = 0; c < res->count_connectors && count < max_out; c++) {
+            drmModeConnectorPtr conn = drmModeGetConnectorCurrent(fd, res->connectors[c]);
+            if (!conn)
+                continue;
+            if (conn->connection == DRM_MODE_CONNECTED && conn->encoder_id != 0) {
+                drmModeEncoderPtr enc = drmModeGetEncoder(fd, conn->encoder_id);
+                if (enc && enc->crtc_id != 0) {
+                    uint32_t cid = enc->crtc_id;
+                    int dup = 0;
+                    for (int prev = 0; prev < count; prev++) {
+                        if (strcmp(out[prev].card_path, path) == 0 && out[prev].crtc_id == cid) {
+                            dup = 1;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        uint32_t fb_id = kms_get_crtc_fb_id(fd, cid);
+                        if (fb_id != 0 && kms_test_fb_export(fd, fb_id)) {
+                            snprintf(out[count].card_path, sizeof(out[count].card_path), "%s", path);
+                            snprintf(out[count].connector_name, sizeof(out[count].connector_name),
+                                     "%s-%u", kms_connector_type_name(conn->connector_type),
+                                     conn->connector_type_id);
+                            out[count].connector_id = conn->connector_id;
+                            out[count].crtc_id = cid;
+                            out[count].is_internal = kms_is_internal_connector(conn->connector_type);
+                            count++;
+                            found_on_card = 1;
+                        }
+                    }
+                }
+                if (enc)
+                    drmModeFreeEncoder(enc);
+            }
+            drmModeFreeConnector(conn);
+        }
+
+        /* Fallback if connector->encoder_id wasn't populated (e.g. virtual/atomic drivers). */
+        if (!found_on_card && count < max_out) {
+            uint32_t cid = kms_find_active_crtc_on_fd(fd);
+            if (cid != 0) {
+                snprintf(out[count].card_path, sizeof(out[count].card_path), "%s", path);
+                snprintf(out[count].connector_name, sizeof(out[count].connector_name),
+                         "card%d-crtc%u", idx, cid);
+                out[count].connector_id = 0;
+                out[count].crtc_id = cid;
+                out[count].is_internal = 0;
+                count++;
+            }
+        }
+
+        drmModeFreeResources(res);
+        close(fd);
+    }
+    return count;
+}
+
+static int kms_select_output_index(const struct kms_output *outputs, int n,
+                                   const char *policy,
+                                   const char *prev_card, uint32_t prev_crtc,
+                                   const char *prev_name,
+                                   int *exact_match_out) {
+    if (exact_match_out)
+        *exact_match_out = 1;
+    if (n <= 0)
+        return -1;
+    if (!policy || !*policy)
+        policy = "auto";
+
+    if (strcasecmp(policy, "next") == 0) {
+        int cur = -1;
+        for (int i = 0; i < n; i++) {
+            if (prev_crtc != 0 && prev_card && prev_card[0] &&
+                strcmp(outputs[i].card_path, prev_card) == 0 &&
+                outputs[i].crtc_id == prev_crtc) {
+                cur = i;
+                break;
+            }
+        }
+        if (cur < 0 && prev_name && prev_name[0] &&
+            strcasecmp(prev_name, "auto") != 0 &&
+            strcasecmp(prev_name, "external") != 0 &&
+            strcasecmp(prev_name, "internal") != 0) {
+            for (int i = 0; i < n; i++) {
+                if (kms_output_matches_name(&outputs[i], prev_name, 1)) {
+                    cur = i;
+                    break;
+                }
+            }
+        }
+        return (cur >= 0) ? ((cur + 1) % n) : 0;
+    }
+
+    if (strcasecmp(policy, "auto") == 0 || strcasecmp(policy, "external") == 0) {
+        for (int i = 0; i < n; i++) {
+            if (!outputs[i].is_internal)
+                return i;
+        }
+        return 0;
+    }
+
+    if (strcasecmp(policy, "internal") == 0) {
+        for (int i = 0; i < n; i++) {
+            if (outputs[i].is_internal)
+                return i;
+        }
+        return 0;
+    }
+
+    /* Pass 1: exact / 1-based RandR alias match; Pass 2: 0-based DisplayPort-N fallback. */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < n; i++) {
+            if (kms_output_matches_name(&outputs[i], policy, pass == 1))
+                return i;
+        }
+    }
+
+    if (exact_match_out)
+        *exact_match_out = 0;
+    for (int i = 0; i < n; i++) {
+        if (!outputs[i].is_internal)
+            return i;
+    }
+    return 0;
+}
+
+int kms_list_monitors(char *buf, size_t buf_sz) {
+    if (!buf || buf_sz == 0)
+        return 0;
+    buf[0] = '\0';
+    struct kms_output outputs[KMS_MAX_OUTPUTS];
+    int n = kms_enumerate_outputs(outputs, KMS_MAX_OUTPUTS);
+    size_t pos = 0;
+    for (int i = 0; i < n; i++) {
+        int written = snprintf(buf + pos, buf_sz - pos, "%s%s",
+                               i > 0 ? "," : "", outputs[i].connector_name);
+        if (written < 0 || (size_t)written >= buf_sz - pos)
+            break;
+        pos += (size_t)written;
+    }
+    return n;
+}
+
+int kms_resolve_monitor_policy(const struct kms_ctx *k, const char *cur_policy,
+                               const char *req_policy, char *out, size_t out_sz) {
+    if (!req_policy || !*req_policy || !out || out_sz == 0)
+        return -1;
+    if (strcasecmp(req_policy, "next") != 0) {
+        snprintf(out, out_sz, "%s", req_policy);
+        return 0;
+    }
+    struct kms_output outputs[KMS_MAX_OUTPUTS];
+    int n = kms_enumerate_outputs(outputs, KMS_MAX_OUTPUTS);
+    if (n <= 0)
+        return -1;
+    const char *prev_card = (k && k->fd >= 0) ? k->card_path : NULL;
+    uint32_t prev_crtc = (k && k->fd >= 0) ? k->crtc_id : 0;
+    const char *prev_name = (k && k->connector_name[0]) ? k->connector_name : cur_policy;
+    int picked = kms_select_output_index(outputs, n, "next", prev_card, prev_crtc, prev_name, NULL);
+    if (picked < 0)
+        return -1;
+    snprintf(out, out_sz, "%s", outputs[picked].connector_name);
+    return 0;
+}
+
 void kms_close(struct kms_ctx *k) {
     if (!k)
         return;
@@ -151,47 +434,75 @@ void kms_close(struct kms_ctx *k) {
         k->fd = -1;
     }
     k->crtc_id = 0;
+    k->connector_id = 0;
     k->last_w = 0;
     k->last_h = 0;
     k->last_fourcc = 0;
     k->last_mod = 0;
     k->consecutive_misses = 0;
+    k->egl_reinit_tried = 0;
     k->card_path[0] = '\0';
+    k->connector_name[0] = '\0';
 }
 
 /*
- * Probe /dev/dri/card0..7 for a DRM device with an active, PRIME-exportable
- * CRTC scanout framebuffer. Enables DRM_CLIENT_CAP_UNIVERSAL_PLANES so
- * primary planes are visible under atomic modesetting.
+ * Probe /dev/dri/card0..7 for active PRIME-exportable CRTCs and select one
+ * according to policy:
+ *   - "auto" (or NULL/empty): prefer active external connector, fallback to internal/first
+ *   - "external": prefer active external connector, fallback to first
+ *   - "internal": prefer active internal connector (eDP/LVDS/DSI), fallback to first
+ *   - "next": advance to the next active output after k->card_path / k->crtc_id
+ *   - "<connector>" or "cardN:<connector>": match DRM or Xorg/RandR connector name
  */
-int kms_open(struct kms_ctx *k) {
-    kms_close(k);
-    for (int idx = 0; idx < 8; idx++) {
-        char path[64];
-        snprintf(path, sizeof(path), "/dev/dri/card%d", idx);
-        int fd = open(path, O_RDONLY | O_CLOEXEC);
-        if (fd < 0)
-            continue;
-
-        (void)drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
-        uint32_t crtc_id = kms_find_active_crtc_on_fd(fd);
-        if (crtc_id != 0) {
-            k->fd = fd;
-            k->crtc_id = crtc_id;
-            snprintf(k->card_path, sizeof(k->card_path), "%s", path);
-            log_msg("KMS", "Opened DRM/KMS desktop capture on %s (crtc_id=%u)", path, crtc_id);
-            return 0;
-        }
-        close(fd);
+int kms_open(struct kms_ctx *k, const char *policy) {
+    char prev_card[64] = {0};
+    char prev_name[64] = {0};
+    uint32_t prev_crtc = 0;
+    if (k && k->fd >= 0) {
+        snprintf(prev_card, sizeof(prev_card), "%s", k->card_path);
+        snprintf(prev_name, sizeof(prev_name), "%s", k->connector_name);
+        prev_crtc = k->crtc_id;
     }
-    return -1;
+    kms_close(k);
+
+    if (!policy || !*policy)
+        policy = "auto";
+
+    struct kms_output outputs[KMS_MAX_OUTPUTS];
+    int n = kms_enumerate_outputs(outputs, KMS_MAX_OUTPUTS);
+    if (n <= 0)
+        return -1;
+
+    int exact_match = 1;
+    int picked = kms_select_output_index(outputs, n, policy, prev_card, prev_crtc,
+                                         prev_name, &exact_match);
+    if (picked < 0)
+        return -1;
+    if (!exact_match) {
+        log_msg("KMS", "Monitor '%s' not found among %d active output(s); falling back to '%s'",
+                policy, n, outputs[picked].connector_name);
+    }
+
+    int fd = open(outputs[picked].card_path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    (void)drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+
+    k->fd = fd;
+    k->crtc_id = outputs[picked].crtc_id;
+    k->connector_id = outputs[picked].connector_id;
+    snprintf(k->card_path, sizeof(k->card_path), "%s", outputs[picked].card_path);
+    snprintf(k->connector_name, sizeof(k->connector_name), "%s", outputs[picked].connector_name);
+    log_msg("KMS", "Opened DRM/KMS desktop capture on %s (crtc_id=%u, monitor=%s, policy=%s)",
+            k->card_path, k->crtc_id, k->connector_name, policy);
+    return 0;
 }
 
 int kms_probe_available(const struct bridge_ctx *ctx) {
     if (!ctx->egl.ready)
         return 0;
     struct kms_ctx probe = { .fd = -1 };
-    if (kms_open(&probe) == 0) {
+    if (kms_open(&probe, ctx->monitor_policy) == 0) {
         kms_close(&probe);
         return 1;
     }
@@ -337,6 +648,19 @@ static int kms_grab_frame_egl(struct bridge_ctx *ctx, uint64_t now) {
 
         EGLint egl_err = EGL_SUCCESS;
         int draw_rc = egl_import_draw_and_readback(ctx, attrs, NULL, &egl_err);
+        if (draw_rc == -2 && !k->egl_reinit_tried && k->card_path[0] != '\0') {
+            k->egl_reinit_tried = 1;
+            log_msg("KMS",
+                    "eglCreateImageKHR failed (err=0x%x) on %s; retrying EGL bound to %s for multi-GPU",
+                    egl_err, k->card_path, k->card_path);
+            destroy_egl(&ctx->egl);
+            if (init_egl_for_drm_node(&ctx->egl, ctx->out_w, ctx->out_h, k->card_path) == 0) {
+                draw_rc = egl_import_draw_and_readback(ctx, attrs, NULL, &egl_err);
+            } else {
+                destroy_egl(&ctx->egl);
+                (void)init_egl(&ctx->egl, ctx->out_w, ctx->out_h);
+            }
+        }
         if (draw_rc == 0) {
             rc = 0;
         } else if (draw_rc == -1) {

@@ -268,24 +268,76 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                 }
 
                 if (strncasecmp(cmd, "STATUS", 6) == 0) {
-                    char status_buf[512];
+                    char status_buf[640];
+                    const char *mon = (ctx->active_source == CAPTURE_KMS && ctx->kms.connector_name[0])
+                        ? ctx->kms.connector_name : "-";
                     if (ctx->unix_sock[0] != '\0') {
                         snprintf(status_buf, sizeof(status_buf),
-                                 "OK connected=%d paused=%d target=unix:%s source=%s\n",
+                                 "OK connected=%d paused=%d target=unix:%s source=%s monitor=%s\n",
                                  ctx->sock >= 0 ? 1 : 0,
                                  ctx->paused ? 1 : 0,
                                  ctx->unix_sock,
-                                 capture_source_str(ctx->active_source));
+                                 capture_source_str(ctx->active_source),
+                                 mon);
                     } else {
                         snprintf(status_buf, sizeof(status_buf),
-                                 "OK connected=%d paused=%d target=%s:%d source=%s\n",
+                                 "OK connected=%d paused=%d target=%s:%d source=%s monitor=%s\n",
                                  ctx->sock >= 0 ? 1 : 0,
                                  ctx->paused ? 1 : 0,
                                  ctx->host,
                                  ctx->port,
-                                 capture_source_str(ctx->active_source));
+                                 capture_source_str(ctx->active_source),
+                                 mon);
                     }
                     (void)send(client, status_buf, strlen(status_buf), MSG_NOSIGNAL);
+                    close(client);
+                    continue;
+                }
+
+                if (strncasecmp(cmd, "MONITORS", 8) == 0 &&
+                    (cmd[8] == '\0' || cmd[8] == ' ' || cmd[8] == '\t')) {
+                    char list_buf[512] = {0};
+                    char reply_buf[560];
+                    (void)kms_list_monitors(list_buf, sizeof(list_buf));
+                    snprintf(reply_buf, sizeof(reply_buf), "OK %s\n", list_buf);
+                    (void)send(client, reply_buf, strlen(reply_buf), MSG_NOSIGNAL);
+                    close(client);
+                    continue;
+                }
+
+                if (strncasecmp(cmd, "MONITOR ", 8) == 0) {
+                    const char *arg = cmd + 8;
+                    while (*arg == ' ' || *arg == '\t')
+                        arg++;
+                    char reply_buf[160];
+                    if (*arg == '\0') {
+                        snprintf(reply_buf, sizeof(reply_buf), "ERR missing monitor\n");
+                    } else if (ctx->active_source == CAPTURE_KMS) {
+                        if (kms_open(&ctx->kms, arg) == 0) {
+                            if (strcasecmp(arg, "next") == 0)
+                                snprintf(ctx->monitor_policy, sizeof(ctx->monitor_policy),
+                                         "%s", ctx->kms.connector_name);
+                            else
+                                snprintf(ctx->monitor_policy, sizeof(ctx->monitor_policy),
+                                         "%s", arg);
+                            snprintf(reply_buf, sizeof(reply_buf), "OK monitor=%s\n",
+                                     ctx->kms.connector_name);
+                        } else {
+                            snprintf(reply_buf, sizeof(reply_buf), "ERR monitor switch failed\n");
+                        }
+                    } else {
+                        char resolved[64] = {0};
+                        if (kms_resolve_monitor_policy(&ctx->kms, ctx->monitor_policy,
+                                                       arg, resolved, sizeof(resolved)) == 0) {
+                            snprintf(ctx->monitor_policy, sizeof(ctx->monitor_policy),
+                                     "%s", resolved);
+                            snprintf(reply_buf, sizeof(reply_buf), "OK monitor=%s\n",
+                                     ctx->monitor_policy);
+                        } else {
+                            snprintf(reply_buf, sizeof(reply_buf), "ERR no active KMS outputs\n");
+                        }
+                    }
+                    (void)send(client, reply_buf, strlen(reply_buf), MSG_NOSIGNAL);
                     close(client);
                     continue;
                 }
@@ -321,12 +373,14 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                     unsigned long long new_appid = (unsigned long long)ctx->focus_appid;
                     int new_desktop_capture = ctx->desktop_capture;
                     int new_portal_capture = ctx->portal_capture;
+                    char new_monitor[64] = {0};
                     int appid_changed = 0;
 
-                    int parsed = sscanf(cmd + 6, "%255s %d %d %d %d %107s %d %d %llu %d %d",
+                    int parsed = sscanf(cmd + 6, "%255s %d %d %d %d %107s %d %d %llu %d %d %63s",
                                         new_host, &new_port, &new_w, &new_h, &new_fps,
                                         new_unix, &new_startup_ms, &new_runtime_ms,
-                                        &new_appid, &new_desktop_capture, &new_portal_capture);
+                                        &new_appid, &new_desktop_capture, &new_portal_capture,
+                                        new_monitor);
                     if (parsed >= 5) {
                         const char *unix_arg = NULL;
                         if (parsed >= 6)
@@ -340,6 +394,13 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                             (void)send(client, err, sizeof(err) - 1, MSG_NOSIGNAL);
                             close(client);
                             continue;
+                        }
+                        if (parsed >= 12 && new_monitor[0] != '\0' && strcmp(new_monitor, "-") != 0 &&
+                            strcasecmp(new_monitor, "next") != 0 &&
+                            strcmp(new_monitor, ctx->monitor_policy) != 0) {
+                            snprintf(ctx->monitor_policy, sizeof(ctx->monitor_policy), "%s", new_monitor);
+                            if (ctx->active_source == CAPTURE_KMS)
+                                (void)kms_open(&ctx->kms, ctx->monitor_policy);
                         }
                     }
 

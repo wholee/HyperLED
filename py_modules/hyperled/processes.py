@@ -957,6 +957,10 @@ class ProcessBridgeMixin:
         # Decky plugin always uses silent Desktop Mode capture (KMS/X11) and never prompts via portal
         cfg_args.append("-N")
 
+        kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()
+        if kms_monitor and kms_monitor.lower() not in ("auto", "next"):
+            cfg_args.extend(["-m", kms_monitor])
+
         if self.config.get("connection_type") == "socket":
             cfg_args.extend(["-u", str(self.config["socket_path"])])
         else:
@@ -1112,7 +1116,44 @@ class ProcessBridgeMixin:
             )
             else 0
         )
-        return f"RESUME {host} {port} {w} {h} {fps} {unix_arg} {startup_ms} {runtime_ms} {appid} {desktop_cap} 0"
+        kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()
+        if not kms_monitor or kms_monitor.lower() == "next" or any(ch.isspace() for ch in kms_monitor):
+            kms_monitor = "auto"
+        return (
+            f"RESUME {host} {port} {w} {h} {fps} {unix_arg} "
+            f"{startup_ms} {runtime_ms} {appid} {desktop_cap} 0 {kms_monitor}"
+        )
+
+    async def get_kms_monitors(self) -> list[str]:
+        """Frontend RPC: list active DRM/KMS monitor connectors reported by ``hyperled-bridge``."""
+        reply = await self._send_bridge_ctl_socket("MONITORS", timeout=2.0)
+        if reply and reply.startswith("OK"):
+            raw = reply[2:].strip()
+            if raw:
+                return [m.strip() for m in raw.split(",") if m.strip()]
+        return []
+
+    async def set_kms_monitor(self, monitor: str) -> dict:
+        """Frontend RPC: switch the active KMS monitor (``auto``, ``external``, ``internal``, ``next``, or connector)."""
+        target = str(monitor or "auto").strip()[:64] or "auto"
+        if any(ch.isspace() for ch in target):
+            raise ValueError("Monitor policy must not contain whitespace")
+        reply = await self._send_bridge_ctl_socket(f"MONITOR {target}", timeout=2.0)
+        active = target
+        switched = False
+        if reply and reply.startswith("OK"):
+            switched = True
+            for part in reply[2:].strip().split():
+                if part.startswith("monitor="):
+                    active = part.split("=", 1)[1].strip() or target
+        if target.lower() != "next":
+            self.config["kms_monitor"] = target
+            self._save_config()
+        elif switched and active and active.lower() != "next":
+            self.config["kms_monitor"] = active
+            self._save_config()
+        await self._emit_status_update(force=True)
+        return {"ok": switched, "monitor": active, "reply": reply or ""}
 
     async def _send_bridge_ctl_socket(self, cmd_str: str, timeout: float = 5.0) -> str | None:
         """Send a single newline-delimited command to ``hyperled-bridge.sock`` and return its reply."""
@@ -1178,6 +1219,7 @@ class ProcessBridgeMixin:
                 "paused": False,
                 "target": self._get_configured_bridge_target(),
                 "source": "",
+                "monitor": "",
             }
             for token in line.split()[1:]:
                 if "=" not in token:
@@ -1191,34 +1233,42 @@ class ProcessBridgeMixin:
                     result["target"] = v
                 elif k == "source":
                     result["source"] = v
+                elif k == "monitor":
+                    result["monitor"] = "" if v == "-" else v
             return result
         except Exception:
             return None
 
     async def get_bridge_status(self) -> dict:
-        """Frontend RPC: return bridge running/connected/paused state and active target."""
+        """Frontend RPC: return bridge running/connected/paused state, active target, source, and monitor."""
         running = await self.status_pipe()
         target = self._get_configured_bridge_target()
-        if not running:
+        if not self._bridge_process_alive():
             return {
                 "running": False,
                 "connected": False,
                 "paused": False,
                 "target": target,
+                "source": "",
+                "monitor": "",
             }
         st = await self._query_bridge_status()
         if st is None:
             return {
-                "running": True,
+                "running": bool(running),
                 "connected": False,
-                "paused": False,
+                "paused": not bool(running),
                 "target": target,
+                "source": "",
+                "monitor": "",
             }
         return {
-            "running": True,
+            "running": bool(running),
             "connected": bool(st.get("connected", False)),
-            "paused": bool(st.get("paused", False)),
+            "paused": bool(st.get("paused", not running)),
             "target": str(st.get("target") or target),
+            "source": str(st.get("source") or ""),
+            "monitor": str(st.get("monitor") or ""),
         }
 
     async def _monitor_bridge_connectivity(self):
@@ -1352,6 +1402,10 @@ class ProcessBridgeMixin:
         except Exception as e:
             decky.logger.error(f"[HyperLED] Failed to start bridge: {e}")
             raise
+
+    async def pause_pipe(self, apply_bg_effect: bool = True):
+        """Frontend RPC alias for :meth:`stop_pipe` (pauses capture and activates background effect)."""
+        return await self.stop_pipe(apply_bg_effect=apply_bg_effect)
 
     async def stop_pipe(self, apply_bg_effect: bool = True):
         """Frontend RPC: pause ``hyperled-bridge`` (or quit it if ``PAUSE`` fails)."""

@@ -208,7 +208,7 @@ static int parse_u64_range(const char *str, uint64_t min_val, uint64_t max_val, 
 
 static void print_usage(const char *prog) {
     fprintf(stderr,
-            "Usage: %s [-u unix_sock] [-i host] [-p port] [-t ms] [-T ms] [-w width] [-h height] [-f fps] [-a appid] [-D] [-N] [-s ctl_sock] [-P|-R|-S|-q] [-v]\n"
+            "Usage: %s [-u unix_sock] [-i host] [-p port] [-t ms] [-T ms] [-w width] [-h height] [-f fps] [-a appid] [-D] [-N] [-m policy] [-s ctl_sock] [-P|-R|-S|-q] [-v]\n"
             "  -u  FlatBuffers server UNIX socket (takes precedence over -i, env: FLATBUF_UNIX_SOCK)\n"
             "  -i  FlatBuffers server host        (default: %s, env: FLATBUF_HOST)\n"
             "  -p  FlatBuffers TCP port             (default: %d, env: FLATBUF_PORT)\n"
@@ -220,6 +220,7 @@ static void print_usage(const char *prog) {
             "  -a  Gamescope focus AppID: 0=composite with overlay, >0=game only (default: %" PRIu64 ", env: FLATBUF_APPID)\n"
             "  -D  Disable Desktop Mode capture   (env: FLATBUF_DESKTOP_CAPTURE=0)\n"
             "  -N  Never request Wayland ScreenCast portal sharing (env: FLATBUF_PORTAL_CAPTURE=0)\n"
+            "  -m  KMS monitor policy: auto|external|internal|<connector> (default: auto, env: FLATBUF_MONITOR)\n"
             "  -s  Control UNIX socket path, or '-' to disable (env: FLATBUF_CTL_SOCK)\n"
             "  -P  Pause active instance (keeps PipeWire stream attached)\n"
             "  -R  Resume paused instance (applies -u/-i/-p/-t/-T/-w/-h/-f/-a/-D/-N if passed)\n"
@@ -252,6 +253,9 @@ int main(int argc, char *argv[]) {
         unix_sock = "";
 
     const char *ctl_override = NULL;
+    const char *monitor_policy = getenv("FLATBUF_MONITOR");
+    if (!monitor_policy || !*monitor_policy || strcasecmp(monitor_policy, "next") == 0)
+        monitor_policy = "auto";
     int port = DEFAULT_PORT;
     int startup_timeout_ms = DEFAULT_STARTUP_TIMEOUT_MS;
     int runtime_timeout_ms = DEFAULT_RUNTIME_TIMEOUT_MS;
@@ -306,7 +310,7 @@ int main(int argc, char *argv[]) {
         verbose = 1;
 
     int opt;
-    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNs:PRSqv")) != -1) {
+    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNm:s:PRSqv")) != -1) {
         switch (opt) {
         case 'u':
             unix_sock = optarg;
@@ -364,6 +368,9 @@ int main(int argc, char *argv[]) {
         case 'N':
             portal_capture = 0;
             break;
+        case 'm':
+            monitor_policy = optarg;
+            break;
         case 's':
             ctl_override = optarg;
             break;
@@ -414,12 +421,13 @@ int main(int argc, char *argv[]) {
         } else if (mode == CTL_STATUS) {
             rc = send_ctl_command(ctl_path, "STATUS\n", NULL);
         } else if (mode == CTL_RESUME) {
-            char resume_cmd[640];
-            snprintf(resume_cmd, sizeof(resume_cmd), "RESUME %s %d %d %d %d %s %d %d %" PRIu64 " %d %d\n",
+            char resume_cmd[768];
+            snprintf(resume_cmd, sizeof(resume_cmd), "RESUME %s %d %d %d %d %s %d %d %" PRIu64 " %d %d %s\n",
                      host, port, width, height, fps,
                      unix_sock[0] ? unix_sock : "-",
                      startup_timeout_ms, runtime_timeout_ms, focus_appid,
-                     desktop_capture, portal_capture);
+                     desktop_capture, portal_capture,
+                     (monitor_policy && *monitor_policy) ? monitor_policy : "auto");
             rc = send_ctl_command(ctl_path, resume_cmd, "Bridge resumed");
         }
         pw_deinit();
@@ -451,6 +459,8 @@ int main(int argc, char *argv[]) {
     };
     snprintf(ctx.host, sizeof(ctx.host), "%s", host);
     snprintf(ctx.unix_sock, sizeof(ctx.unix_sock), "%s", unix_sock);
+    snprintf(ctx.monitor_policy, sizeof(ctx.monitor_policy), "%s",
+             strcasecmp(monitor_policy, "next") == 0 ? "auto" : monitor_policy);
 
     if (!ctx.packet || !ctx.rgba_tmp) {
         perror("malloc");
@@ -617,7 +627,7 @@ int main(int argc, char *argv[]) {
         } else if (running && !ctx.core_error && !ctx.reconnect_stream &&
                    ctx.pending_source == CAPTURE_KMS) {
             /* Priority 2: Silent DRM/KMS Desktop Mode (keep PipeWire registry attached to detect Gamescope return) */
-            if (kms_open(&ctx.kms) == 0) {
+            if (kms_open(&ctx.kms, ctx.monitor_policy) == 0) {
                 ctx.active_source = CAPTURE_KMS;
                 ctx.capture_inactive_since_ns = 0;
 

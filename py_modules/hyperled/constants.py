@@ -30,6 +30,8 @@ DEFAULT_CONFIG = {
     # Passes the active Steam appId to Gamescope capture to omit Steam overlays.
     "exclude_steam_overlay": True,
     "desktop_mode_capture": True,
+    # KMS monitor selection policy: "auto", "external", "internal", or a connector name (e.g. "DP-1").
+    "kms_monitor": "auto",
     # Selects which bundled AppImage to launch (see HYPERHDR_APPIMAGE_FILES).
     "hyperhdr_build": "custom",
     "autostart_hyperhdr": False,
@@ -75,6 +77,7 @@ BRIDGE_CONFIG_KEYS = (
     "per_profile_capture_resolution",
     "exclude_steam_overlay",
     "desktop_mode_capture",
+    "kms_monitor",
 )
 
 # Built-in HyperHDR effect names used as a UI fallback when HyperHDR is stopped
