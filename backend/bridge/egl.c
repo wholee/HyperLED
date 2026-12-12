@@ -154,9 +154,10 @@ int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h) {
 
     const char *vs_src =
         "attribute vec2 a_pos;\n"
+        "attribute vec2 a_uv;\n"
         "varying vec2 v_uv;\n"
         "void main() {\n"
-        "  v_uv = a_pos * 0.5 + 0.5;\n"
+        "  v_uv = a_uv;\n"
         "  gl_Position = vec4(a_pos, 0.0, 1.0);\n"
         "}\n";
     const char *fs_src =
@@ -182,6 +183,7 @@ int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h) {
     glAttachShader(e->prog, vs);
     glAttachShader(e->prog, fs);
     glBindAttribLocation(e->prog, 0, "a_pos");
+    glBindAttribLocation(e->prog, 1, "a_uv");
     glLinkProgram(e->prog);
     glDeleteShader(vs);
     glDeleteShader(fs);
@@ -275,6 +277,121 @@ int egl_supports_dmabuf_modifier(const struct egl_ctx *e, uint32_t fourcc, uint6
     (void)mod;
     return 1;
 #endif
+}
+
+/*
+ * Map an output normalized screen coordinate (out_x, out_y) in [0, 1]^2
+ * backwards through the inverse DRM rotation/reflection and scale into the
+ * normalized source crop sub-rectangle inside the imported DMA-BUF.
+ */
+static void map_quad_uv(const struct egl_quad_transform *xf,
+                        float out_x, float out_y,
+                        float *tex_u, float *tex_v) {
+    float u = out_x;
+    float v = out_y;
+    int rot = xf ? ((xf->rotation_ccw % 360) + 360) % 360 : 0;
+    if (rot == 90) {
+        u = 1.0f - out_y;
+        v = out_x;
+    } else if (rot == 180) {
+        u = 1.0f - out_x;
+        v = 1.0f - out_y;
+    } else if (rot == 270) {
+        u = out_y;
+        v = 1.0f - out_x;
+    }
+    if (xf && xf->reflect_x)
+        u = 1.0f - u;
+    if (xf && xf->reflect_y)
+        v = 1.0f - v;
+
+    float cx = xf ? xf->crop_x : 0.0f;
+    float cy = xf ? xf->crop_y : 0.0f;
+    float cw = (xf && xf->crop_w > 0.0f) ? xf->crop_w : 1.0f;
+    float ch = (xf && xf->crop_h > 0.0f) ? xf->crop_h : 1.0f;
+    *tex_u = cx + u * cw;
+    *tex_v = cy + v * ch;
+}
+
+/*
+ * Shared GPU downscale + readback helper used by both PipeWire DMA-BUF and
+ * DRM/KMS scanout capture:
+ *   1. Imports `attrs` as an EGLImageKHR on `ctx->egl.dpy`
+ *   2. Renders a transformed fullscreen quad into `ctx->egl.fbo`
+ *   3. Reads back `out_w x out_h` GL_RGBA pixels into `ctx->rgba_tmp`
+ *   4. Packs tightly interleaved RGB24 into `ctx->packet + 88`
+ * Returns 0 on success, -1 if `eglMakeCurrent` failed, or -2 if
+ * `eglCreateImageKHR` failed (storing `eglGetError()` in `*egl_err_out`).
+ */
+int egl_import_draw_and_readback(struct bridge_ctx *ctx, const EGLint *attrs,
+                                 const struct egl_quad_transform *xf,
+                                 EGLint *egl_err_out) {
+    if (egl_err_out)
+        *egl_err_out = EGL_SUCCESS;
+    if (!ctx || !ctx->egl.ready || !attrs)
+        return -1;
+
+    if (!eglMakeCurrent(ctx->egl.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx->egl.ctx)) {
+        if (egl_err_out)
+            *egl_err_out = eglGetError();
+        return -1;
+    }
+
+    EGLImageKHR img =
+        ctx->egl.create_image(ctx->egl.dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+    if (img == EGL_NO_IMAGE_KHR) {
+        if (egl_err_out)
+            *egl_err_out = eglGetError();
+        return -2;
+    }
+
+    GLfloat verts[16];
+    static const float corners[4][4] = {
+        { -1.0f, -1.0f, 0.0f, 0.0f },
+        {  1.0f, -1.0f, 1.0f, 0.0f },
+        { -1.0f,  1.0f, 0.0f, 1.0f },
+        {  1.0f,  1.0f, 1.0f, 1.0f },
+    };
+    for (int i = 0; i < 4; i++) {
+        verts[i * 4 + 0] = corners[i][0];
+        verts[i * 4 + 1] = corners[i][1];
+        map_quad_uv(xf, corners[i][2], corners[i][3],
+                    &verts[i * 4 + 2], &verts[i * 4 + 3]);
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, ctx->egl.fbo);
+    glViewport(0, 0, ctx->out_w, ctx->out_h);
+    glUseProgram(ctx->egl.prog);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, ctx->egl.ext_tex);
+    ctx->egl.image_target_tex2d(GL_TEXTURE_EXTERNAL_OES, img);
+
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), &verts[0]);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), &verts[2]);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(1);
+
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, ctx->out_w, ctx->out_h, GL_RGBA, GL_UNSIGNED_BYTE, ctx->rgba_tmp);
+
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+    ctx->egl.destroy_image(ctx->egl.dpy, img);
+
+    /* Strip alpha channel from GL_RGBA readback into tightly packed RGB24. */
+    size_t px_count = (size_t)ctx->out_w * (size_t)ctx->out_h;
+    const uint8_t *src = ctx->rgba_tmp;
+    uint8_t *dst = ctx->packet + 88;
+    for (size_t i = 0; i < px_count; i++) {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        src += 4;
+        dst += 3;
+    }
+    return 0;
 }
 
 /*
@@ -384,58 +501,21 @@ int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now
         return -1;
     }
 
-    if (!eglMakeCurrent(ctx->egl.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx->egl.ctx)) {
+    EGLint egl_err = EGL_SUCCESS;
+    int draw_rc = egl_import_draw_and_readback(ctx, attrs, NULL, &egl_err);
+    if (draw_rc == -1) {
         if (should_log_err(ctx, now))
-            log_msg("EGL", "eglMakeCurrent failed in process_dmabuf (err=0x%x)", eglGetError());
+            log_msg("EGL", "eglMakeCurrent failed in process_dmabuf (err=0x%x)", egl_err);
         return -1;
     }
-
-    EGLImageKHR img =
-        ctx->egl.create_image(ctx->egl.dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
-    if (img == EGL_NO_IMAGE_KHR) {
+    if (draw_rc < 0) {
         if (should_log_err(ctx, now)) {
             log_msg("DMABUF",
                     "eglCreateImageKHR failed (err=0x%x, %ux%u, fourcc=0x%x, planes=%u, mod=0x%" PRIx64 ")",
-                    eglGetError(), ctx->format.size.width, ctx->format.size.height,
+                    egl_err, ctx->format.size.width, ctx->format.size.height,
                     fourcc, valid_planes, (uint64_t)ctx->format.modifier);
         }
         return -1;
-    }
-
-    glBindFramebuffer(GL_FRAMEBUFFER, ctx->egl.fbo);
-    glViewport(0, 0, ctx->out_w, ctx->out_h);
-    glUseProgram(ctx->egl.prog);
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_EXTERNAL_OES, ctx->egl.ext_tex);
-    ctx->egl.image_target_tex2d(GL_TEXTURE_EXTERNAL_OES, img);
-
-    static const GLfloat quad[8] = {
-        -1.0f, -1.0f,
-         1.0f, -1.0f,
-        -1.0f,  1.0f,
-         1.0f,  1.0f
-    };
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, ctx->out_w, ctx->out_h, GL_RGBA, GL_UNSIGNED_BYTE, ctx->rgba_tmp);
-
-    glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
-    ctx->egl.destroy_image(ctx->egl.dpy, img);
-
-    /* Strip alpha channel from GL_RGBA readback into tightly packed RGB24. */
-    size_t px_count = (size_t)ctx->out_w * (size_t)ctx->out_h;
-    const uint8_t *src = ctx->rgba_tmp;
-    uint8_t *dst = ctx->packet + 88;
-    for (size_t i = 0; i < px_count; i++) {
-        dst[0] = src[0];
-        dst[1] = src[1];
-        dst[2] = src[2];
-        src += 4;
-        dst += 3;
     }
 
     return 0;

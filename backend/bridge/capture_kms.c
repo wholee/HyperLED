@@ -335,53 +335,17 @@ static int kms_grab_frame_egl(struct bridge_ctx *ctx, uint64_t now) {
                     fb2->width, fb2->height, fb2->pixel_format, valid_planes, k->last_mod);
         }
 
-        if (eglMakeCurrent(ctx->egl.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx->egl.ctx)) {
-            EGLImageKHR img = ctx->egl.create_image(
-                ctx->egl.dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
-            if (img != EGL_NO_IMAGE_KHR) {
-                glBindFramebuffer(GL_FRAMEBUFFER, ctx->egl.fbo);
-                glViewport(0, 0, ctx->out_w, ctx->out_h);
-                glUseProgram(ctx->egl.prog);
-
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_EXTERNAL_OES, ctx->egl.ext_tex);
-                ctx->egl.image_target_tex2d(GL_TEXTURE_EXTERNAL_OES, img);
-
-                static const GLfloat quad[8] = {
-                    -1.0f, -1.0f,
-                     1.0f, -1.0f,
-                    -1.0f,  1.0f,
-                     1.0f,  1.0f
-                };
-                glEnableVertexAttribArray(0);
-                glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
-                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-
-                glPixelStorei(GL_PACK_ALIGNMENT, 1);
-                glReadPixels(0, 0, ctx->out_w, ctx->out_h, GL_RGBA, GL_UNSIGNED_BYTE, ctx->rgba_tmp);
-
-                glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
-                ctx->egl.destroy_image(ctx->egl.dpy, img);
-
-                /* Strip alpha channel from GL_RGBA readback into tightly packed RGB24. */
-    size_t px_count = (size_t)ctx->out_w * (size_t)ctx->out_h;
-                const uint8_t *src = ctx->rgba_tmp;
-                uint8_t *dst = ctx->packet + 88;
-                for (size_t i = 0; i < px_count; i++) {
-                    dst[0] = src[0];
-                    dst[1] = src[1];
-                    dst[2] = src[2];
-                    src += 4;
-                    dst += 3;
-                }
-                rc = 0;
-            } else if (should_log_err(ctx, now)) {
-                log_msg("KMS", "eglCreateImageKHR failed (err=0x%x, %ux%u, fourcc=0x%x, planes=%d, mod=0x%" PRIx64 ")",
-                        eglGetError(), fb2->width, fb2->height, fb2->pixel_format,
-                        valid_planes, has_mod ? fb2->modifier : 0ULL);
-            }
+        EGLint egl_err = EGL_SUCCESS;
+        int draw_rc = egl_import_draw_and_readback(ctx, attrs, NULL, &egl_err);
+        if (draw_rc == 0) {
+            rc = 0;
+        } else if (draw_rc == -1) {
+            if (should_log_err(ctx, now))
+                log_msg("KMS", "eglMakeCurrent failed (err=0x%x)", egl_err);
         } else if (should_log_err(ctx, now)) {
-            log_msg("KMS", "eglMakeCurrent failed (err=0x%x)", eglGetError());
+            log_msg("KMS", "eglCreateImageKHR failed (err=0x%x, %ux%u, fourcc=0x%x, planes=%d, mod=0x%" PRIx64 ")",
+                    egl_err, fb2->width, fb2->height, fb2->pixel_format,
+                    valid_planes, has_mod ? fb2->modifier : 0ULL);
         }
     }
 

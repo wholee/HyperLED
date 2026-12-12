@@ -220,7 +220,7 @@ static void print_usage(const char *prog) {
             "  -a  Gamescope focus AppID: 0=composite with overlay, >0=game only (default: %" PRIu64 ", env: FLATBUF_APPID)\n"
             "  -D  Disable Desktop Mode capture   (env: FLATBUF_DESKTOP_CAPTURE=0)\n"
             "  -N  Never request Wayland ScreenCast portal sharing (env: FLATBUF_PORTAL_CAPTURE=0)\n"
-            "  -s  Control UNIX socket path         (env: FLATBUF_CTL_SOCK)\n"
+            "  -s  Control UNIX socket path, or '-' to disable (env: FLATBUF_CTL_SOCK)\n"
             "  -P  Pause active instance (keeps PipeWire stream attached)\n"
             "  -R  Resume paused instance (applies -u/-i/-p/-t/-T/-w/-h/-f/-a/-D/-N if passed)\n"
             "  -S  Query active instance status\n"
@@ -398,8 +398,14 @@ int main(int argc, char *argv[]) {
 
     char ctl_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
     resolve_ctl_path(ctl_override, ctl_path, sizeof(ctl_path));
+    int ctl_disabled = (strcmp(ctl_path, "-") == 0);
 
     if (mode != CTL_RUN) {
+        if (ctl_disabled) {
+            fprintf(stderr, "Cannot send control command when control socket is disabled (-s -)\n");
+            pw_deinit();
+            return 1;
+        }
         int rc = 1;
         if (mode == CTL_QUIT) {
             rc = send_ctl_command(ctl_path, "QUIT\n", "Bridge stopped gracefully");
@@ -453,7 +459,21 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    ctx.ctl_fd = create_ctl_socket(ctl_path);
+    if (!ctl_disabled) {
+        int ctl_rc = create_ctl_socket(ctl_path);
+        if (ctl_rc < 0) {
+            log_msg("INIT",
+                    ctl_rc == -EADDRINUSE
+                        ? "Exiting: another hyperled-bridge instance is already running on '%s' (pass -s <path> or -s - to run multiple instances)"
+                        : "Exiting: failed to bind control socket '%s' (pass -s - to run without a control socket)",
+                    ctl_path);
+            free(ctx.packet);
+            free(ctx.rgba_tmp);
+            pw_deinit();
+            return 1;
+        }
+        ctx.ctl_fd = ctl_rc;
+    }
 
     if (ctx.unix_sock[0] != '\0') {
         log_msg("INIT", "Starting bridge: target=unix:%s res=%dx%d fps=%d focus_appid=%" PRIu64 " (%s) packet=%zuB ctl='%s' XDG_RUNTIME_DIR='%s'",

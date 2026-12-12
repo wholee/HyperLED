@@ -55,7 +55,7 @@ int create_ctl_socket(const char *path) {
         if (connect(probe, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
             close(probe);
             log_msg("CTL", "Another instance is already listening on %s", path);
-            return -1;
+            return -EADDRINUSE;
         }
         close(probe);
     }

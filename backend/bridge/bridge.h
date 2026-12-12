@@ -152,6 +152,17 @@ struct portal_ctx {
     int pw_fd;                /* PipeWire remote FD from OpenPipeWireRemote (-1 once handed off) */
 };
 
+/* Normalized [0..1] source crop sub-rectangle and DRM orientation transform. */
+struct egl_quad_transform {
+    float crop_x;
+    float crop_y;
+    float crop_w;
+    float crop_h;
+    int rotation_ccw; /* 0, 90, 180, 270 degrees counter-clockwise */
+    int reflect_x;    /* 1 = mirror horizontally before rotation */
+    int reflect_y;    /* 1 = mirror vertically before rotation */
+};
+
 /*
  * Surfaceless EGL + GLES2 state used for zero-copy DMA-BUF downscaling.
  * Incoming DMA-BUFs (from PipeWire or DRM/KMS PRIME export) are imported as
@@ -274,6 +285,9 @@ const char *spa_video_fmt_str(enum spa_video_format fmt);
 int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h);
 void destroy_egl(struct egl_ctx *e);
 int resize_egl_fbo(struct egl_ctx *e, int32_t out_w, int32_t out_h);
+int egl_import_draw_and_readback(struct bridge_ctx *ctx, const EGLint *attrs,
+                                 const struct egl_quad_transform *xf,
+                                 EGLint *egl_err_out);
 uint32_t spa_format_to_drm_fourcc(enum spa_video_format fmt);
 int egl_supports_dmabuf_modifier(const struct egl_ctx *e, uint32_t fourcc, uint64_t mod);
 int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now);
