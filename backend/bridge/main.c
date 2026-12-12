@@ -1019,6 +1019,7 @@ int main(int argc, char *argv[]) {
             log_msg("PW", "Connecting stream to 'gamescope' node id=%u (focus_appid=%" PRIu64 ")...",
                     ctx.target_id, ctx.focus_appid);
             run_pipewire_stream(&ctx, pw_loop, ctx.target_id, ctx.focus_appid);
+            gamescope_x11_close_hdr_probe();
             ctx.active_source = CAPTURE_NONE;
             ctx.capture_inactive_since_ns = now_monotonic_ns();
         } else if (running && !ctx.core_error && !ctx.reconnect_stream &&

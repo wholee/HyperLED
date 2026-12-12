@@ -477,13 +477,16 @@ void kms_update_timer_interval(struct bridge_ctx *ctx);
 int kms_grab_and_send_tick(struct bridge_ctx *ctx);
 void on_kms_frame_timer(void *data, uint64_t expirations);
 
-/* X11 capture backend (capture_x11.c) */
+/* X11 capture backend & Gamescope XWayland HDR feedback probe (capture_x11.c) */
 int x11_probe_available(void);
 void x11_close(struct x11_ctx *x);
 int x11_open(struct x11_ctx *x);
 void x11_update_timer_interval(struct bridge_ctx *ctx);
 int x11_grab_and_send_tick(struct bridge_ctx *ctx);
 void on_x11_frame_timer(void *data, uint64_t expirations);
+int gamescope_x11_probe_app_hdr(enum hdr_transfer *out_hdr);
+void gamescope_x11_close_hdr_probe(void);
+enum hdr_transfer pipewire_probe_fallback_hdr_transfer(const struct bridge_ctx *ctx);
 
 /* Wayland xdg-desktop-portal ScreenCast backend (capture_portal.c) */
 void portal_close_session(struct portal_ctx *p);

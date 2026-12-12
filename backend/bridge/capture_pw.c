@@ -670,8 +670,9 @@ static void on_param_changed(void *data, uint32_t id, const struct spa_pod *para
             ctx->pw_has_explicit_transfer = 1;
             new_hdr = HDR_TRANSFER_SDR;
         } else {
-            /* Producer omitted colorTransfer; probe DRM HDR_OUTPUT_METADATA fallback. */
-            new_hdr = kms_probe_any_hdr_transfer();
+            /* Producer omitted colorTransfer; probe Gamescope per-app HDR feedback
+             * (or DRM HDR_OUTPUT_METADATA in Desktop Mode). */
+            new_hdr = pipewire_probe_fallback_hdr_transfer(ctx);
         }
     }
     ctx->detected_hdr = new_hdr;

@@ -810,10 +810,10 @@ void on_keepalive_timer(void *data, uint64_t expirations) {
 #if HYPERLED_ENABLE_PIPEWIRE
     if ((ctx->active_source == CAPTURE_GAMESCOPE || ctx->active_source == CAPTURE_PORTAL) &&
         ctx->has_format && !ctx->pw_has_explicit_transfer) {
-        enum hdr_transfer probed = kms_probe_any_hdr_transfer();
+        enum hdr_transfer probed = pipewire_probe_fallback_hdr_transfer(ctx);
         if (probed != ctx->detected_hdr) {
             ctx->detected_hdr = probed;
-            log_msg("HDR", "DRM HDR metadata fallback changed -> %s",
+            log_msg("HDR", "Fallback HDR signal state changed -> %s",
                     probed == HDR_TRANSFER_PQ ? "PQ" : (probed == HDR_TRANSFER_HLG ? "HLG" : "SDR"));
         }
     }
