@@ -3,8 +3,9 @@
  *
  * Visualizes normalized `[0.0 .. 1.0]` sampling rectangles around a 16:9 screen
  * frame (front view, facing the display), highlights LED #1 with a gold badge,
- * draws a directional wiring path from `#1 -> #2 -> #3`, and renders live RGB
- * strip colors when `liveColors` is supplied.
+ * draws a directional wiring path from `#1 -> #2 -> #3`, renders live RGB
+ * strip colors when `liveColors` is supplied, and supports clicking any LED
+ * zone to blink that physical LED on the strip.
  */
 import { HyperhdrLedRect, LedLayoutDirection } from "./types";
 
@@ -12,10 +13,14 @@ export function LedPerimeterSvg({
   leds,
   direction = "cw",
   liveColors,
+  selectedIndex = null,
+  onSelectLed,
 }: {
   leds: HyperhdrLedRect[];
   direction?: LedLayoutDirection;
   liveColors?: [number, number, number][];
+  selectedIndex?: number | null;
+  onSelectLed?: (index: number) => void;
 }) {
   const vbW = 480;
   const vbH = 276;
@@ -77,9 +82,9 @@ export function LedPerimeterSvg({
         {/* Center watermark info */}
         <text
           x={vbW / 2}
-          y={vbH / 2 - 8}
+          y={vbH / 2 - 14}
           textAnchor="middle"
-          fill="rgba(255, 255, 255, 0.72)"
+          fill="rgba(255, 255, 255, 0.78)"
           fontSize="13"
           fontWeight="700"
         >
@@ -87,13 +92,24 @@ export function LedPerimeterSvg({
         </text>
         <text
           x={vbW / 2}
-          y={vbH / 2 + 12}
+          y={vbH / 2 + 5}
           textAnchor="middle"
-          fill="rgba(191, 227, 255, 0.65)"
+          fill="rgba(191, 227, 255, 0.68)"
           fontSize="11"
         >
           {direction === "cw" ? "Clockwise (CW) from #1" : "Counter-Clockwise (CCW) from #1"}
         </text>
+        {onSelectLed && (
+          <text
+            x={vbW / 2}
+            y={vbH / 2 + 23}
+            textAnchor="middle"
+            fill="rgba(255, 213, 79, 0.78)"
+            fontSize="9.5"
+          >
+            Tap or click any LED zone to blink that physical LED
+          </text>
+        )}
 
         {/* Sampling zone rectangles */}
         {leds.map((led, idx) => {
@@ -102,12 +118,16 @@ export function LedPerimeterSvg({
           const w = Math.max(2, (led.hmax - led.hmin) * scrW);
           const h = Math.max(2, (led.vmax - led.vmin) * scrH);
           const live = liveColors && liveColors[idx];
+          const isSelected = selectedIndex === idx;
           const isFirst = idx === 0;
           const isTail = idx > 0 && idx <= 3;
 
           let fill = "rgba(26, 159, 255, 0.22)";
           let stroke = "rgba(191, 227, 255, 0.45)";
-          if (live) {
+          if (isSelected) {
+            fill = "rgba(255, 64, 129, 0.92)";
+            stroke = "#ffffff";
+          } else if (live) {
             fill = `rgba(${live[0]}, ${live[1]}, ${live[2]}, 0.85)`;
             stroke = "rgba(255, 255, 255, 0.55)";
           } else if (isFirst) {
@@ -119,13 +139,19 @@ export function LedPerimeterSvg({
           }
 
           const showNumber =
+            isSelected ||
             isFirst ||
             idx === leds.length - 1 ||
             (leds.length <= 48 && idx % 2 === 0) ||
             (leds.length > 48 && idx % Math.ceil(leds.length / 16) === 0);
 
           return (
-            <g key={idx}>
+            <g
+              key={idx}
+              onClick={onSelectLed ? () => onSelectLed(idx) : undefined}
+              style={onSelectLed ? { cursor: "pointer" } : undefined}
+            >
+              <title>{`LED #${idx + 1} — Click to blink physical LED`}</title>
               <rect
                 x={x}
                 y={y}
@@ -134,16 +160,16 @@ export function LedPerimeterSvg({
                 rx={1.5}
                 fill={fill}
                 stroke={stroke}
-                strokeWidth={isFirst ? 1.6 : 0.8}
+                strokeWidth={isSelected ? 2 : isFirst ? 1.6 : 0.8}
               />
               {showNumber && (
                 <text
                   x={x + w * 0.5}
                   y={y + h * 0.5 + 3}
                   textAnchor="middle"
-                  fill={isFirst ? "#0b1017" : "#ffffff"}
+                  fill={isFirst && !isSelected ? "#0b1017" : "#ffffff"}
                   fontSize={leds.length > 100 ? "7" : "8"}
-                  fontWeight={isFirst ? "800" : "600"}
+                  fontWeight={isFirst || isSelected ? "800" : "600"}
                 >
                   {idx + 1}
                 </text>
@@ -161,6 +187,7 @@ export function LedPerimeterSvg({
             strokeWidth={2}
             strokeDasharray="3,2"
             opacity={0.9}
+            style={{ pointerEvents: "none" }}
           />
         )}
       </svg>

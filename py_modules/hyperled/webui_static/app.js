@@ -25,6 +25,9 @@
     liveColorsEnabled: false,
     liveColors: null,
     liveTimer: null,
+    testingDirection: false,
+    blinkingLedIndex: null,
+    testTimer: null,
     wizardStep: "idle",
     wizardRedSeen: "",
     effects: [],
@@ -165,8 +168,9 @@
     const padX = 28, padY = 22, scrW = 584, scrH = 336;
     const parts = [
       `<rect x="${padX}" y="${padY}" width="${scrW}" height="${scrH}" rx="8" fill="#0d141c" stroke="rgba(255,255,255,0.22)" stroke-width="2" />`,
-      `<text x="320" y="182" text-anchor="middle" fill="rgba(255,255,255,0.88)" font-size="16" font-weight="700">${leds.length} LEDs</text>`,
-      `<text x="320" y="205" text-anchor="middle" fill="rgba(255,255,255,0.52)" font-size="12">Front View · ${state.layout.direction === "cw" ? "Clockwise (CW)" : "Counter-Clockwise (CCW)"}</text>`,
+      `<text x="320" y="175" text-anchor="middle" fill="rgba(255,255,255,0.88)" font-size="16" font-weight="700">${leds.length} LEDs</text>`,
+      `<text x="320" y="196" text-anchor="middle" fill="rgba(255,255,255,0.56)" font-size="12">Front View · ${state.layout.direction === "cw" ? "Clockwise (CW)" : "Counter-Clockwise (CCW)"}</text>`,
+      `<text x="320" y="215" text-anchor="middle" fill="rgba(255,213,79,0.78)" font-size="11">Click any LED zone to blink that physical LED</text>`,
     ];
 
     leds.forEach((led, idx) => {
@@ -174,20 +178,23 @@
       const y = padY + led.vmin * scrH;
       const w = Math.max(2, (led.hmax - led.hmin) * scrW);
       const h = Math.max(2, (led.vmax - led.vmin) * scrH);
+      const isSelected = state.blinkingLedIndex === idx;
       const isFirst = idx === 0;
       const isTail = idx > 0 && idx <= 3;
       const live = state.liveColors && state.liveColors[idx];
-      const fill = live
-        ? `rgb(${live[0]},${live[1]},${live[2]})`
-        : isFirst
-          ? "#ffffff"
-          : isTail
-            ? "rgba(26,175,255,0.68)"
-            : "rgba(26,159,255,0.24)";
-      const stroke = isFirst ? "#1a9fff" : "rgba(255,255,255,0.28)";
-      parts.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="${isFirst ? 2 : 0.8}" />`);
-      if (isFirst || leds.length <= 48 || idx % Math.ceil(leds.length / 24) === 0) {
-        parts.push(`<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + 3).toFixed(1)}" text-anchor="middle" fill="${isFirst ? "#0b1016" : "rgba(255,255,255,0.82)"}" font-size="${isFirst ? 10 : 8.5}" font-weight="700">${isFirst ? "#1" : idx + 1}</text>`);
+      const fill = isSelected
+        ? "#ff4081"
+        : live
+          ? `rgb(${live[0]},${live[1]},${live[2]})`
+          : isFirst
+            ? "#ffffff"
+            : isTail
+              ? "rgba(26,175,255,0.68)"
+              : "rgba(26,159,255,0.24)";
+      const stroke = isSelected ? "#ffffff" : isFirst ? "#1a9fff" : "rgba(255,255,255,0.28)";
+      parts.push(`<rect data-led-idx="${idx}" style="cursor:pointer" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="${isSelected || isFirst ? 2 : 0.8}"><title>LED #${idx + 1} — Click to blink physical LED</title></rect>`);
+      if (isSelected || isFirst || leds.length <= 48 || idx % Math.ceil(leds.length / 24) === 0) {
+        parts.push(`<text style="pointer-events:none" x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + 3).toFixed(1)}" text-anchor="middle" fill="${isFirst && !isSelected ? "#0b1016" : "rgba(255,255,255,0.88)"}" font-size="${isFirst || isSelected ? 10 : 8.5}" font-weight="700">${isFirst ? "#1" : idx + 1}</text>`);
       }
     });
 
@@ -205,7 +212,10 @@
     const isSer = desc?.category === "serial" || ["adalight", "skydimo", "tpm2", "karate", "atmo"].includes(drvType);
 
     $("btn-hw-discover").disabled = !state.running || !(desc ? desc.supports_discover : true);
-    $("btn-hw-identify").disabled = !state.running || !desc?.supports_identify;
+    $("btn-hw-identify").disabled =
+      drvType === "file" ||
+      desc?.supports_identify === false ||
+      !(state.running || ["wled", "ddp", "udpraw"].includes(drvType));
 
     const addTextField = (key, label, placeholder = "", isInt = false) => {
       const wrap = document.createElement("label");
@@ -550,11 +560,23 @@
     });
 
     $("btn-hw-identify").addEventListener("click", async () => {
+      const btn = $("btn-hw-identify");
+      const origLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Blinking...";
       try {
-        const res = await rpc("identify_led_device", state.deviceCfg.type, state.deviceCfg);
+        const leds = computePreviewLeds(state.layout);
+        const res = await rpc("identify_led_device", state.deviceCfg.type, {
+          ...state.deviceCfg,
+          currentLedCount: leds.length,
+          hardwareLedCount: Math.max(1, leds.length),
+        });
         showBanner(res.message || "Sent blink signal", res.ok ? "ok" : "error");
       } catch (e) {
         showBanner(e.message, "error");
+      } finally {
+        btn.textContent = origLabel;
+        renderDriverFields();
       }
     });
 
@@ -623,11 +645,55 @@
     $("lay-corners").addEventListener("change", (e) => { state.layout.corner_leds = e.target.checked; renderLedSvg(); });
 
     $("btn-test-direction").addEventListener("click", async () => {
+      if (state.testTimer) { clearTimeout(state.testTimer); state.testTimer = null; }
+      state.blinkingLedIndex = null;
+      renderLedSvg();
+      if (state.testingDirection) {
+        state.testingDirection = false;
+        $("btn-test-direction").textContent = "Highlight Physical LED #1 & Direction";
+        await rpc("stop_led_wizard_test").catch(() => {});
+        return;
+      }
+      state.testingDirection = true;
+      $("btn-test-direction").textContent = "Stop LED #1 Test";
       try {
         const leds = computePreviewLeds(state.layout);
-        await rpc("test_led_layout_direction", leds.length);
-        showBanner("Highlighting physical LED #1 (White) and #2-#4 direction tail (Cyan) for 8 seconds", "ok");
+        const res = await rpc("test_led_layout_direction", leds.length, state.layout);
+        const durMs = Math.max(2000, Number(res?.duration_ms) || 8500);
+        showBanner("Highlighting physical LED #1 and chasing along the wiring direction (#1 → #2 → ...) — watch your strip", "ok");
+        state.testTimer = setTimeout(() => {
+          state.testingDirection = false;
+          $("btn-test-direction").textContent = "Highlight Physical LED #1 & Direction";
+        }, durMs);
       } catch (e) {
+        state.testingDirection = false;
+        $("btn-test-direction").textContent = "Highlight Physical LED #1 & Direction";
+        showBanner(e.message, "error");
+      }
+    });
+
+    $("led-svg").addEventListener("click", async (ev) => {
+      const target = ev.target && ev.target.closest ? ev.target.closest("[data-led-idx]") : null;
+      if (!target) return;
+      const idx = Number.parseInt(target.getAttribute("data-led-idx"), 10);
+      if (!Number.isFinite(idx) || idx < 0) return;
+      if (state.testTimer) { clearTimeout(state.testTimer); state.testTimer = null; }
+      state.testingDirection = false;
+      $("btn-test-direction").textContent = "Highlight Physical LED #1 & Direction";
+      state.blinkingLedIndex = idx;
+      renderLedSvg();
+      try {
+        const leds = computePreviewLeds(state.layout);
+        const res = await rpc("blink_physical_led", idx, leds.length, state.layout);
+        const durMs = Math.max(1500, Number(res?.duration_ms) || 4500);
+        showBanner(`Blinking only physical LED #${idx + 1} (Red → Green → Blue)`, "ok");
+        state.testTimer = setTimeout(() => {
+          state.blinkingLedIndex = null;
+          renderLedSvg();
+        }, durMs);
+      } catch (e) {
+        state.blinkingLedIndex = null;
+        renderLedSvg();
         showBanner(e.message, "error");
       }
     });

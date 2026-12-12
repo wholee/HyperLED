@@ -113,6 +113,7 @@ class Plugin(
         self._update_startup_task = None
         self._update_restart_task = None
         self._cpu_monitor_task = None
+        self._led_test_task = None
         # Threading locks guard state accessed from asyncio.to_thread workers
         # (CPU /proc sampling, SQLite DB I/O, and default profile).
         self._cpu_lock = threading.Lock()
@@ -497,6 +498,7 @@ class Plugin(
             await self._finish_task(self._cpu_monitor_task, timeout=1.0)
             self._cpu_monitor_task = None
 
+        await self._cancel_led_test_task()
         await self._stop_web_and_tray_services()
 
         results = await asyncio.gather(

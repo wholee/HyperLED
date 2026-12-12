@@ -2,8 +2,13 @@
 
 from .led_hardware import (
     ALLOWED_COLOR_ORDERS,
+    NATIVE_HYPERHDR_IDENTIFY_DRIVERS,
     POPULAR_LED_CONTROLLERS,
     WIZARD_PRIORITY,
+    blink_ddp_or_udpraw_direct,
+    blink_wled_direct,
+    build_led_blink_index_payload,
+    build_led_direction_chase_sequence,
     build_led_direction_test_payload,
     build_rgb_wizard_color_payload,
     extract_driver_schemas,
@@ -25,18 +30,23 @@ from .web_auth import (
     validate_http_host_and_origin,
 )
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 __all__ = [
     "ALLOWED_COLOR_ORDERS",
     "ALLOWED_DIRECTIONS",
     "ALLOWED_START_POSITIONS",
     "DEFAULT_LAYOUT_PARAMS",
+    "NATIVE_HYPERHDR_IDENTIFY_DRIVERS",
     "POPULAR_LED_CONTROLLERS",
     "SESSION_COOKIE_NAME",
     "WIZARD_PRIORITY",
     "WebAuthManager",
     "__version__",
+    "blink_ddp_or_udpraw_direct",
+    "blink_wled_direct",
+    "build_led_blink_index_payload",
+    "build_led_direction_chase_sequence",
     "build_led_direction_test_payload",
     "build_rgb_wizard_color_payload",
     "extract_driver_schemas",

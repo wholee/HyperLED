@@ -80,6 +80,7 @@ _WEB_RPC_ALLOWLIST = frozenset(
         "run_rgb_wizard_stage",
         "complete_rgb_wizard",
         "test_led_layout_direction",
+        "blink_physical_led",
         "stop_led_wizard_test",
         "sample_live_led_colors",
         "get_hyperhdr_webui_info",
@@ -359,7 +360,7 @@ class WebTrayMixin:
                             "ok": True,
                             "authenticated": is_authed,
                             "pin_hint_path": pin_hint,
-                            "version": str(getattr(decky, "DECKY_PLUGIN_VERSION", "2.1.0")),
+                            "version": str(getattr(decky, "DECKY_PLUGIN_VERSION", "2.1.1")),
                         }
                     ).encode("utf-8"),
                 )

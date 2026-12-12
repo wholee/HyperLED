@@ -216,6 +216,7 @@ export function LedHardwareEditor({
   const [discovering, setDiscovering] = useState(false);
   const [identifying, setIdentifying] = useState(false);
   const [testingDirection, setTestingDirection] = useState(false);
+  const [blinkingLedIndex, setBlinkingLedIndex] = useState<number | null>(null);
   const [livePreview, setLivePreview] = useState(false);
   const [liveColors, setLiveColors] = useState<[number, number, number][] | undefined>(
     undefined
@@ -229,6 +230,14 @@ export function LedHardwareEditor({
     null
   );
   const mountedRef = useRef(true);
+  const testTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTestTimer = useCallback(() => {
+    if (testTimerRef.current !== null) {
+      clearTimeout(testTimerRef.current);
+      testTimerRef.current = null;
+    }
+  }, []);
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -262,9 +271,10 @@ export function LedHardwareEditor({
     void loadState();
     return () => {
       mountedRef.current = false;
+      clearTestTimer();
       void transport.call("stop_led_wizard_test").catch(() => {});
     };
-  }, [loadState, transport]);
+  }, [clearTestTimer, loadState, transport]);
 
   // Poll live LED strip colors at ~5 Hz when live perimeter preview is enabled.
   useEffect(() => {
@@ -363,11 +373,18 @@ export function LedHardwareEditor({
   const handleIdentify = async () => {
     if (identifying) return;
     setIdentifying(true);
+    clearTestTimer();
+    setTestingDirection(false);
+    setBlinkingLedIndex(null);
     try {
       const res = await transport.call<{ ok: boolean; message: string }>(
         "identify_led_device",
         activeType,
-        deviceCfg
+        {
+          ...deviceCfg,
+          currentLedCount: previewLeds.length,
+          hardwareLedCount: Math.max(1, previewLeds.length),
+        }
       );
       if (mountedRef.current) {
         setFeedback({
@@ -499,6 +516,8 @@ export function LedHardwareEditor({
   };
 
   const handleTestDirection = async () => {
+    clearTestTimer();
+    setBlinkingLedIndex(null);
     if (testingDirection) {
       setTestingDirection(false);
       await transport.call("stop_led_wizard_test").catch(() => {});
@@ -506,21 +525,65 @@ export function LedHardwareEditor({
     }
     setTestingDirection(true);
     try {
-      await transport.call("test_led_layout_direction", previewLeds.length);
+      const res = await transport.call<{ ok?: boolean; duration_ms?: number }>(
+        "test_led_layout_direction",
+        previewLeds.length,
+        layout
+      );
       if (mountedRef.current) {
+        const durMs = Math.max(2000, Number(res?.duration_ms) || 8500);
         setFeedback({
-          text: "Highlighting physical LED #1 (White) and #2-#4 direction tail (Cyan) for 8 seconds",
+          text: "Highlighting physical LED #1 and chasing along the wiring direction (#1 → #2 → ...) — watch your strip to verify start corner and direction",
           isError: false,
         });
-        setTimeout(() => {
+        testTimerRef.current = setTimeout(() => {
           if (mountedRef.current) setTestingDirection(false);
-        }, 8000);
+        }, durMs);
       }
     } catch (err: unknown) {
       if (mountedRef.current) {
         setTestingDirection(false);
         setFeedback({
-          text: `Test failed (ensure HyperHDR is running and hardware is saved): ${err instanceof Error ? err.message : String(err)}`,
+          text: `LED #1 test failed: ${err instanceof Error ? err.message : String(err)}`,
+          isError: true,
+        });
+      }
+    }
+  };
+
+  const handleBlinkSingleLed = async (ledIdx: number) => {
+    if (!daemonRunning) {
+      setFeedback({
+        text: "Start HyperHDR first to blink an individual physical LED",
+        isError: true,
+      });
+      return;
+    }
+    clearTestTimer();
+    setTestingDirection(false);
+    setBlinkingLedIndex(ledIdx);
+    try {
+      const res = await transport.call<{ ok?: boolean; duration_ms?: number }>(
+        "blink_physical_led",
+        ledIdx,
+        previewLeds.length,
+        layout
+      );
+      if (mountedRef.current) {
+        const durMs = Math.max(1500, Number(res?.duration_ms) || 4500);
+        setFeedback({
+          text: `Blinking only physical LED #${ledIdx + 1} (Red → Green → Blue)`,
+          isError: false,
+        });
+        testTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) setBlinkingLedIndex(null);
+        }, durMs);
+      }
+    } catch (err: unknown) {
+      if (mountedRef.current) {
+        setBlinkingLedIndex(null);
+        setFeedback({
+          text: `Blink LED #${ledIdx + 1} failed: ${err instanceof Error ? err.message : String(err)}`,
           isError: true,
         });
       }
@@ -574,20 +637,32 @@ export function LedHardwareEditor({
           />
         </Row>
 
-        {activeDriver?.supports_discover && (
-          <Row>
-            <div style={{ display: "flex", gap: "8px", width: "100%", flexWrap: "wrap" }}>
-              <Button onClick={() => void handleDiscover()} disabled={discovering || !daemonRunning}>
-                {discovering ? "Scanning..." : `Scan for ${activeType.toUpperCase()} Devices`}
-              </Button>
-              {activeDriver?.supports_identify && (
-                <Button onClick={() => void handleIdentify()} disabled={identifying || !daemonRunning}>
-                  {identifying ? "Blinking..." : "Blink / Identify LEDs"}
-                </Button>
-              )}
-            </div>
-          </Row>
-        )}
+        {(activeDriver?.supports_discover || activeDriver?.supports_identify !== false) &&
+          activeType !== "file" && (
+            <Row>
+              <div style={{ display: "flex", gap: "8px", width: "100%", flexWrap: "wrap" }}>
+                {activeDriver?.supports_discover && (
+                  <Button
+                    onClick={() => void handleDiscover()}
+                    disabled={discovering || !daemonRunning}
+                  >
+                    {discovering ? "Scanning..." : `Scan for ${activeType.toUpperCase()} Devices`}
+                  </Button>
+                )}
+                {activeDriver?.supports_identify !== false && (
+                  <Button
+                    onClick={() => void handleIdentify()}
+                    disabled={
+                      identifying ||
+                      (!daemonRunning && !["wled", "ddp", "udpraw"].includes(activeType))
+                    }
+                  >
+                    {identifying ? "Blinking..." : "Blink / Identify LEDs"}
+                  </Button>
+                )}
+              </div>
+            </Row>
+          )}
 
         {discovered.length > 0 && (
           <Row>
@@ -834,6 +909,8 @@ export function LedHardwareEditor({
             leds={previewLeds}
             direction={layout.direction}
             liveColors={liveColors}
+            selectedIndex={blinkingLedIndex}
+            onSelectLed={(idx) => void handleBlinkSingleLed(idx)}
           />
         </Row>
 

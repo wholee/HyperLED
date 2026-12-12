@@ -12,14 +12,19 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from typing import Any
 
 import decky
 
 from hyperled_core import (
     DEFAULT_LAYOUT_PARAMS,
+    NATIVE_HYPERHDR_IDENTIFY_DRIVERS,
     WIZARD_PRIORITY,
-    build_led_direction_test_payload,
+    blink_ddp_or_udpraw_direct,
+    blink_wled_direct,
+    build_led_blink_index_payload,
+    build_led_direction_chase_sequence,
     build_rgb_wizard_color_payload,
     extract_driver_schemas,
     generate_led_layout,
@@ -33,6 +38,17 @@ from hyperled_core import (
 
 class LedSetupMixin:
     """Mixin exposing headless LED controller setup, layout builder, and RGB wizard RPCs."""
+
+    async def _cancel_led_test_task(self) -> None:
+        """Cancel any active async LED direction chase or single-LED blink task."""
+        task: asyncio.Task | None = getattr(self, "_led_test_task", None)
+        self._led_test_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(task, timeout=1.5)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
 
     def _led_layout_file(self):
         return self.settings_dir / "led_layout.json"
@@ -192,6 +208,77 @@ class LedSetupMixin:
             for item in sanitized
         ]
 
+    @staticmethod
+    def _is_leddevice_enabled_in_serverinfo(srv_resp: Any) -> bool:
+        srv_info = srv_resp.get("info") if isinstance(srv_resp, dict) else None
+        comps = srv_info.get("components") if isinstance(srv_info, dict) else None
+        if isinstance(comps, list):
+            for comp in comps:
+                if (
+                    isinstance(comp, dict)
+                    and str(comp.get("name") or "").upper() == "LEDDEVICE"
+                ):
+                    return bool(comp.get("enabled", False))
+        return False
+
+    @staticmethod
+    def _device_has_configured_target(device_cfg: dict[str, Any] | None) -> bool:
+        """Return True if ``device_cfg`` specifies a non-empty host or serial/output target."""
+        if not isinstance(device_cfg, dict):
+            return False
+        drv_type = str(device_cfg.get("type") or "").strip().lower()
+        if not drv_type or drv_type == "file":
+            return False
+        if drv_type == "philipshue":
+            return bool(
+                str(device_cfg.get("output") or "").strip()
+                and str(device_cfg.get("username") or "").strip()
+            )
+        if drv_type in ("wled", "ddp", "udpraw", "nanoleaf", "cololight") or "host" in device_cfg:
+            host = str(device_cfg.get("host") or "").strip()
+            if host:
+                return True
+        output = str(device_cfg.get("output") or "").strip()
+        return bool(output)
+
+    @staticmethod
+    def _matches_active_hyperhdr_device(
+        clean_type: str,
+        clean_params: dict[str, Any],
+        active_dev: dict[str, Any] | None,
+    ) -> bool:
+        """Return True if ``(clean_type, clean_params)`` targets HyperHDR's currently saved ``device``."""
+        if not isinstance(active_dev, dict):
+            return False
+        if str(active_dev.get("type") or "").strip().lower() != clean_type:
+            return False
+
+        if clean_type == "philipshue":
+            req_out = str(clean_params.get("output") or "").strip().lower()
+            act_out = str(active_dev.get("output") or "").strip().lower()
+            req_user = str(clean_params.get("username") or "").strip()
+            act_user = str(active_dev.get("username") or "").strip()
+            return bool(req_out and req_user and req_out == act_out and req_user == act_user)
+
+        if clean_type in ("wled", "ddp", "udpraw", "nanoleaf", "cololight") or (
+            "host" in clean_params and str(clean_params.get("host") or "").strip()
+        ):
+            req_host = str(clean_params.get("host") or "").strip().lower()
+            act_host = str(active_dev.get("host") or "").strip().lower()
+            if not req_host or req_host != act_host:
+                return False
+            if clean_type in ("ddp", "udpraw") and clean_params.get("port") is not None:
+                try:
+                    if int(clean_params["port"]) != int(active_dev.get("port") or 0):
+                        return False
+                except (TypeError, ValueError):
+                    return False
+            return True
+
+        req_out = str(clean_params.get("output") or "").strip()
+        act_out = str(active_dev.get("output") or "").strip()
+        return bool(req_out and req_out == act_out)
+
     async def get_led_hardware_state(self) -> dict[str, Any]:
         """Frontend/Web RPC: return active controller config, LED layout, and driver catalog."""
         running = await self._can_use_hyperhdr_rpc()
@@ -241,16 +328,7 @@ class LedSetupMixin:
                             expected_command="serverinfo",
                             expected_tan=32,
                         )
-                        srv_info = srv_resp.get("info") if isinstance(srv_resp, dict) else None
-                        comps = srv_info.get("components") if isinstance(srv_info, dict) else None
-                        if isinstance(comps, list):
-                            for comp in comps:
-                                if (
-                                    isinstance(comp, dict)
-                                    and str(comp.get("name") or "").upper() == "LEDDEVICE"
-                                ):
-                                    led_device_enabled = bool(comp.get("enabled", True))
-                                    break
+                        led_device_enabled = self._is_leddevice_enabled_in_serverinfo(srv_resp)
                     except Exception as e:
                         decky.logger.debug(f"[HyperLED] get_led_hardware_state RPC read error: {e}")
                     finally:
@@ -325,45 +403,224 @@ class LedSetupMixin:
         driver_type: str,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Frontend/Web RPC: blink/identify a target LED controller via ``leddevice/identify``."""
+        """Frontend/Web RPC: blink/identify a physical LED controller reliably.
+
+        Because HyperHDR's ``DriverNetWled`` and serial/UDP drivers inherit an
+        empty ``LedDevice::identify()`` no-op in C++, this method routes blink
+        requests intelligently:
+        1. If ``(driver_type, params)`` matches HyperHDR's active saved controller
+           and ``LEDDEVICE`` is online, pulses 3 crisp priority-2 flashes directly
+           through HyperHDR (works for WLED, Adalight, Skydimo, DDP, TPM2, Hue, etc.).
+        2. For unsaved or offline-daemon WLED / DDP / UDP-Raw targets, probes and
+           blinks the controller directly over LAN (restoring WLED's state).
+        3. For drivers with native HyperHDR ``LedDevice::identify`` overrides
+           (Cololight, Nanoleaf, Hue, Yeelight, Lifx, Wiz, AtmoOrb), invokes
+           ``leddevice/identify``.
+        """
+        await self._cancel_led_test_task()
         clean_type = str(driver_type or "").strip().lower()
         if not clean_type:
             raise ValueError("Missing LED controller driver type")
-        if not await self._can_use_hyperhdr_rpc():
-            raise RuntimeError("Start HyperHDR first to blink/identify LEDs")
+        if clean_type == "file":
+            return {"ok": False, "message": "Debug / File output has no physical LEDs to blink"}
 
         clean_params = dict(params) if isinstance(params, dict) else {}
+        can_rpc = await self._can_use_hyperhdr_rpc()
 
-        def _identify() -> dict[str, Any]:
-            sock = self._open_rpc_socket(timeout=5.0)
-            if sock is None:
-                raise RuntimeError("Could not connect to HyperHDR JSON-RPC")
-            try:
-                resp = self._rpc_call(
-                    sock,
-                    {
-                        "command": "leddevice",
-                        "subcommand": "identify",
-                        "ledDeviceType": clean_type,
-                        "params": clean_params,
-                        "tan": 34,
-                    },
-                    expected_command="leddevice-identify",
-                    expected_tan=34,
-                )
-                ok = bool(resp.get("success", False))
+        active_dev: dict[str, Any] | None = None
+        active_leds_len = 0
+        led_device_enabled = False
+
+        if can_rpc:
+            def _inspect_active() -> tuple[dict[str, Any] | None, int, bool]:
+                sock = self._open_rpc_socket(timeout=2.0)
+                if sock is None:
+                    return None, 0, False
+                try:
+                    cfg_resp = self._rpc_call(
+                        sock,
+                        {"command": "config", "subcommand": "getconfig", "tan": 130},
+                        expected_command="config-getconfig",
+                        expected_tan=130,
+                    )
+                    info = cfg_resp.get("info") if isinstance(cfg_resp, dict) else None
+                    dev = dict(info["device"]) if isinstance(info, dict) and isinstance(info.get("device"), dict) else None
+                    leds_len = len(info["leds"]) if isinstance(info, dict) and isinstance(info.get("leds"), list) else 0
+                    srv_resp = self._rpc_call(
+                        sock,
+                        {"command": "serverinfo", "tan": 131},
+                        expected_command="serverinfo",
+                        expected_tan=131,
+                    )
+                    enabled = self._is_leddevice_enabled_in_serverinfo(srv_resp)
+                    return dev, leds_len, enabled
+                finally:
+                    sock.close()
+
+            active_dev, active_leds_len, led_device_enabled = await asyncio.to_thread(_inspect_active)
+
+        try:
+            led_count_hint = max(
+                1,
+                int(
+                    clean_params.get("currentLedCount")
+                    or clean_params.get("hardwareLedCount")
+                    or active_leds_len
+                    or 60
+                ),
+            )
+        except (TypeError, ValueError):
+            led_count_hint = active_leds_len or 60
+
+        matches_active = self._matches_active_hyperhdr_device(clean_type, clean_params, active_dev)
+
+        # 1. Active saved controller on running HyperHDR -> blink via priority channel
+        if can_rpc and matches_active:
+            def _blink_active_hyperhdr() -> tuple[bool, str]:
+                sock = self._open_rpc_socket(timeout=5.0)
+                if sock is None:
+                    return False, "Could not connect to HyperHDR JSON-RPC"
+                try:
+                    is_ready = led_device_enabled
+                    if not is_ready:
+                        self._rpc_call(
+                            sock,
+                            {
+                                "command": "componentstate",
+                                "componentstate": {"component": "LEDDEVICE", "state": True},
+                                "tan": 132,
+                            },
+                            expected_command="componentstate",
+                            expected_tan=132,
+                        )
+                        time.sleep(0.3)
+                        srv_resp = self._rpc_call(
+                            sock,
+                            {"command": "serverinfo", "tan": 133},
+                            expected_command="serverinfo",
+                            expected_tan=133,
+                        )
+                        is_ready = self._is_leddevice_enabled_in_serverinfo(srv_resp)
+
+                    if not is_ready:
+                        return False, ""
+
+                    # Clear any active priority-0 boot foreground effect so flashes are visible.
+                    self._rpc_call(
+                        sock,
+                        {"command": "clear", "priority": -1, "tan": 134},
+                        expected_command="clear",
+                        expected_tan=134,
+                    )
+                    for step_idx in range(3):
+                        on_payload = build_rgb_wizard_color_payload(
+                            "cyan", duration_ms=2000, tan=140 + step_idx * 2
+                        )
+                        self._rpc_call(sock, on_payload, expected_tan=140 + step_idx * 2)
+                        time.sleep(0.32)
+                        off_payload = build_rgb_wizard_color_payload(
+                            "black", duration_ms=2000, tan=141 + step_idx * 2
+                        )
+                        self._rpc_call(sock, off_payload, expected_tan=141 + step_idx * 2)
+                        time.sleep(0.36)
+
+                    self._rpc_call(
+                        sock,
+                        {"command": "clear", "priority": WIZARD_PRIORITY, "tan": 149},
+                        expected_command="clear",
+                        expected_tan=149,
+                    )
+                    return True, f"Blinked active {clean_type.upper()} LED strip (3 flashes)"
+                finally:
+                    sock.close()
+
+            ok_active, msg_active = await asyncio.to_thread(_blink_active_hyperhdr)
+            if ok_active:
+                return {"ok": True, "message": msg_active}
+            # If active WLED device was in error, fall through to direct WLED probe
+            # so the user gets the exact network error (or immediate recovery).
+            if clean_type != "wled":
                 return {
-                    "ok": ok,
+                    "ok": False,
                     "message": (
-                        f"Sent blink/identify signal to {clean_type.upper()} controller"
-                        if ok
-                        else f"Identify failed: {resp.get('error') or 'controller did not respond'}"
+                        f"{clean_type.upper()} controller is offline or could not be opened — "
+                        "verify cable/address and click Save LED Hardware & Layout"
                     ),
                 }
-            finally:
-                sock.close()
 
-        return await asyncio.to_thread(_identify)
+        # 2. Direct LAN blink for WLED (works even before saving or while HyperHDR is stopped)
+        if clean_type == "wled":
+            raw_host = str(clean_params.get("host") or "").strip()
+            ok, msg = await asyncio.to_thread(blink_wled_direct, raw_host, led_count_hint)
+            return {"ok": ok, "message": msg}
+
+        # 3. Direct LAN blink for DDP / UDP-Raw (works even before saving)
+        if clean_type in ("ddp", "udpraw"):
+            raw_host = str(clean_params.get("host") or "").strip()
+            try:
+                port = int(clean_params.get("port") or 0)
+            except (TypeError, ValueError):
+                port = 0
+            ok, msg = await asyncio.to_thread(
+                blink_ddp_or_udpraw_direct,
+                clean_type,
+                raw_host,
+                port,
+                led_count_hint,
+            )
+            return {"ok": ok, "message": msg}
+
+        if not can_rpc:
+            return {"ok": False, "message": "Start HyperHDR first to blink/identify LEDs"}
+
+        # 4. Drivers with native C++ LedDevice::identify(params) implementations
+        if clean_type in NATIVE_HYPERHDR_IDENTIFY_DRIVERS:
+            target_addr = str(clean_params.get("host") or clean_params.get("output") or "").strip()
+            if not target_addr:
+                return {
+                    "ok": False,
+                    "message": f"Enter or scan a {clean_type.upper()} address first to blink LEDs",
+                }
+
+            def _native_identify() -> dict[str, Any]:
+                sock = self._open_rpc_socket(timeout=5.0)
+                if sock is None:
+                    raise RuntimeError("Could not connect to HyperHDR JSON-RPC")
+                try:
+                    resp = self._rpc_call(
+                        sock,
+                        {
+                            "command": "leddevice",
+                            "subcommand": "identify",
+                            "ledDeviceType": clean_type,
+                            "params": clean_params,
+                            "tan": 34,
+                        },
+                        expected_command="leddevice-identify",
+                        expected_tan=34,
+                    )
+                    ok = bool(resp.get("success", False))
+                    return {
+                        "ok": ok,
+                        "message": (
+                            f"Sent blink/identify signal to {clean_type.upper()} controller"
+                            if ok
+                            else f"Identify failed: {resp.get('error') or 'controller did not respond'}"
+                        ),
+                    }
+                finally:
+                    sock.close()
+
+            return await asyncio.to_thread(_native_identify)
+
+        # 5. Serial / USB drivers not yet saved to HyperHDR
+        return {
+            "ok": False,
+            "message": (
+                f"Click 'Save LED Hardware & Layout' first to connect {clean_type.upper()}, "
+                "then click Blink / Identify LEDs to test."
+            ),
+        }
 
     async def save_led_hardware_config(
         self,
@@ -371,6 +628,7 @@ class LedSetupMixin:
         layout_params: dict[str, Any],
     ) -> dict[str, Any]:
         """Frontend/Web RPC: validate, persist, and hot-apply ``device`` + ``leds`` layout."""
+        await self._cancel_led_test_task()
         if not isinstance(device_cfg, dict):
             raise ValueError("device_cfg must be an object")
         if not isinstance(layout_params, dict):
@@ -508,6 +766,7 @@ class LedSetupMixin:
 
     async def run_rgb_wizard_stage(self, stage: str) -> dict[str, Any]:
         """Frontend/Web RPC: display solid Red or Green test color for the 2-click RGB wizard."""
+        await self._cancel_led_test_task()
         payload = build_rgb_wizard_color_payload(stage, duration_ms=20000, tan=40)
         if not await self._can_use_hyperhdr_rpc():
             raise RuntimeError("HyperHDR is not running")
@@ -517,6 +776,19 @@ class LedSetupMixin:
             if sock is None:
                 raise RuntimeError("Could not connect to HyperHDR JSON-RPC")
             try:
+                # Cancel any active blinkIndex override or boot effect so the test color shows cleanly.
+                self._rpc_call(
+                    sock,
+                    build_led_blink_index_payload(-2, tan=150),
+                    expected_command="leddevice-identify",
+                    expected_tan=150,
+                )
+                self._rpc_call(
+                    sock,
+                    {"command": "clear", "priority": -1, "tan": 151},
+                    expected_command="clear",
+                    expected_tan=151,
+                )
                 resp = self._rpc_call(sock, payload, expected_tan=40)
                 return bool(resp.get("success", False))
             finally:
@@ -538,48 +810,304 @@ class LedSetupMixin:
         await self.stop_led_wizard_test()
         return {"color_order": resolved}
 
-    async def test_led_layout_direction(self, total_leds: int) -> dict[str, Any]:
-        """Frontend/Web RPC: highlight physical LED #1 (White) and #2-#4 direction tail (Cyan)."""
-        payload = build_led_direction_test_payload(total_leds, duration_ms=8000, tan=41)
+    def _prepare_hyperhdr_for_led_index_test_sync(
+        self,
+        target_count: int,
+        layout_params: dict[str, Any] | None = None,
+        initial_blink_index: int = 0,
+    ) -> int:
+        """Ensure ``LEDDEVICE`` is ready, sync ``leds`` length, prime black buffer, and light ``initial_blink_index``."""
+        sock = self._open_rpc_socket(timeout=4.0)
+        if sock is None:
+            raise RuntimeError("Could not connect to HyperHDR JSON-RPC")
+        try:
+            cfg_resp = self._rpc_call(
+                sock,
+                {"command": "config", "subcommand": "getconfig", "tan": 160},
+                expected_command="config-getconfig",
+                expected_tan=160,
+            )
+            if not (cfg_resp.get("success", False) and isinstance(cfg_resp.get("info"), dict)):
+                raise RuntimeError("Failed reading HyperHDR hardware configuration")
+
+            full_cfg = dict(cfg_resp["info"])
+            dev_cfg = dict(full_cfg["device"]) if isinstance(full_cfg.get("device"), dict) else {}
+            if not self._device_has_configured_target(dev_cfg):
+                raise RuntimeError(
+                    "Configure and click 'Save LED Hardware & Layout' in Section 1 first so HyperHDR knows your controller address"
+                )
+
+            current_leds = full_cfg.get("leds") if isinstance(full_cfg.get("leds"), list) else []
+            desired_count = max(1, min(1024, int(target_count or len(current_leds) or 1)))
+
+            if len(current_leds) != desired_count:
+                if isinstance(layout_params, dict):
+                    gen_leds = generate_led_layout(layout_params)["leds"]
+                else:
+                    gen_leds = []
+                if len(gen_leds) != desired_count:
+                    step = 1.0 / desired_count
+                    gen_leds = [
+                        {
+                            "hmin": round(i * step, 4),
+                            "hmax": round((i + 1) * step, 4),
+                            "vmin": 0.0,
+                            "vmax": 0.08,
+                        }
+                        for i in range(desired_count)
+                    ]
+                full_cfg["leds"] = self._format_hyperhdr_leds_for_config(gen_leds)
+                dev_cfg["currentLedCount"] = desired_count
+                dev_cfg["hardwareLedCount"] = max(
+                    desired_count, int(dev_cfg.get("hardwareLedCount") or desired_count)
+                )
+                full_cfg["device"] = dev_cfg
+                self._rpc_call(
+                    sock,
+                    {
+                        "command": "config",
+                        "subcommand": "setconfig",
+                        "config": full_cfg,
+                        "tan": 161,
+                    },
+                    expected_command="config-setconfig",
+                    expected_tan=161,
+                )
+                # Let HyperHDR finish hot-reloading LedDevice on its worker thread
+                # before arming `_blinkIndex` on the new LedDevice instance.
+                time.sleep(0.25)
+
+            srv_resp = self._rpc_call(
+                sock,
+                {"command": "serverinfo", "tan": 162},
+                expected_command="serverinfo",
+                expected_tan=162,
+            )
+            if not self._is_leddevice_enabled_in_serverinfo(srv_resp):
+                self._rpc_call(
+                    sock,
+                    {
+                        "command": "componentstate",
+                        "componentstate": {"component": "LEDDEVICE", "state": True},
+                        "tan": 163,
+                    },
+                    expected_command="componentstate",
+                    expected_tan=163,
+                )
+                time.sleep(0.25)
+                srv_resp = self._rpc_call(
+                    sock,
+                    {"command": "serverinfo", "tan": 164},
+                    expected_command="serverinfo",
+                    expected_tan=164,
+                )
+                if not self._is_leddevice_enabled_in_serverinfo(srv_resp):
+                    raise RuntimeError(
+                        f"{str(dev_cfg.get('type') or 'LED').upper()} controller is offline or disconnected — check address/cable and save"
+                    )
+
+            clamped_idx = max(0, min(desired_count - 1, int(initial_blink_index)))
+            # Arm `_blinkIndex` BEFORE priming black so every smoothing frame
+            # emitted during startup already masks all other LEDs to (0, 0, 0).
+            self._rpc_call(
+                sock,
+                build_led_blink_index_payload(clamped_idx, tan=165),
+                expected_command="leddevice-identify",
+                expected_tan=165,
+            )
+            self._rpc_call(
+                sock,
+                {"command": "clear", "priority": -1, "tan": 166},
+                expected_command="clear",
+                expected_tan=166,
+            )
+            self._rpc_call(
+                sock,
+                build_rgb_wizard_color_payload("black", duration_ms=15000, tan=167),
+                expected_tan=167,
+            )
+            time.sleep(0.10)
+            # Re-trigger `identifyLed` so drivers like WLED that resize `_ledCount`
+            # on the first frame immediately transmit the packet with fresh `_blinkTime`.
+            self._rpc_call(
+                sock,
+                build_led_blink_index_payload(clamped_idx, tan=168),
+                expected_command="leddevice-identify",
+                expected_tan=168,
+            )
+            return desired_count
+        finally:
+            sock.close()
+
+    def _send_blink_index_sync(self, led_index: int, tan: int = 170) -> None:
+        sock = self._open_rpc_socket(timeout=1.5)
+        if sock is None:
+            return
+        try:
+            self._rpc_call(
+                sock,
+                build_led_blink_index_payload(led_index, tan=tan),
+                expected_command="leddevice-identify",
+                expected_tan=tan,
+            )
+        finally:
+            sock.close()
+
+    def _nudge_smoothing_for_blink_phase_sync(self, rgb: list[int], tan: int = 175) -> None:
+        """Push a priority-2 color update so ``LedDevice::rewriteLEDs`` refreshes ``_blinkIndex`` color phase."""
+        sock = self._open_rpc_socket(timeout=1.5)
+        if sock is None:
+            return
+        try:
+            self._rpc_call(
+                sock,
+                {
+                    "command": "color",
+                    "priority": WIZARD_PRIORITY,
+                    "color": rgb,
+                    "duration": 5000,
+                    "origin": "HyperLED-BlinkPhase",
+                    "tan": tan,
+                },
+                expected_tan=tan,
+            )
+        finally:
+            sock.close()
+
+    def _clear_hyperhdr_blink_and_wizard_sync(self) -> bool:
+        """Reset ``_blinkIndex = -1``, flush a clean black frame, and release ``WIZARD_PRIORITY``."""
+        sock = self._open_rpc_socket(timeout=1.5)
+        if sock is None:
+            return False
+        try:
+            # 1. Passing -2 (< 0 and != -1) enters LedDevice::identifyLed and sets _blinkIndex = -1.
+            self._rpc_call(
+                sock,
+                build_led_blink_index_payload(-2, tan=180),
+                expected_command="leddevice-identify",
+                expected_tan=180,
+            )
+            # 2. Force InfiniteSmoothing to emit a fresh black frame so idle strips
+            #    (when capture & background effects are off) don't keep the last LED lit.
+            self._rpc_call(
+                sock,
+                {
+                    "command": "color",
+                    "priority": WIZARD_PRIORITY,
+                    "color": [1, 1, 1],
+                    "duration": 150,
+                    "origin": "HyperLED-Clear",
+                    "tan": 181,
+                },
+                expected_tan=181,
+            )
+            time.sleep(0.035)
+            self._rpc_call(
+                sock,
+                {
+                    "command": "color",
+                    "priority": WIZARD_PRIORITY,
+                    "color": [0, 0, 0],
+                    "duration": 150,
+                    "origin": "HyperLED-Clear",
+                    "tan": 182,
+                },
+                expected_tan=182,
+            )
+            time.sleep(0.05)
+            resp = self._rpc_call(
+                sock,
+                {"command": "clear", "priority": WIZARD_PRIORITY, "tan": 42},
+                expected_command="clear",
+                expected_tan=42,
+            )
+            return bool(resp.get("success", False))
+        finally:
+            sock.close()
+
+    async def _run_direction_chase_loop(self, schedule: list[tuple[int, float]]) -> None:
+        """Background coroutine stepping ``blinkIndex`` along ``#1 -> #2 -> ...``."""
+        try:
+            for step_no, (led_idx, dwell_s) in enumerate(schedule):
+                if step_no > 0:
+                    await asyncio.to_thread(
+                        self._send_blink_index_sync, led_idx, 200 + (step_no % 50)
+                    )
+                await asyncio.sleep(dwell_s)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            decky.logger.debug(f"[HyperLED] LED direction chase interrupted: {e}")
+        finally:
+            if not getattr(self, "_shutting_down", False) and await self._can_use_hyperhdr_rpc():
+                await asyncio.to_thread(self._clear_hyperhdr_blink_and_wizard_sync)
+
+    async def _run_single_led_blink_loop(self) -> None:
+        """Background coroutine cycling a single ``blinkIndex`` LED through Red -> Green -> Blue -> Clear."""
+        try:
+            await asyncio.sleep(1.55)
+            await asyncio.to_thread(self._nudge_smoothing_for_blink_phase_sync, [1, 1, 1], 190)
+            await asyncio.sleep(1.50)
+            await asyncio.to_thread(self._nudge_smoothing_for_blink_phase_sync, [0, 0, 0], 191)
+            await asyncio.sleep(1.45)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            decky.logger.debug(f"[HyperLED] Single-LED blink interrupted: {e}")
+        finally:
+            if not getattr(self, "_shutting_down", False) and await self._can_use_hyperhdr_rpc():
+                await asyncio.to_thread(self._clear_hyperhdr_blink_and_wizard_sync)
+
+    async def test_led_layout_direction(
+        self,
+        total_leds: int,
+        layout_params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Frontend/Web RPC: highlight physical LED #1 and chase along the wiring direction."""
+        await self._cancel_led_test_task()
         if not await self._can_use_hyperhdr_rpc():
-            raise RuntimeError("HyperHDR is not running")
+            raise RuntimeError("Start HyperHDR first to test physical LED #1 & direction")
 
-        def _send() -> bool:
-            sock = self._open_rpc_socket(timeout=2.0)
-            if sock is None:
-                raise RuntimeError("Could not connect to HyperHDR JSON-RPC")
-            try:
-                resp = self._rpc_call(sock, payload, expected_tan=41)
-                return bool(resp.get("success", False))
-            finally:
-                sock.close()
+        actual_count = await asyncio.to_thread(
+            self._prepare_hyperhdr_for_led_index_test_sync,
+            int(total_leds or 1),
+            layout_params if isinstance(layout_params, dict) else None,
+            0,
+        )
+        schedule = build_led_direction_chase_sequence(actual_count, start_index=0, cycles=3)
+        duration_ms = int(round(sum(dwell for _, dwell in schedule) * 1000))
+        self._led_test_task = asyncio.create_task(self._run_direction_chase_loop(schedule))
+        return {"ok": True, "total_leds": actual_count, "duration_ms": duration_ms}
 
-        ok = await asyncio.to_thread(_send)
-        if not ok:
-            raise RuntimeError("HyperHDR rejected LED direction test pattern")
-        return {"ok": True}
+    async def blink_physical_led(
+        self,
+        led_index: int,
+        total_leds: int = 0,
+        layout_params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Frontend/Web RPC: blink a single physical LED index (Red -> Green -> Blue) when clicked in the 2D layout."""
+        await self._cancel_led_test_task()
+        if not await self._can_use_hyperhdr_rpc():
+            raise RuntimeError("Start HyperHDR first to blink an individual physical LED")
+
+        idx = max(0, int(led_index))
+        actual_count = await asyncio.to_thread(
+            self._prepare_hyperhdr_for_led_index_test_sync,
+            max(idx + 1, int(total_leds or 0)),
+            layout_params if isinstance(layout_params, dict) else None,
+            idx,
+        )
+        clamped = min(idx, actual_count - 1)
+        self._led_test_task = asyncio.create_task(self._run_single_led_blink_loop())
+        return {"ok": True, "led_index": clamped, "duration_ms": 4500}
 
     async def stop_led_wizard_test(self) -> dict[str, Any]:
-        """Frontend/Web RPC: clear priority-50 wizard/layout test colors if HyperHDR is running."""
+        """Frontend/Web RPC: stop any running direction/blink test and clear wizard priority."""
+        await self._cancel_led_test_task()
         if not await self._can_use_hyperhdr_rpc():
             return {"ok": True}
 
-        def _clear() -> bool:
-            sock = self._open_rpc_socket(timeout=1.5)
-            if sock is None:
-                return False
-            try:
-                resp = self._rpc_call(
-                    sock,
-                    {"command": "clear", "priority": WIZARD_PRIORITY, "tan": 42},
-                    expected_command="clear",
-                    expected_tan=42,
-                )
-                return bool(resp.get("success", False))
-            finally:
-                sock.close()
-
-        ok = await asyncio.to_thread(_clear)
+        ok = await asyncio.to_thread(self._clear_hyperhdr_blink_and_wizard_sync)
         return {"ok": ok}
 
     async def sample_live_led_colors(self) -> dict[str, Any]:
