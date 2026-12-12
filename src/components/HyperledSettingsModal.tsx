@@ -30,8 +30,8 @@ import { useRunningAppInfo } from "../hooks/usePluginState";
 import { ColorMatrixOverlayRequest, CpuUsageSnapshot, DropdownOverlayRequest, HyperhdrWebUiInfo, ProcessCpuStat, SettingsTabKey } from "../types";
 import { ModalMenuStoreLike, closeAllSideMenus, ensureBottomFocusVisible } from "../utils/steamUi";
 
-// Module-level cache prevents the HyperHDR Web UI URL line in the header from
-// flashing blank on subsequent modal opens while the fresh lookup is in flight.
+// Module-level cache prevents HyperHDR Web UI info from flashing blank on
+// subsequent modal opens while the fresh lookup is in flight.
 let cachedHyperhdrWebUiInfo: HyperhdrWebUiInfo | null = null;
 
 /** Formats a process CPU percentage for the live telemetry bar (`"--"` when stopped, `"..."` while sampling). */
@@ -356,11 +356,6 @@ export function HyperledSettingsModal({
     ? `${runningApp.appName || runningApp.appId} (${runningApp.appId})`
     : "Global profile in use";
 
-  const hyperhdrAccessText = webUiInfo
-    ? webUiInfo.http_port === webUiInfo.https_port
-      ? `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port}`
-      : `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port} and https://${webUiInfo.ip}:${webUiInfo.https_port}`
-    : null;
   const isDebugFileController = Boolean(
     webUiInfo?.is_debug_file_controller ||
       webUiInfo?.controller_type?.toLowerCase() === "file"
@@ -654,16 +649,6 @@ export function HyperledSettingsModal({
               </div>
 
               {status && !colorMatrixPopup && <StatusBannerBadge status={status} />}
-            </div>
-
-            <div
-              style={{
-                fontSize: "10px",
-                opacity: 0.72,
-                lineHeight: 1.3,
-              }}
-            >
-              {hyperhdrAccessText ?? "\u00a0"}
             </div>
 
             {isDebugFileController && (

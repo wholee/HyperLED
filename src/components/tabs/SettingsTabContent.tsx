@@ -398,19 +398,31 @@ export function SettingsTabContent({
     gap: "6px",
   };
 
+  const hyperhdrAccessText = webUiInfo
+    ? webUiInfo.http_port === webUiInfo.https_port
+      ? `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port}`
+      : `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port} and https://${webUiInfo.ip}:${webUiInfo.https_port}`
+    : null;
+
   return (
     <div style={{ paddingTop: "2px" }}>
       <PanelSection>
         <PanelSectionRow>
           <div
             style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "4px",
               fontSize: "12px",
               opacity: 0.85,
               lineHeight: 1.45,
               overflowWrap: "break-word",
             }}
           >
-            HyperHDR settings save and apply automatically 2 seconds after any change.
+            <div>
+              HyperHDR settings save and apply automatically 2 seconds after any change.
+            </div>
+            {hyperhdrAccessText && <div>{hyperhdrAccessText}</div>}
           </div>
         </PanelSectionRow>
       </PanelSection>
