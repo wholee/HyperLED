@@ -300,7 +300,16 @@ class ProfilesMixin:
         return bool(self.config.get("auto_hdr", True))
 
     def _resolve_active_profile_id(self) -> str:
-        """Return the active saved custom game profile ID, or ``'default'``."""
+        """Return the currently active saved profile ID, or ``'default'``."""
+        applied = str(self._active_applied_profile or "").strip()
+        if applied == "default":
+            return "default"
+        if (
+            applied
+            and APP_ID_SAFE_RE.match(applied)
+            and self._game_profile_path(applied).is_file()
+        ):
+            return applied
         active_game = str(self._active_game_app_id or "").strip()
         if (
             active_game
@@ -462,7 +471,7 @@ class ProfilesMixin:
             default_data, fallback_w, fallback_h
         )
 
-        active_id = str(self._active_game_app_id or "").strip()
+        active_id = self._resolve_active_profile_id()
         if active_id and active_id != "default" and APP_ID_SAFE_RE.match(active_id):
             game_path = self._game_profile_path(active_id)
             if game_path.is_file():
@@ -933,6 +942,10 @@ class ProfilesMixin:
                 raise Exception(f"Failed saving startup effect: {e}")
 
 
+    async def get_active_profile_id(self) -> str:
+        """Frontend RPC: return the currently active profile ID (``'default'`` or game App ID)."""
+        return self._resolve_active_profile_id()
+
     async def list_game_profiles(self) -> list[dict]:
         profiles = []
         for entry in sorted(self.games_dir.glob("*.json")):
@@ -950,6 +963,13 @@ class ProfilesMixin:
                 except Exception:
                     pass
             profiles.append({"app_id": app_id, "name": name})
+        profiles.sort(
+            key=lambda p: (
+                0 if p["app_id"] == "default" else 1,
+                str(p["name"]).lower(),
+                str(p["app_id"]),
+            )
+        )
         return profiles
 
     async def get_game_profile(self, app_id: str, fallback_name: str | None = None) -> dict:
@@ -1246,6 +1266,7 @@ class ProfilesMixin:
         app_id: str,
         prev_foreground_effect: dict | None = None,
         trigger_foreground: bool = False,
+        manual_override: bool = False,
     ) -> str:
         """Apply a saved Global or per-game profile to HyperHDR and sync the capture bridge.
 
@@ -1274,9 +1295,11 @@ class ProfilesMixin:
 
             # Do not overwrite an active custom per-game profile if a background Global commit fires
             if (
-                clean_id == "default"
+                not manual_override
+                and clean_id == "default"
                 and self._active_game_app_id
                 and self._active_game_app_id != "default"
+                and self._active_applied_profile in ("", self._active_game_app_id)
                 and self._game_profile_path(self._active_game_app_id).is_file()
             ):
                 decky.logger.debug(
@@ -1287,8 +1310,10 @@ class ProfilesMixin:
             if clean_id != "default":
                 await asyncio.to_thread(self._ensure_default_profile_exists)
 
+            prev_prof_label = self._active_applied_profile or "active"
             raw_profile = await self.get_game_profile(clean_id)
             target = self._normalize_profile_dict(raw_profile)
+            self._active_applied_profile = target["app_id"]
             global_profile = (
                 self._normalize_profile_dict(await self.get_game_profile("default"))
                 if clean_id != "default"
@@ -1373,6 +1398,7 @@ class ProfilesMixin:
                 decky.logger.info(
                     f"[HyperLED] Saved HyperHDR profile {target['app_id']} (daemon stopped)"
                 )
+                await self._emit_status_update()
                 return f"Saved {target['name']} profile (will apply when HyperHDR starts)"
 
             # Hydrate or refresh cached RPC/DB state whenever HyperHDR restarts or target changes.
@@ -1424,7 +1450,6 @@ class ProfilesMixin:
                 target,
                 runtime_hdr=runtime_hdr,
             )
-            prev_prof_label = self._active_applied_profile or "active"
             state_label = "Off" if not led_enabled else target["name"]
 
             if not diff["any_changed"] and not fg_needed:
@@ -1432,6 +1457,7 @@ class ProfilesMixin:
                 decky.logger.debug(
                     f"[HyperLED] Profile '{target['app_id']}' matches '{prev_prof_label}'; no changes to apply"
                 )
+                await self._emit_status_update()
                 return f"Applied {state_label} settings"
 
             decky.logger.debug(

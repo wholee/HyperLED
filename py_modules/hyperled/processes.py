@@ -373,13 +373,7 @@ class ProcessBridgeMixin:
         so post-start RPC reconciles live-only runtime states (LEDDEVICE off,
         HDR LUT loading, and priority-240 background effects).
         """
-        target_id = "default"
-        if (
-            self._active_game_app_id
-            and self._active_game_app_id != "default"
-            and self._game_profile_path(self._active_game_app_id).is_file()
-        ):
-            target_id = self._active_game_app_id
+        target_id = self._resolve_active_profile_id()
 
         target_path = self._game_profile_path(target_id)
         default_data = self._read_default_profile_raw()
@@ -540,12 +534,7 @@ class ProcessBridgeMixin:
         trigger_foreground: bool = True,
     ) -> None:
         """Apply the active game profile or Master settings default profile once HyperHDR RPC is ready."""
-        target_id = "default"
-        if (
-            self._active_game_app_id
-            and self._game_profile_path(self._active_game_app_id).is_file()
-        ):
-            target_id = self._active_game_app_id
+        target_id = self._resolve_active_profile_id()
 
         for attempt in range(8):
             if self._shutting_down or not await self.status_running():

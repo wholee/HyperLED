@@ -1159,15 +1159,8 @@ class HyperhdrRpcMixin:
             sock.close()
 
     async def get_background_effect_status(self) -> dict:
-        """Return whether backgroundEffect is active for the current game or default profile."""
-        running_id = (self._active_game_app_id or "").strip()
-        target_id = "default"
-        if running_id and running_id != "default":
-            try:
-                if self._game_profile_path(running_id).is_file():
-                    target_id = running_id
-            except ValueError:
-                pass
+        """Return whether backgroundEffect is active for the current active or default profile."""
+        target_id = self._resolve_active_profile_id()
 
         try:
             profile = await self.get_game_profile(target_id)
