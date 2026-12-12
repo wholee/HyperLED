@@ -20,22 +20,19 @@ import { DialogButton, Field, PanelSection, PanelSectionRow, ToggleField } from 
 import { FaPalette } from "react-icons/fa";
 import { HyperledDropdown, InlineSliderRow } from "../common/Controls";
 import { ColorMatrixOverlayContext } from "../common/OverlayContexts";
-import { BLACKBORDER_MODE_OPTIONS, DEFAULT_CHANNEL, MAPPING_OPTIONS, SMOOTHING_TYPE_OPTIONS, TEMPERATURE_OPTIONS, withAutorestartNote } from "../../constants";
+import { BLACKBORDER_MODE_OPTIONS, DEFAULT_CHANNEL, MAPPING_OPTIONS, SMOOTHING_TYPE_OPTIONS, TEMPERATURE_OPTIONS } from "../../constants";
 import { ChannelAdjustment, HyperhdrBlackborderConfig, HyperhdrColorConfig, HyperhdrSmoothingConfig, RgbTuple, SmoothingInterpolatorType } from "../../types";
 import { normalizeTemperatureSetting } from "../../utils/normalize";
 
 /**
  * Controlled form for HyperHDR's `color`, `smoothing`, and `blackborderdetector`
- * configuration sections. When `showAutorestartNote` is true (upstream "normal"
- * HyperHDR build), descriptions note which settings trigger an automatic
- * HyperHDR restart to take effect.
+ * configuration sections.
  */
 export function HyperhdrVisualSettingsEditor({
   color,
   smoothing,
   blackborder,
   disabled = false,
-  showAutorestartNote = false,
   onChangeColor,
   onChangeSmoothing,
   onChangeBlackborder,
@@ -44,7 +41,6 @@ export function HyperhdrVisualSettingsEditor({
   smoothing: HyperhdrSmoothingConfig;
   blackborder: HyperhdrBlackborderConfig;
   disabled?: boolean;
-  showAutorestartNote?: boolean;
   onChangeColor: (next: HyperhdrColorConfig) => void;
   onChangeSmoothing: (next: HyperhdrSmoothingConfig) => void;
   onChangeBlackborder: (next: HyperhdrBlackborderConfig) => void;
@@ -139,10 +135,7 @@ export function HyperhdrVisualSettingsEditor({
             <ToggleField
               disabled={disabled}
               label="Sparse Processing"
-              description={withAutorestartNote(
-                "Sample fewer pixels across frames to reduce CPU load on high-res or high-FPS captures.",
-                showAutorestartNote
-              )}
+              description="Sample fewer pixels across frames to reduce CPU load on high-res or high-FPS captures."
               checked={Boolean(color.sparse_processing)}
               onChange={(v) =>
                 onChangeColor({ ...color, sparse_processing: v })
@@ -397,10 +390,7 @@ export function HyperhdrVisualSettingsEditor({
               <div className="hyperled-transparent-field" style={{ width: "100%" }}>
                 <Field
                   label="Smoothing Type"
-                  description={withAutorestartNote(
-                    "Interpolation algorithm used to transition LED colors between frames.",
-                    showAutorestartNote
-                  )}
+                  description="Interpolation algorithm used to transition LED colors between frames."
                 >
                   <HyperledDropdown
                     label="Smoothing Type"
@@ -434,10 +424,7 @@ export function HyperhdrVisualSettingsEditor({
             <InlineSliderRow
               disabled={disabled}
               label="Update Frequency (Hz)"
-              description={withAutorestartNote(
-                "Output refresh rate of the smoothing engine.",
-                showAutorestartNote
-              )}
+              description="Output refresh rate of the smoothing engine."
               value={smoothing.updateFrequency}
               min={20}
               max={200}
@@ -456,10 +443,7 @@ export function HyperhdrVisualSettingsEditor({
               <InlineSliderRow
                 disabled={disabled}
                 label="Smoothing Factor"
-                description={withAutorestartNote(
-                  "Controls damping/blend weight in supported interpolators.",
-                  showAutorestartNote
-                )}
+                description="Controls damping/blend weight in supported interpolators."
                 value={smoothing.smoothingFactor}
                 min={0}
                 max={1}
@@ -481,10 +465,7 @@ export function HyperhdrVisualSettingsEditor({
                 <InlineSliderRow
                   disabled={disabled}
                   label="Stiffness"
-                  description={withAutorestartNote(
-                    "Spring pull strength toward target colors; higher values react faster.",
-                    showAutorestartNote
-                  )}
+                  description="Spring pull strength toward target colors; higher values react faster."
                   value={smoothing.stiffness}
                   min={0}
                   max={1000}
@@ -500,10 +481,7 @@ export function HyperhdrVisualSettingsEditor({
                 <InlineSliderRow
                   disabled={disabled}
                   label="Damping"
-                  description={withAutorestartNote(
-                    "Resistance against oscillation; higher values reduce bounce or overshoot.",
-                    showAutorestartNote
-                  )}
+                  description="Resistance against oscillation; higher values reduce bounce or overshoot."
                   value={smoothing.damping}
                   min={0}
                   max={1000}
@@ -524,10 +502,7 @@ export function HyperhdrVisualSettingsEditor({
               <InlineSliderRow
                 disabled={disabled}
                 label="Y Limit"
-                description={withAutorestartNote(
-                  "Limits luminance (Y) change rate in YUV/Hybrid smoothing modes.",
-                  showAutorestartNote
-                )}
+                description="Limits luminance (Y) change rate in YUV/Hybrid smoothing modes."
                 value={smoothing.y_limit}
                 min={0}
                 max={1}
@@ -547,10 +522,7 @@ export function HyperhdrVisualSettingsEditor({
                 <ToggleField
                   disabled={disabled}
                   label="Anti-Flickering Filter"
-                  description={withAutorestartNote(
-                    "Reduces quantization jitter on 8-bit-per-channel LED drivers.",
-                    showAutorestartNote
-                  )}
+                  description="Reduces quantization jitter on 8-bit-per-channel LED drivers."
                   checked={Boolean(smoothing.antiFlickeringFilter)}
                   onChange={(v) =>
                     onChangeSmoothing({ ...smoothing, antiFlickeringFilter: v })
@@ -564,10 +536,7 @@ export function HyperhdrVisualSettingsEditor({
                 <ToggleField
                   disabled={disabled}
                   label="Continuous Output"
-                  description={withAutorestartNote(
-                    "Keep sending smoothed frames when incoming colors pause.",
-                    showAutorestartNote
-                  )}
+                  description="Keep sending smoothed frames when incoming colors pause."
                   checked={Boolean(smoothing.continuousOutput)}
                   onChange={(v) =>
                     onChangeSmoothing({ ...smoothing, continuousOutput: v })
@@ -600,10 +569,7 @@ export function HyperhdrVisualSettingsEditor({
               <div className="hyperled-transparent-field" style={{ width: "100%" }}>
                 <Field
                   label="Detection Mode"
-                  description={withAutorestartNote(
-                    "Scan strategy for finding black bars while avoiding HUD or subtitle false triggers.",
-                    showAutorestartNote
-                  )}
+                  description="Scan strategy for finding black bars while avoiding HUD or subtitle false triggers."
                 >
                   <HyperledDropdown
                     label="Detection Mode"
@@ -624,10 +590,7 @@ export function HyperhdrVisualSettingsEditor({
             <InlineSliderRow
               disabled={disabled}
               label="Luminance Threshold (%)"
-              description={withAutorestartNote(
-                "Pixels darker than this value count as black border.",
-                showAutorestartNote
-              )}
+              description="Pixels darker than this value count as black border."
               value={blackborder.threshold}
               min={0}
               max={100}
@@ -640,10 +603,7 @@ export function HyperhdrVisualSettingsEditor({
             <InlineSliderRow
               disabled={disabled}
               label="Border Lock Frames"
-              description={withAutorestartNote(
-                "Consistent frames required before locking detected bars.",
-                showAutorestartNote
-              )}
+              description="Consistent frames required before locking detected bars."
               value={blackborder.borderFrameCnt}
               min={0}
               max={300}
@@ -656,10 +616,7 @@ export function HyperhdrVisualSettingsEditor({
             <InlineSliderRow
               disabled={disabled}
               label="Unknown Frame Timeout"
-              description={withAutorestartNote(
-                "Frames before resetting an uncertain border state.",
-                showAutorestartNote
-              )}
+              description="Frames before resetting an uncertain border state."
               value={blackborder.unknownFrameCnt}
               min={0}
               max={3000}
@@ -672,10 +629,7 @@ export function HyperhdrVisualSettingsEditor({
             <InlineSliderRow
               disabled={disabled}
               label="Max Inconsistent Frames"
-              description={withAutorestartNote(
-                "Tolerated outlier frames before border detection unlocks.",
-                showAutorestartNote
-              )}
+              description="Tolerated outlier frames before border detection unlocks."
               value={blackborder.maxInconsistentCnt}
               min={0}
               max={100}
@@ -691,10 +645,7 @@ export function HyperhdrVisualSettingsEditor({
             <InlineSliderRow
               disabled={disabled}
               label="Edge Blur Removal (px)"
-              description={withAutorestartNote(
-                "Trims extra edge pixels to remove anti-aliased bleed around black bars.",
-                showAutorestartNote
-              )}
+              description="Trims extra edge pixels to remove anti-aliased bleed around black bars."
               value={blackborder.blurRemoveCnt}
               min={0}
               max={20}

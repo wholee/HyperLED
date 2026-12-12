@@ -7,16 +7,6 @@ import { ChannelAdjustment, DraftState, HyperhdrBackgroundEffectConfig, Hyperhdr
 
 /** Delay before text/numeric draft edits are auto-committed to the backend. */
 export const AUTO_APPLY_DEBOUNCE_MS = 2000;
-export const HYPERHDR_AUTORESTART_NOTE =
-  "Auto-restart of HyperHDR needed for this setting to be applied";
-/** Appends the HyperHDR auto-restart hint to a setting description when applicable. */
-export const withAutorestartNote = (base: string, showNote: boolean): string =>
-  showNote ? `${base} ${HYPERHDR_AUTORESTART_NOTE}` : base;
-
-export const HYPERHDR_BUILD_OPTIONS = [
-  { data: "custom", label: "Integrated (Recommended)" },
-  { data: "normal", label: "Standard (Upstream)" },
-];
 
 /** Default HyperHDR channel calibration matching upstream HyperHDR defaults. */
 export const DEFAULT_CHANNEL: ChannelAdjustment = {
@@ -216,13 +206,15 @@ export const INITIAL_DRAFT: DraftState = {
   customFps: "",
   width: "128",
   height: "72",
+  perProfileCaptureResolution: false,
   excludeSteamOverlay: true,
   desktopModeCapture: true,
-  hyperhdrBuild: "custom",
   autostartHyperhdr: false,
   autostartBridge: false,
   disableWhenUndocked: false,
   alwaysSendBridgeData: false,
+  showHdrOption: false,
+  autoHdr: true,
   debugLogging: false,
   autoCheckUpdates: true,
   notifyUpdates: true,

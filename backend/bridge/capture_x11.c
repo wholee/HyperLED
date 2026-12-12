@@ -5,9 +5,12 @@
 #define _GNU_SOURCE
 #include "bridge.h"
 
+#if HYPERLED_ENABLE_X11
+
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <poll.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -387,6 +390,7 @@ static void downscale_ximage_to_rgb24(XImage *img, uint8_t *dst, int32_t out_w, 
 }
 
 void x11_update_timer_interval(struct bridge_ctx *ctx) {
+#if HYPERLED_ENABLE_PIPEWIRE
     if (!ctx || !ctx->x11_timer || !ctx->loop)
         return;
     struct pw_loop *pw_loop = pw_main_loop_get_loop(ctx->loop);
@@ -401,25 +405,17 @@ void x11_update_timer_interval(struct bridge_ctx *ctx) {
         .tv_nsec = (long)(ns % 1000000000ULL),
     };
     pw_loop_update_timer(pw_loop, ctx->x11_timer, &ts, &ts, false);
+#else
+    (void)ctx;
+#endif
 }
 
-/*
- * Periodic PipeWire timer callback driving X11 root-window capture at ctx->fps.
- * Polls the X11 socket for HUP/ERR before entering Xlib, wraps all X11 calls
- * in sigsetjmp() for disconnect recovery, and dynamically resizes the MIT-SHM
- * buffer if the desktop resolution changes.
- */
-void on_x11_frame_timer(void *data, uint64_t expirations) {
-    (void)expirations;
-    struct bridge_ctx *ctx = data;
-    if (!running || !ctx->x11.dpy || ctx->x11.io_broken) {
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
-        return;
-    }
+int x11_grab_and_send_tick(struct bridge_ctx *ctx) {
+    if (!running || !ctx->x11.dpy || ctx->x11.io_broken)
+        return -1;
 
     if (ctx->paused)
-        return;
+        return 0;
 
     struct pollfd xpfd = {
         .fd = ConnectionNumber(ctx->x11.dpy),
@@ -428,15 +424,13 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
     if (poll(&xpfd, 1, 0) > 0 && (xpfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
         log_msg("X11", "X11 display connection closed");
         ctx->x11.io_broken = 1;
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
-        return;
+        return -1;
     }
 
     uint64_t now = now_monotonic_ns();
     ensure_flatbuf_connected(ctx, now);
     if (ctx->sock < 0)
-        return;
+        return 0;
 
     ctx->stat_rx++;
 
@@ -444,9 +438,7 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
         x11_io_jmp_active = 0;
         ctx->x11.io_broken = 1;
         log_msg("X11", "X11 server disconnected during capture");
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
-        return;
+        return -1;
     }
 
     x11_io_jmp_active = 1;
@@ -463,7 +455,7 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
         x11_io_jmp_active = 0;
         ctx->stat_fail++;
         maybe_log_stats(ctx, now);
-        return;
+        return 0;
     }
 
     if (wa.width != ctx->x11.width || wa.height != ctx->x11.height) {
@@ -503,23 +495,295 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
         if (should_log_err(ctx, now))
             log_msg("X11", "Failed to grab X11 root window image (%dx%d)", wa.width, wa.height);
         maybe_log_stats(ctx, now);
-        return;
+        return 0;
     }
 
     downscale_ximage_to_rgb24(img, ctx->packet + 88, ctx->out_w, ctx->out_h);
     if (free_img)
         XDestroyImage(img);
     x11_io_jmp_active = 0;
+    ctx->render_path = RENDER_PATH_CPU;
 
-    ctx->has_valid_frame = 1;
-    ctx->last_frame_ns = now;
-    ctx->stat_ok++;
-    if (check_flatbuf_rx(ctx) < 0 || send_all(ctx->sock, ctx->packet, ctx->packet_size) < 0) {
-        drop_flatbuf_sock(ctx);
-        return;
-    }
-    ctx->last_tx_ns = now;
-    ctx->stat_sent++;
-    log_first_tx_frame(ctx);
+    send_captured_frame(ctx, now);
     maybe_log_stats(ctx, now);
+    return 0;
+}
+
+/*
+ * Periodic PipeWire timer callback driving X11 root-window capture at ctx->fps.
+ */
+void on_x11_frame_timer(void *data, uint64_t expirations) {
+    (void)expirations;
+    struct bridge_ctx *ctx = data;
+    if (x11_grab_and_send_tick(ctx) < 0)
+        bridge_request_loop_exit(ctx);
+}
+
+/*
+ * Gamescope XWayland root-window HDR feedback probe (Game Mode).
+ *
+ * When SteamOS Display HDR is enabled on an HDR panel/TV, Gamescope keeps the
+ * physical DRM connector permanently in an HDR10 PQ output container
+ * (DRM HDR_OUTPUT_METADATA eotf=2, GAMESCOPE_HDR_OUTPUT_FEEDBACK=1) even for
+ * the Steam UI and SDR apps/games, while streaming BGRx over PipeWire without
+ * SPA_FORMAT_VIDEO_transferFunction. Probing DRM HDR_OUTPUT_METADATA directly
+ * during Gamescope capture would therefore falsely classify SDR apps (such as
+ * DeckTube or Steam menus) as HDR.
+ *
+ * Like Steam's Performance Overlay (MangoHud), we query Gamescope's control
+ * XWayland server (GAMESCOPE_XWAYLAND_SERVER_ID == 0, typically :0) for:
+ *   - GAMESCOPE_HDR_OUTPUT_FEEDBACK: display HDR output active (1 vs 0)
+ *   - GAMESCOPE_COLOR_APP_WANTS_HDR_FEEDBACK: focused app submitting HDR (1 vs 0)
+ *   - GAMESCOPE_COLOR_APP_HDR_METADATA_FEEDBACK: per-app HDR metadata blob
+ *
+ * Returns 0 when Gamescope's control XWayland root window answered
+ * authoritatively (writing HDR_TRANSFER_PQ or HDR_TRANSFER_SDR to *out_hdr),
+ * or -1 if Gamescope's XWayland display is unavailable.
+ */
+static Display *gs_hdr_dpy = NULL;
+static Window gs_hdr_root = 0;
+static Atom gs_atom_pid = None;
+static Atom gs_atom_srv_id = None;
+static Atom gs_atom_hdr_out = None;
+static Atom gs_atom_app_wants_hdr = None;
+static Atom gs_atom_app_hdr_meta = None;
+
+static int read_x11_cardinal_prop(Display *dpy, Window win, Atom prop, unsigned long *val_out) {
+    if (!dpy || prop == None)
+        return 0;
+    Atom actual_type = None;
+    int actual_fmt = 0;
+    unsigned long nitems = 0, bytes_after = 0;
+    unsigned char *data = NULL;
+    x11_had_error = 0;
+    int rc = XGetWindowProperty(dpy, win, prop, 0, 1, False, AnyPropertyType,
+                                &actual_type, &actual_fmt, &nitems, &bytes_after, &data);
+    int ok = 0;
+    if (rc == Success && !x11_had_error && data) {
+        if (actual_type != None && actual_fmt == 32 && nitems >= 1) {
+            if (val_out)
+                *val_out = *(const unsigned long *)data;
+            ok = 1;
+        }
+        XFree(data);
+    }
+    return ok;
+}
+
+static int x11_prop_has_data(Display *dpy, Window win, Atom prop) {
+    if (!dpy || prop == None)
+        return 0;
+    Atom actual_type = None;
+    int actual_fmt = 0;
+    unsigned long nitems = 0, bytes_after = 0;
+    unsigned char *data = NULL;
+    x11_had_error = 0;
+    int rc = XGetWindowProperty(dpy, win, prop, 0, 1, False, AnyPropertyType,
+                                &actual_type, &actual_fmt, &nitems, &bytes_after, &data);
+    int has = 0;
+    if (rc == Success && !x11_had_error && data) {
+        has = (actual_type != None && nitems > 0) ? 1 : 0;
+        XFree(data);
+    }
+    return has;
+}
+
+void gamescope_x11_close_hdr_probe(void) {
+    if (!gs_hdr_dpy)
+        return;
+    XSetErrorHandler(x11_error_handler);
+    XSetIOErrorHandler(x11_io_error_handler);
+    if (sigsetjmp(x11_io_jmp, 1) == 0) {
+        x11_io_jmp_active = 1;
+        XCloseDisplay(gs_hdr_dpy);
+    }
+    x11_io_jmp_active = 0;
+    gs_hdr_dpy = NULL;
+    gs_hdr_root = 0;
+    gs_atom_pid = None;
+    gs_atom_srv_id = None;
+    gs_atom_hdr_out = None;
+    gs_atom_app_wants_hdr = None;
+    gs_atom_app_hdr_meta = None;
+}
+
+static int gamescope_x11_open_hdr_probe(void) {
+    const char *displays[4];
+    int n_disp = 0;
+    if (unix_socket_listening("/tmp/.X11-unix/X0"))
+        displays[n_disp++] = ":0";
+    if (unix_socket_listening("/tmp/.X11-unix/X1"))
+        displays[n_disp++] = ":1";
+    const char *env_disp = getenv("DISPLAY");
+    if (env_disp && *env_disp)
+        displays[n_disp++] = env_disp;
+
+    if (n_disp == 0)
+        return -1;
+
+    char runtime_xauth[PATH_MAX] = {0};
+    char home_xauth[PATH_MAX] = {0};
+    const char *xauth_list[4];
+    int n_xauth = 0;
+
+    const char *env_xauth = getenv("XAUTHORITY");
+    if (env_xauth && *env_xauth && access(env_xauth, R_OK) == 0)
+        xauth_list[n_xauth++] = env_xauth;
+
+    const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+    if (find_latest_xauth_in_dir(runtime_dir, runtime_xauth, sizeof(runtime_xauth)))
+        xauth_list[n_xauth++] = runtime_xauth;
+
+    const char *home = getenv("HOME");
+    if (home && *home) {
+        int n = snprintf(home_xauth, sizeof(home_xauth), "%s/.Xauthority", home);
+        if (n > 0 && (size_t)n < sizeof(home_xauth) && access(home_xauth, R_OK) == 0)
+            xauth_list[n_xauth++] = home_xauth;
+    }
+    xauth_list[n_xauth++] = NULL;
+
+    for (int d = 0; d < n_disp; d++) {
+        int dup_disp = 0;
+        for (int prev = 0; prev < d; prev++) {
+            if (strcmp(displays[prev], displays[d]) == 0) {
+                dup_disp = 1;
+                break;
+            }
+        }
+        if (dup_disp)
+            continue;
+
+        for (int a = 0; a < n_xauth; a++) {
+            if (xauth_list[a])
+                setenv("XAUTHORITY", xauth_list[a], 1);
+            else
+                unsetenv("XAUTHORITY");
+
+            Display *dpy = XOpenDisplay(displays[d]);
+            if (!dpy)
+                continue;
+
+            Window root = DefaultRootWindow(dpy);
+            Atom pid_atom = XInternAtom(dpy, "GAMESCOPE_PID", False);
+            Atom srv_atom = XInternAtom(dpy, "GAMESCOPE_XWAYLAND_SERVER_ID", False);
+            unsigned long gs_pid = 0, srv_id = 0;
+
+            /* Gamescope publishes per-app HDR feedback atoms on its primary
+             * control XWayland server (GAMESCOPE_XWAYLAND_SERVER_ID == 0). */
+            if (!read_x11_cardinal_prop(dpy, root, pid_atom, &gs_pid) || gs_pid == 0 ||
+                (read_x11_cardinal_prop(dpy, root, srv_atom, &srv_id) && srv_id != 0)) {
+                XCloseDisplay(dpy);
+                continue;
+            }
+
+            gs_hdr_dpy = dpy;
+            gs_hdr_root = root;
+            gs_atom_pid = pid_atom;
+            gs_atom_srv_id = srv_atom;
+            gs_atom_hdr_out = XInternAtom(dpy, "GAMESCOPE_HDR_OUTPUT_FEEDBACK", False);
+            gs_atom_app_wants_hdr =
+                XInternAtom(dpy, "GAMESCOPE_COLOR_APP_WANTS_HDR_FEEDBACK", False);
+            gs_atom_app_hdr_meta =
+                XInternAtom(dpy, "GAMESCOPE_COLOR_APP_HDR_METADATA_FEEDBACK", False);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int gamescope_x11_probe_app_hdr(enum hdr_transfer *out_hdr) {
+    if (!out_hdr)
+        return -1;
+
+    XSetErrorHandler(x11_error_handler);
+    XSetIOErrorHandler(x11_io_error_handler);
+
+    if (sigsetjmp(x11_io_jmp, 1) != 0) {
+        x11_io_jmp_active = 0;
+        gs_hdr_dpy = NULL;
+        gs_hdr_root = 0;
+        return -1;
+    }
+    x11_io_jmp_active = 1;
+
+    if (!gs_hdr_dpy && gamescope_x11_open_hdr_probe() < 0) {
+        x11_io_jmp_active = 0;
+        return -1;
+    }
+
+    unsigned long gs_pid = 0;
+    if (!read_x11_cardinal_prop(gs_hdr_dpy, gs_hdr_root, gs_atom_pid, &gs_pid) || gs_pid == 0) {
+        XCloseDisplay(gs_hdr_dpy);
+        gs_hdr_dpy = NULL;
+        gs_hdr_root = 0;
+        x11_io_jmp_active = 0;
+        return -1;
+    }
+
+    unsigned long hdr_out = 0;
+    if (!read_x11_cardinal_prop(gs_hdr_dpy, gs_hdr_root, gs_atom_hdr_out, &hdr_out)) {
+        x11_io_jmp_active = 0;
+        return -1;
+    }
+    if (hdr_out == 0) {
+        *out_hdr = HDR_TRANSFER_SDR;
+        x11_io_jmp_active = 0;
+        return 0;
+    }
+
+    unsigned long app_wants_hdr = 0;
+    (void)read_x11_cardinal_prop(gs_hdr_dpy, gs_hdr_root, gs_atom_app_wants_hdr, &app_wants_hdr);
+    int has_hdr_meta = x11_prop_has_data(gs_hdr_dpy, gs_hdr_root, gs_atom_app_hdr_meta);
+
+    *out_hdr = (app_wants_hdr != 0 || has_hdr_meta) ? HDR_TRANSFER_PQ : HDR_TRANSFER_SDR;
+    x11_io_jmp_active = 0;
+    return 0;
+}
+
+#else /* !HYPERLED_ENABLE_X11 */
+
+int x11_probe_available(void) {
+    return 0;
+}
+
+void x11_close(struct x11_ctx *x) {
+    (void)x;
+}
+
+int x11_open(struct x11_ctx *x) {
+    (void)x;
+    return -1;
+}
+
+void x11_update_timer_interval(struct bridge_ctx *ctx) {
+    (void)ctx;
+}
+
+int x11_grab_and_send_tick(struct bridge_ctx *ctx) {
+    (void)ctx;
+    return -1;
+}
+
+void on_x11_frame_timer(void *data, uint64_t expirations) {
+    (void)expirations;
+    bridge_request_loop_exit((struct bridge_ctx *)data);
+}
+
+int gamescope_x11_probe_app_hdr(enum hdr_transfer *out_hdr) {
+    (void)out_hdr;
+    return -1;
+}
+
+void gamescope_x11_close_hdr_probe(void) {
+}
+
+#endif /* HYPERLED_ENABLE_X11 */
+
+enum hdr_transfer pipewire_probe_fallback_hdr_transfer(const struct bridge_ctx *ctx) {
+    if (ctx && ctx->active_source == CAPTURE_GAMESCOPE) {
+        enum hdr_transfer gs_hdr = HDR_TRANSFER_SDR;
+        if (gamescope_x11_probe_app_hdr(&gs_hdr) == 0)
+            return gs_hdr;
+    }
+    return kms_probe_any_hdr_transfer();
 }

@@ -294,6 +294,65 @@ export function SegmentButton({
 }
 
 /**
+ * Full-width primary action button (e.g. creating a custom game profile)
+ * with blue-tinted resting styling and a high-contrast white focused state for
+ * gamepad visibility.
+ */
+export function PrimaryActionButton({
+  disabled,
+  onClick,
+  children,
+}: {
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <Focusable
+      style={{ width: "100%", display: "flex" }}
+      onFocusCapture={() => setFocused(true)}
+      onBlurCapture={() => setFocused(false)}
+    >
+      <DialogButton
+        className="hyperled-primary-btn"
+        disabled={disabled}
+        onClick={onClick}
+        style={{
+          flex: 1,
+          width: "100%",
+          minHeight: "40px",
+          height: "auto",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "8px",
+          padding: "10px 14px",
+          fontSize: "13px",
+          lineHeight: 1.25,
+          fontWeight: focused && !disabled ? 700 : 600,
+          borderRadius: "4px",
+          backgroundColor:
+            focused && !disabled ? "#ffffff" : "rgba(26, 159, 255, 0.25)",
+          color: focused && !disabled ? "#0e141b" : "#bfe3ff",
+          border:
+            focused && !disabled
+              ? "2px solid #1a9fff"
+              : "1px solid rgba(26, 159, 255, 0.55)",
+          boxShadow:
+            focused && !disabled ? "0 0 0 2px rgba(26, 159, 255, 0.4)" : "none",
+          opacity: disabled ? 0.6 : 1,
+          transition: "background-color 0.1s ease, color 0.1s ease",
+        }}
+      >
+        {children}
+      </DialogButton>
+    </Focusable>
+  );
+}
+
+/**
  * Full-width destructive action button (e.g. removing a custom game profile)
  * with red-tinted resting styling and a high-contrast white focused state for
  * gamepad visibility.

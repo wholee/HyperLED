@@ -19,6 +19,7 @@ sampling with a 30-second rolling average.
 import asyncio
 import json
 import os
+import pwd
 import signal
 import time
 from collections import deque
@@ -33,7 +34,7 @@ from .constants import (
     BRIDGE_ERROR_LOG_RE,
     CPU_AVG_WINDOW_S,
     CPU_SAMPLE_INTERVAL_S,
-    HYPERHDR_APPIMAGE_FILES,
+    HYPERHDR_APPIMAGE_FILENAME,
     HYPERHDR_ERROR_LOG_RE,
     HYPERHDR_WARN_LOG_RE,
 )
@@ -230,15 +231,23 @@ class ProcessBridgeMixin:
 
                 exe_name = Path(cmdline[0]).name
 
+                has_matching_userdata = (
+                    userdata_str in cmdline
+                    or any(arg.startswith(f"--userdata={userdata_str}") for arg in cmdline[1:])
+                )
+
                 if not self.hyperhdr_proc and (
-                    exe_name in HYPERHDR_APPIMAGE_FILES.values()
-                    or (exe_name == "hyperhdr" and "/tmp/.mount_" in cmdline[0])
-                ):
-                    has_matching_userdata = (
-                        userdata_str in cmdline
-                        or any(arg.startswith(f"--userdata={userdata_str}") for arg in cmdline[1:])
+                    exe_name == HYPERHDR_APPIMAGE_FILENAME
+                    or (
+                        exe_name == "hyperhdr"
+                        and (
+                            "/tmp/.mount_" in cmdline[0]
+                            or "/tmp/appimage_extracted_" in cmdline[0]
+                            or has_matching_userdata
+                        )
                     )
-                    if has_matching_userdata or exe_name in HYPERHDR_APPIMAGE_FILES.values():
+                ):
+                    if has_matching_userdata or exe_name == HYPERHDR_APPIMAGE_FILENAME:
                         decky.logger.info(
                             f"[HyperLED] Attached to existing process PID {proc.pid}"
                         )
@@ -318,7 +327,6 @@ class ProcessBridgeMixin:
         if isinstance(profile_data, dict):
             led_enabled = profile_data.get("enabled", True) is not False
             color_cfg, sm_cfg, bb_cfg, bg_cfg = self._merge_sections(profile_data)
-            hdr_val = self._effective_hdr(profile_data.get("hdr", False))
             fg_for_db = master_fg if led_enabled else {**master_fg, "enable": False}
             if led_enabled:
                 self._apply_sections_to_hyperhdr_db(
@@ -327,7 +335,7 @@ class ProcessBridgeMixin:
                     bb_cfg,
                     bg_cfg,
                     fg_for_db,
-                    hdr_val,
+                    False,
                     False,
                     False,
                 )
@@ -508,8 +516,7 @@ class ProcessBridgeMixin:
         if await self.status_running():
             return "HyperHDR already running"
 
-        build = self._get_hyperhdr_build()
-        appimage = self._get_hyperhdr_appimage(build)
+        appimage = self._get_hyperhdr_appimage()
         if not appimage.exists():
             raise FileNotFoundError(f"HyperHDR AppImage not found at {appimage}")
         try:
@@ -523,10 +530,11 @@ class ProcessBridgeMixin:
         )
         await self._resolve_stale_socket()
 
+        uid, gid, username, extra_groups = self._resolve_user_identity()
         env = {
             "HOME": str(self.user_home),
-            "USER": str(getattr(decky, "DECKY_USER", "") or "deck"),
-            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
+            "USER": str(getattr(decky, "DECKY_USER", "") or username or "deck"),
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
             "LANG": "en_US.UTF-8",
         }
 
@@ -548,11 +556,9 @@ class ProcessBridgeMixin:
                 # wrapper and its FUSE-mounted hyperhdr child together.
                 "start_new_session": True,
             }
-            if os.geteuid() == 0:
+            if os.geteuid() == 0 and (uid != 0 or gid != 0):
                 # Drop privileges to the desktop user owning user_home and
                 # ensure the HyperHDR userdata directory is writable by them.
-                st = os.stat(self.user_home)
-                uid, gid = st.st_uid, st.st_gid
                 try:
                     os.chown(self.hyperhdr_dir, uid, gid)
                     for root_dir, dirs, files in os.walk(self.hyperhdr_dir):
@@ -564,26 +570,44 @@ class ProcessBridgeMixin:
                     decky.logger.debug(f"[HyperLED] chown hyperhdr_dir skipped: {e}")
                 popen_kwargs["user"] = uid
                 popen_kwargs["group"] = gid
+                if extra_groups is not None:
+                    popen_kwargs["extra_groups"] = extra_groups
 
-            proc = await asyncio.create_subprocess_exec(*cmd, **popen_kwargs)
+            async def _spawn_and_check(launch_kwargs: dict):
+                p = await asyncio.create_subprocess_exec(*cmd, **launch_kwargs)
+                await self._finish_task(self.hyperhdr_log_task)
+                await self._finish_task(self.hyperhdr_watch_task)
 
-            await self._finish_task(self.hyperhdr_log_task)
-            await self._finish_task(self.hyperhdr_watch_task)
-
-            self._hyperhdr_stopping = False
-            self._last_applied_fg = None
-            self.hyperhdr_proc = proc
-            self.hyperhdr_log_task = asyncio.create_task(
-                self._forward_process_logs(proc.stdout, "HyperHDR-Daemon")
-            )
-            self.hyperhdr_watch_task = asyncio.create_task(
-                self._watch_process_exit(
-                    proc, "hyperhdr_proc", "_hyperhdr_stopping", "HyperHDR"
+                self._hyperhdr_stopping = False
+                self._last_applied_fg = None
+                self.hyperhdr_proc = p
+                self.hyperhdr_log_task = asyncio.create_task(
+                    self._forward_process_logs(p.stdout, "HyperHDR-Daemon")
                 )
-            )
+                self.hyperhdr_watch_task = asyncio.create_task(
+                    self._watch_process_exit(
+                        p, "hyperhdr_proc", "_hyperhdr_stopping", "HyperHDR"
+                    )
+                )
 
-            # Briefly wait to catch immediate exec/FUSE/AppImage startup failures.
-            await asyncio.sleep(0.2)
+                # Briefly wait to catch immediate exec/FUSE/AppImage startup failures.
+                await asyncio.sleep(0.4)
+                return p
+
+            proc = await _spawn_and_check(popen_kwargs)
+            if proc.returncode is not None and str(appimage).endswith(".AppImage"):
+                decky.logger.warning(
+                    f"[HyperLED] {appimage.name} exited immediately (rc={proc.returncode}); "
+                    "retrying with APPIMAGE_EXTRACT_AND_RUN=1 (FUSE fallback)"
+                )
+                await self._finish_task(self.hyperhdr_log_task)
+                await self._finish_task(self.hyperhdr_watch_task)
+                self.hyperhdr_proc = None
+                fallback_env = dict(env)
+                fallback_env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+                fallback_kwargs = dict(popen_kwargs, env=fallback_env)
+                proc = await _spawn_and_check(fallback_kwargs)
+
             if proc.returncode is not None:
                 await self._finish_task(self.hyperhdr_log_task)
                 await self._finish_task(self.hyperhdr_watch_task)
@@ -598,7 +622,7 @@ class ProcessBridgeMixin:
             self._memory_db_state = boot_mem_state
 
             decky.logger.info(
-                f"[HyperLED] Started HyperHDR ({build}, {appimage.name}) PID {proc.pid}"
+                f"[HyperLED] Started HyperHDR ({appimage.name}) PID {proc.pid}"
             )
             await self._emit_status_update()
             return "HyperHDR started"
@@ -831,9 +855,23 @@ class ProcessBridgeMixin:
             pass
 
     async def get_cpu_usage(self) -> dict:
-        """Frontend RPC: return current and 30 s average CPU% for HyperHDR and bridge."""
+        """Frontend RPC: return live HDR/SDR signal state plus current and 30 s average CPU% for HyperHDR and bridge."""
         hyperhdr_alive = self._is_proc_alive(self.hyperhdr_proc)
         bridge_alive = self._is_proc_alive(self.pipe_proc)
+        bridge_st = await self._query_bridge_status() if bridge_alive else None
+        source = str(bridge_st.get("source") or "") if bridge_st is not None else ""
+        has_signal = bool(bridge_alive and bridge_st is not None and source and source != "none")
+        signal: str | None = (
+            ("HDR" if bool(bridge_st.get("hdr", False)) else "SDR")
+            if has_signal and bridge_st is not None
+            else None
+        )
+        bridge_paused = (
+            bool(bridge_st.get("paused", not self.pipe_active))
+            if bridge_st is not None
+            else bool(bridge_alive and not self.pipe_active)
+        )
+
         with self._cpu_lock:
             h_tracker = self._cpu_trackers["hyperhdr"]
             b_tracker = self._cpu_trackers["bridge"]
@@ -843,6 +881,7 @@ class ProcessBridgeMixin:
                 self._reset_cpu_tracker(b_tracker)
 
             return {
+                "signal": signal,
                 "hyperhdr": {
                     "running": hyperhdr_alive,
                     "paused": False,
@@ -852,7 +891,7 @@ class ProcessBridgeMixin:
                 },
                 "bridge": {
                     "running": bridge_alive,
-                    "paused": bool(bridge_alive and not self.pipe_active),
+                    "paused": bridge_paused,
                     "current": b_tracker["current_pct"] if bridge_alive else None,
                     "avg_30s": b_tracker["avg_30s_pct"] if bridge_alive else None,
                     "window_s": b_tracker["window_s"] if bridge_alive else 0.0,
@@ -931,6 +970,12 @@ class ProcessBridgeMixin:
         # Decky plugin always uses silent Desktop Mode capture (KMS/X11) and never prompts via portal
         cfg_args.append("-N")
 
+        kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()
+        if kms_monitor and kms_monitor.lower() not in ("auto", "next"):
+            cfg_args.extend(["-m", kms_monitor])
+
+        cfg_args.extend(["-H", self._desired_bridge_hdr_mode()])
+
         if self.config.get("connection_type") == "socket":
             cfg_args.extend(["-u", str(self.config["socket_path"])])
         else:
@@ -970,32 +1015,70 @@ class ProcessBridgeMixin:
                 self._active_bridge_args = list(cfg_args)
                 decky.logger.info("[HyperLED] Bridge reconfigured successfully")
 
-    def _get_bridge_popen_kwargs(self):
-        """Build subprocess kwargs for ``hyperled-bridge`` with Wayland/DBus env and dropped UID/GID.
+    def _resolve_user_identity(self) -> tuple[int, int, str, list[int] | None]:
+        """Resolve ``(uid, gid, username, extra_groups)`` for the desktop user owning ``user_home``.
 
-        Probes ``/run/user/<uid>`` for ``gamescope-0`` (Game Mode) first, then
-        ``wayland-0`` (Desktop Mode) to populate ``WAYLAND_DISPLAY``. Dropping
-        root privileges to the Steam Deck user lets the bridge connect to the
-        user's compositor sockets while relying on ``cap_sys_admin+ep`` for
-        silent KMS capture.
+        Preserving supplementary groups (such as ``dialout``/``uucp`` for USB
+        serial LED controllers and ``render``/``video`` for DRM nodes) is
+        essential when dropping privileges from ``root`` on non-SteamOS Linux
+        distributions (e.g. Bazzite, CachyOS, Arch, Fedora, Ubuntu).
         """
         st = os.stat(self.user_home)
         uid, gid = st.st_uid, st.st_gid
+        username = ""
+        extra_groups: list[int] | None = None
+        try:
+            pw_entry = pwd.getpwuid(uid)
+            username = pw_entry.pw_name
+            if hasattr(os, "getgrouplist"):
+                extra_groups = os.getgrouplist(username, gid)
+        except (KeyError, OSError):
+            pass
+        return uid, gid, username, extra_groups
+
+    def _resolve_runtime_dir(self, uid: int) -> Path | None:
+        """Return a valid existing ``XDG_RUNTIME_DIR`` for ``uid``, or ``None`` if absent.
+
+        Avoids setting ``XDG_RUNTIME_DIR=/run/user/<uid>`` when that directory
+        does not exist (e.g. non-systemd or root-only systems), ensuring both
+        Python and ``hyperled-bridge`` consistently fall back to ``/tmp``.
+        """
         user_runtime = Path(f"/run/user/{uid}")
+        if user_runtime.is_dir():
+            return user_runtime
+        env_runtime = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+        if env_runtime:
+            candidate = Path(env_runtime)
+            if candidate.is_dir():
+                return candidate
+        return None
+
+    def _get_bridge_popen_kwargs(self):
+        """Build subprocess kwargs for ``hyperled-bridge`` with Wayland/DBus env and dropped UID/GID.
+
+        Probes ``/run/user/<uid>`` (when present) for ``gamescope-0`` (Game Mode)
+        first, then ``wayland-0`` (Desktop Mode) to populate ``WAYLAND_DISPLAY``.
+        Dropping root privileges to the desktop user lets the bridge connect to
+        the user's compositor sockets while relying on ``cap_sys_admin+ep`` for
+        silent KMS capture.
+        """
+        uid, gid, username, extra_groups = self._resolve_user_identity()
+        runtime_dir = self._resolve_runtime_dir(uid)
 
         env = {
             "HOME": str(self.user_home),
-            "USER": str(getattr(decky, "DECKY_USER", "") or "deck"),
-            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
+            "USER": str(getattr(decky, "DECKY_USER", "") or username or "deck"),
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
             "LANG": "en_US.UTF-8",
-            "XDG_RUNTIME_DIR": str(user_runtime),
-            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={user_runtime}/bus",
         }
-
-        for sock_name in ("gamescope-0", "wayland-0"):
-            if (user_runtime / sock_name).exists():
-                env["WAYLAND_DISPLAY"] = sock_name
-                break
+        if runtime_dir is not None:
+            env["XDG_RUNTIME_DIR"] = str(runtime_dir)
+            if (runtime_dir / "bus").exists():
+                env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={runtime_dir}/bus"
+            for sock_name in ("gamescope-0", "wayland-0"):
+                if (runtime_dir / sock_name).exists():
+                    env["WAYLAND_DISPLAY"] = sock_name
+                    break
 
         popen_kwargs = {
             "cwd": str(self.user_home),
@@ -1005,18 +1088,20 @@ class ProcessBridgeMixin:
             "start_new_session": True,
         }
 
-        if os.geteuid() == 0:
+        if os.geteuid() == 0 and (uid != 0 or gid != 0):
             popen_kwargs["user"] = uid
             popen_kwargs["group"] = gid
+            if extra_groups is not None:
+                popen_kwargs["extra_groups"] = extra_groups
 
         return popen_kwargs
 
     def _get_bridge_ctl_socket_path(self) -> Path:
         """Return the bridge Unix control socket path (``$XDG_RUNTIME_DIR`` or ``/tmp`` fallback)."""
         st = os.stat(self.user_home)
-        user_runtime = Path(f"/run/user/{st.st_uid}")
-        if user_runtime.is_dir():
-            return user_runtime / "hyperled-bridge.sock"
+        runtime_dir = self._resolve_runtime_dir(st.st_uid)
+        if runtime_dir is not None:
+            return runtime_dir / "hyperled-bridge.sock"
         return Path("/tmp/hyperled-bridge.sock")
 
     def _build_bridge_resume_cmd(self) -> str:
@@ -1046,7 +1131,104 @@ class ProcessBridgeMixin:
             )
             else 0
         )
-        return f"RESUME {host} {port} {w} {h} {fps} {unix_arg} {startup_ms} {runtime_ms} {appid} {desktop_cap} 0"
+        kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()
+        if not kms_monitor or kms_monitor.lower() == "next" or any(ch.isspace() for ch in kms_monitor):
+            kms_monitor = "auto"
+        hdr_mode = self._desired_bridge_hdr_mode()
+        return (
+            f"RESUME {host} {port} {w} {h} {fps} {unix_arg} "
+            f"{startup_ms} {runtime_ms} {appid} {desktop_cap} 0 {kms_monitor} {hdr_mode}"
+        )
+
+    def _can_hyperhdr_live_lut_hdr(self) -> bool:
+        """Return True if the targeted HyperHDR instance supports live 3D LUT HDR toggling.
+
+        The bundled HyperHDR build includes ``0002-flatbuffers-live-hdr-toggle.patch``
+        and ``lut_lin_tables.3d.zst`` so ``videomodehdr`` activates LUT tone-mapping
+        immediately at any time. Remote HyperHDR instances can toggle
+        ``videomodehdr`` live only if they booted with ``hdrToneMapping=true``.
+        """
+        if self._is_local_host(self.config.get("host", "127.0.0.1")):
+            return True
+        if isinstance(self._memory_db_state, dict) and bool(
+            self._memory_db_state.get("boot_hdr_tone_mapping", False)
+        ):
+            return True
+        return False
+
+    def _desired_bridge_hdr_mode(self, wants_hdr: bool | None = None) -> str:
+        """Return the ``hyperled-bridge`` HDR policy (``passthrough``, ``auto``, or ``off``).
+
+        When HyperHDR's own 3D LUT can be toggled live, the bridge stays in
+        ``passthrough`` mode (reporting ``hdr=0|1`` to the plugin while leaving
+        pixels untouched so tone-mapping is never applied twice). When targeting
+        an unpatched or remote server without live LUT activation, tone-mapping
+        is delegated directly to ``hyperled-bridge``'s GLES2 shader.
+        """
+        if self._can_hyperhdr_live_lut_hdr():
+            return "passthrough"
+        effective_wants_hdr = (
+            bool(wants_hdr)
+            if wants_hdr is not None
+            else self._desired_active_hdr_tonemapping()
+        )
+        return "auto" if effective_wants_hdr else "off"
+
+    async def set_bridge_hdr_mode(self, mode: str) -> dict:
+        """Frontend/IPC RPC: set ``hyperled-bridge`` HDR mode (``passthrough``, ``auto``, ``on``, ``off``)."""
+        clean = str(mode or "").strip().lower()
+        if clean not in ("passthrough", "auto", "on", "off"):
+            raise ValueError("HDR mode must be one of: passthrough, auto, on, off")
+        reply = await self._send_bridge_ctl_socket(f"HDR {clean}", timeout=2.0)
+        ok = bool(reply and reply.startswith("OK"))
+        hdr_active = self._bridge_hdr_detected
+        active_mode = clean
+        if ok and reply:
+            for part in reply[2:].strip().split():
+                if part.startswith("hdr="):
+                    hdr_active = part.split("=", 1)[1].strip() == "1"
+                elif part.startswith("hdr_mode="):
+                    active_mode = part.split("=", 1)[1].strip() or clean
+        await self._emit_status_update(force=True)
+        return {"ok": ok, "hdr": hdr_active, "hdr_mode": active_mode, "reply": reply or ""}
+
+    async def set_bridge_verbose(self, enabled: bool) -> dict:
+        """Frontend/IPC RPC: toggle live verbose logging on ``hyperled-bridge`` without restarting it."""
+        flag = 1 if bool(enabled) else 0
+        reply = await self._send_bridge_ctl_socket(f"VERBOSE {flag}", timeout=2.0)
+        ok = bool(reply and reply.startswith("OK"))
+        return {"ok": ok, "verbose": bool(flag), "reply": reply or ""}
+
+    async def get_kms_monitors(self) -> list[str]:
+        """Frontend RPC: list active DRM/KMS monitor connectors reported by ``hyperled-bridge``."""
+        reply = await self._send_bridge_ctl_socket("MONITORS", timeout=2.0)
+        if reply and reply.startswith("OK"):
+            raw = reply[2:].strip()
+            if raw:
+                return [m.strip() for m in raw.split(",") if m.strip()]
+        return []
+
+    async def set_kms_monitor(self, monitor: str) -> dict:
+        """Frontend RPC: switch the active KMS monitor (``auto``, ``external``, ``internal``, ``next``, or connector)."""
+        target = str(monitor or "auto").strip()[:64] or "auto"
+        if any(ch.isspace() for ch in target):
+            raise ValueError("Monitor policy must not contain whitespace")
+        reply = await self._send_bridge_ctl_socket(f"MONITOR {target}", timeout=2.0)
+        active = target
+        switched = False
+        if reply and reply.startswith("OK"):
+            switched = True
+            for part in reply[2:].strip().split():
+                if part.startswith("monitor="):
+                    active = part.split("=", 1)[1].strip() or target
+        if target.lower() != "next":
+            self.config["kms_monitor"] = target
+            self._save_config()
+        elif switched and active and active.lower() != "next":
+            self.config["kms_monitor"] = active
+            self._save_config()
+        await self._emit_status_update(force=True)
+        return {"ok": switched, "monitor": active, "reply": reply or ""}
 
     async def _send_bridge_ctl_socket(self, cmd_str: str, timeout: float = 5.0) -> str | None:
         """Send a single newline-delimited command to ``hyperled-bridge.sock`` and return its reply."""
@@ -1112,6 +1294,14 @@ class ProcessBridgeMixin:
                 "paused": False,
                 "target": self._get_configured_bridge_target(),
                 "source": "",
+                "monitor": "",
+                "res": "",
+                "fps": int(self.config.get("fps", 30)),
+                "sent_fps": 0.0,
+                "path": "none",
+                "hdr": False,
+                "hdr_mode": "",
+                "verbose": False,
             }
             for token in line.split()[1:]:
                 if "=" not in token:
@@ -1125,61 +1315,133 @@ class ProcessBridgeMixin:
                     result["target"] = v
                 elif k == "source":
                     result["source"] = v
+                elif k == "monitor":
+                    result["monitor"] = "" if v == "-" else v
+                elif k == "res":
+                    result["res"] = v
+                elif k == "fps":
+                    try:
+                        result["fps"] = int(v)
+                    except ValueError:
+                        pass
+                elif k == "sent_fps":
+                    try:
+                        result["sent_fps"] = float(v)
+                    except ValueError:
+                        pass
+                elif k == "path":
+                    result["path"] = v
+                elif k == "hdr":
+                    result["hdr"] = v == "1"
+                elif k == "hdr_mode":
+                    result["hdr_mode"] = v
+                elif k == "verbose":
+                    result["verbose"] = v == "1"
             return result
         except Exception:
             return None
 
     async def get_bridge_status(self) -> dict:
-        """Frontend RPC: return bridge running/connected/paused state and active target."""
+        """Frontend RPC: return bridge running/connected/paused state, active target, source, monitor, telemetry, and HDR state."""
         running = await self.status_pipe()
         target = self._get_configured_bridge_target()
-        if not running:
+        w, h = self._get_effective_capture_resolution()
+        default_res = f"{w}x{h}"
+        default_fps = int(self.config.get("fps", 30))
+        if not self._bridge_process_alive():
             return {
                 "running": False,
                 "connected": False,
                 "paused": False,
                 "target": target,
+                "source": "",
+                "monitor": "",
+                "res": default_res,
+                "fps": default_fps,
+                "sent_fps": 0.0,
+                "path": "none",
+                "hdr": False,
+                "hdr_mode": "",
+                "verbose": False,
             }
         st = await self._query_bridge_status()
         if st is None:
             return {
-                "running": True,
+                "running": bool(running),
                 "connected": False,
-                "paused": False,
+                "paused": not bool(running),
                 "target": target,
+                "source": "",
+                "monitor": "",
+                "res": default_res,
+                "fps": default_fps,
+                "sent_fps": 0.0,
+                "path": "none",
+                "hdr": False,
+                "hdr_mode": "",
+                "verbose": False,
             }
         return {
-            "running": True,
+            "running": bool(running),
             "connected": bool(st.get("connected", False)),
-            "paused": bool(st.get("paused", False)),
+            "paused": bool(st.get("paused", not running)),
             "target": str(st.get("target") or target),
+            "source": str(st.get("source") or ""),
+            "monitor": str(st.get("monitor") or ""),
+            "res": str(st.get("res") or default_res),
+            "fps": int(st.get("fps", default_fps)),
+            "sent_fps": float(st.get("sent_fps", 0.0)),
+            "path": str(st.get("path") or "none"),
+            "hdr": bool(st.get("hdr", False)),
+            "hdr_mode": str(st.get("hdr_mode") or ""),
+            "verbose": bool(st.get("verbose", False)),
         }
 
     async def _monitor_bridge_connectivity(self):
-        """Watchdog that auto-pauses the bridge if HyperHDR is unreachable for 3 minutes.
+        """Watchdog that syncs live HDR transitions and auto-pauses after 3 min unreachable.
 
-        Polls ``STATUS`` every 5 s. Ignores paused state and ``source=none``
-        (no active display/capture source yet). Uses ``asyncio.create_task`` to
-        schedule ``stop_pipe()`` so this watchdog can exit cleanly without
-        deadlocking if teardown awaits it.
+        Polls ``STATUS`` every 2 s. Tracks ``hdr=0|1`` transitions reported by
+        ``hyperled-bridge`` (from PipeWire colorTransfer or DRM
+        ``HDR_OUTPUT_METADATA``) to toggle HyperHDR's live HDR LUT (or bridge
+        shader fallback) automatically when ``auto_hdr`` is enabled.
         """
         self._bridge_disconnected_since = None
         last_connected: bool | None = None
         first_poll = True
         try:
             while not self._shutting_down and self.pipe_active and self._bridge_process_alive():
-                await asyncio.sleep(1.0 if first_poll else 5.0)
+                await asyncio.sleep(1.0 if first_poll else 2.0)
                 first_poll = False
                 if self._shutting_down or not self.pipe_active or not self._bridge_process_alive():
                     break
                 st = await self._query_bridge_status()
                 if st is None or st.get("paused") or st.get("source") == "none":
                     self._bridge_disconnected_since = None
+                    if self._bridge_hdr_detected:
+                        self._bridge_hdr_detected = False
+                        try:
+                            await self._sync_hdr_from_bridge_signal(False)
+                        except Exception as e:
+                            decky.logger.debug(f"[HyperLED] HDR reset on idle skipped: {e}")
                     continue
+
+                hdr_now = bool(st.get("hdr", False))
+                hdr_changed = hdr_now != self._bridge_hdr_detected
+                if hdr_changed:
+                    self._bridge_hdr_detected = hdr_now
+                    decky.logger.info(
+                        f"[HyperLED] Bridge HDR signal changed -> {'HDR' if hdr_now else 'SDR'} "
+                        f"(source={st.get('source')}, hdr_mode={st.get('hdr_mode')})"
+                    )
+                    try:
+                        await self._sync_hdr_from_bridge_signal(hdr_now)
+                    except Exception as e:
+                        decky.logger.warning(f"[HyperLED] Auto-HDR sync failed: {e}")
+
                 connected = bool(st.get("connected"))
-                if last_connected is None or connected != last_connected:
+                if last_connected is None or connected != last_connected or hdr_changed:
                     last_connected = connected
-                    await self._emit_status_update()
+                    await self._emit_status_update(force=hdr_changed)
                 if connected:
                     self._bridge_disconnected_since = None
                     continue
@@ -1287,6 +1549,10 @@ class ProcessBridgeMixin:
             decky.logger.error(f"[HyperLED] Failed to start bridge: {e}")
             raise
 
+    async def pause_pipe(self, apply_bg_effect: bool = True):
+        """Frontend RPC alias for :meth:`stop_pipe` (pauses capture and activates background effect)."""
+        return await self.stop_pipe(apply_bg_effect=apply_bg_effect)
+
     async def stop_pipe(self, apply_bg_effect: bool = True):
         """Frontend RPC: pause ``hyperled-bridge`` (or quit it if ``PAUSE`` fails)."""
         self._ensure_locks()
@@ -1369,6 +1635,7 @@ class ProcessBridgeMixin:
 
             self.pipe_proc = None
             self.pipe_active = False
+            self._bridge_hdr_detected = False
             self._active_bridge_args = None
 
             await self._finish_task(self.bridge_log_task)

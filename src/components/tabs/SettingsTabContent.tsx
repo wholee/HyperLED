@@ -3,44 +3,41 @@
  *
  * Manages plugin-wide configuration that is not scoped to a single game profile:
  * - **Capture Preferences**: Steam overlay exclusion, root-only Desktop Mode
- *   capture, optional Always Send Bridge Data, and global Capture Resolution
- *   (hidden here when per-profile capture resolution is enabled).
- * - **HyperHDR Build**: Switches between the integrated custom HyperHDR build
- *   (live settings updates) and the upstream normal build.
+ *   capture, Always Send Bridge Data, and global Capture Resolution (hidden
+ *   here when per-profile capture resolution is enabled).
  * - **Startup Effect**: Global HyperHDR foreground boot animation, saved with
  *   its own 2-second debounce and unmount flush.
  * - **Logging & Updates**: Debug logging toggle and GitHub release updater with
  *   multi-fallback Decky Loader restart confirmation.
  */
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
-import { ConfirmModal, DialogButton, Field, PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
+import { ConfirmModal, DialogButton, Field, Navigation, PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
 import { toaster } from "@decky/api";
-import { FaCheckCircle, FaDownload, FaExclamationCircle, FaSyncAlt } from "react-icons/fa";
+import { FaCheckCircle, FaDownload, FaExclamationCircle, FaExternalLinkAlt, FaSyncAlt } from "react-icons/fa";
 import { applyUpdate, checkForUpdates, formatLastChecked, getDesktopCaptureInfo, getStartupEffect, getUpdateStatus, restartDecky, saveStartupEffect } from "../../api";
 import { setStatusBanner } from "../StatusBanner";
-import { HyperledDropdown } from "../common/Controls";
 import { CaptureResolutionField } from "../editor/CaptureControls";
 import { EffectConfigSection } from "../editor/EffectConfigSection";
-import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG, HYPERHDR_BUILD_OPTIONS } from "../../constants";
+import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG } from "../../constants";
 import { useAvailableEffects, usePluginConfigDraft } from "../../hooks/usePluginState";
-import { ApplyUpdateResult, EffectValue, HyperhdrBuild, HyperhdrForegroundEffectConfig, UpdateStatus } from "../../types";
+import { ApplyUpdateResult, EffectValue, HyperhdrForegroundEffectConfig, HyperhdrWebUiInfo, UpdateStatus } from "../../types";
 import { getErrorMessage, normalizeForegroundEffectConfig } from "../../utils/normalize";
 
 /**
- * Tab content for global plugin preferences, HyperHDR build selection, startup
- * effect configuration, and in-place GitHub updates.
+ * Tab content for global plugin preferences, HDR signaling/options, startup
+ * effect configuration, Web UI shortcut, and updates.
  */
 export function SettingsTabContent({
   onCloseModal,
-  perProfileCaptureResolution,
-  showAlwaysSendBridgeData,
-  onHyperhdrBuildChange,
+  webUiInfo,
+  onPerProfileCaptureResolutionChange,
+  onShowHdrOptionChange,
   getModalWindow,
 }: {
   onCloseModal?: () => void;
-  perProfileCaptureResolution: boolean;
-  showAlwaysSendBridgeData: boolean;
-  onHyperhdrBuildChange?: (build: HyperhdrBuild) => void;
+  webUiInfo: HyperhdrWebUiInfo | null;
+  onPerProfileCaptureResolutionChange?: (enabled: boolean) => void;
+  onShowHdrOptionChange?: (enabled: boolean) => void;
   getModalWindow?: () => Window | undefined;
 }) {
   const { draft, draftRef, updateDraft, commitDraft } = usePluginConfigDraft();
@@ -369,6 +366,24 @@ export function SettingsTabContent({
     }
   };
 
+  const hyperhdrWebUiUrl = `http://127.0.0.1:${webUiInfo?.http_port ?? 8090}`;
+
+  const handleOpenHyperhdrWebUi = () => {
+    onCloseModal?.();
+    try {
+      Navigation.CloseSideMenus();
+    } catch {
+      // Ignore if side menus are already closed
+    }
+    setTimeout(() => {
+      try {
+        Navigation.NavigateToExternalWeb(hyperhdrWebUiUrl);
+      } catch {
+        window.open(hyperhdrWebUiUrl, "_blank");
+      }
+    }, 50);
+  };
+
   const actionBtnStyle: CSSProperties = {
     minWidth: "168px",
     width: "auto",
@@ -383,8 +398,35 @@ export function SettingsTabContent({
     gap: "6px",
   };
 
+  const hyperhdrAccessText = webUiInfo
+    ? webUiInfo.http_port === webUiInfo.https_port
+      ? `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port}`
+      : `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port} and https://${webUiInfo.ip}:${webUiInfo.https_port}`
+    : null;
+
   return (
     <div style={{ paddingTop: "2px" }}>
+      <PanelSection>
+        <PanelSectionRow>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "4px",
+              fontSize: "12px",
+              opacity: 0.85,
+              lineHeight: 1.45,
+              overflowWrap: "break-word",
+            }}
+          >
+            <div>
+              HyperHDR settings save and apply automatically 2 seconds after any change.
+            </div>
+            {hyperhdrAccessText && <div>{hyperhdrAccessText}</div>}
+          </div>
+        </PanelSectionRow>
+      </PanelSection>
+
       <PanelSection title="Capture Preferences">
         <PanelSectionRow>
           <div className="hyperled-transparent-field" style={{ width: "100%" }}>
@@ -410,20 +452,32 @@ export function SettingsTabContent({
           </PanelSectionRow>
         )}
 
-        {showAlwaysSendBridgeData && (
-          <PanelSectionRow>
-            <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-              <ToggleField
-                label="Always Send Bridge Data"
-                description="Keep streaming screen frames even when LEDs are turned off for the active profile"
-                checked={draft.alwaysSendBridgeData}
-                onChange={(v) => updateDraft({ alwaysSendBridgeData: v }, true)}
-              />
-            </div>
-          </PanelSectionRow>
-        )}
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Always Send Bridge Data"
+              description="Keep streaming screen frames even when LEDs are turned off for the active profile"
+              checked={draft.alwaysSendBridgeData}
+              onChange={(v) => updateDraft({ alwaysSendBridgeData: v }, true)}
+            />
+          </div>
+        </PanelSectionRow>
 
-        {!perProfileCaptureResolution && (
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Enable per profile capture resolution"
+              description="Configure Capture Resolution separately for Global and Custom Game profiles"
+              checked={draft.perProfileCaptureResolution}
+              onChange={(v) => {
+                onPerProfileCaptureResolutionChange?.(v);
+                updateDraft({ perProfileCaptureResolution: v }, true);
+              }}
+            />
+          </div>
+        </PanelSectionRow>
+
+        {!draft.perProfileCaptureResolution && (
           <CaptureResolutionField
             width={draft.width}
             height={draft.height}
@@ -434,53 +488,31 @@ export function SettingsTabContent({
         )}
       </PanelSection>
 
-      <PanelSection title="HyperHDR">
+      <PanelSection title="HDR">
         <PanelSectionRow>
           <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-            <Field
-              label="HyperHDR Build"
-              description={
-                draft.hyperhdrBuild === "normal"
-                  ? "Standard upstream HyperHDR with full Web UI. Lacks live settings updates."
-                  : "Integrated HyperHDR build with live settings updates and streamlined Web UI."
-              }
-            >
-              <HyperledDropdown
-                label="HyperHDR Build"
-                rgOptions={HYPERHDR_BUILD_OPTIONS}
-                selectedOption={draft.hyperhdrBuild}
-                onChange={(opt) => {
-                  const nextBuild: HyperhdrBuild =
-                    opt.data === "normal" ? "normal" : "custom";
-                  onHyperhdrBuildChange?.(nextBuild);
-                  updateDraft({ hyperhdrBuild: nextBuild }, true);
-                }}
-              />
-            </Field>
+            <ToggleField
+              label="Automatic HDR detection & tone mapping"
+              description="Detect 10-bit PQ/HLG HDR from capture bridge and automatically toggle HDR-to-SDR tone mapping for Global profile and games without a custom override"
+              checked={draft.autoHdr}
+              onChange={(v) => updateDraft({ autoHdr: v }, true)}
+            />
           </div>
         </PanelSectionRow>
 
-        {draft.hyperhdrBuild === "normal" && (
-          <PanelSectionRow>
-            <div
-              style={{
-                padding: "8px 10px",
-                borderRadius: "6px",
-                fontSize: "12px",
-                lineHeight: 1.4,
-                backgroundColor: "rgba(255, 193, 7, 0.14)",
-                border: "1px solid rgba(255, 193, 7, 0.4)",
-                color: "#ffe082",
-                width: "100%",
-                boxSizing: "border-box",
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Enable per-game HDR override"
+              description="Show a manual HDR-to-SDR tone mapping toggle in Custom Game Profile to override Automatic HDR"
+              checked={draft.showHdrOption}
+              onChange={(v) => {
+                onShowHdrOptionChange?.(v);
+                updateDraft({ showHdrOption: v }, true);
               }}
-            >
-              Note: The Standard (Upstream) HyperHDR build is provided as-is and
-              is not officially supported by HyperLED. Settings that require an automatic
-              HyperHDR restart to apply are noted in their descriptions.
-            </div>
-          </PanelSectionRow>
-        )}
+            />
+          </div>
+        </PanelSectionRow>
       </PanelSection>
 
       <EffectConfigSection
@@ -504,6 +536,25 @@ export function SettingsTabContent({
               checked={draft.debugLogging}
               onChange={(v) => updateDraft({ debugLogging: v }, true)}
             />
+          </div>
+        </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="HyperHDR Web UI">
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <Field
+              label="Open HyperHDR Web UI"
+              description={`Open ${hyperhdrWebUiUrl} in Steam's built-in browser`}
+            >
+              <DialogButton
+                onClick={handleOpenHyperhdrWebUi}
+                style={actionBtnStyle}
+              >
+                <FaExternalLinkAlt />
+                <span>Open Web UI</span>
+              </DialogButton>
+            </Field>
           </div>
         </PanelSectionRow>
       </PanelSection>

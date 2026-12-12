@@ -1,11 +1,9 @@
 # HyperHDR Build Patches (`v22.0.0.0`)
 
-`backend/Dockerfile` builds two `HyperHDR` AppImages from the same upstream source and packages both in `HyperLED.zip` and `HyperLED-root.zip` (`bin/`):
-1. **`HyperHDR.AppImage`**: `backend/Dockerfile` builds this image first from the clean, unpatched upstream source. This build enables capture backends and systray (`ENABLE_PIPEWIRE`, `ENABLE_PIPEWIRE_EGL`, `ENABLE_X11`, `ENABLE_FRAMEBUFFER`, `ENABLE_V4L2`, `ENABLE_SYSTRAY`).
-2. **`HyperHDR-custom.AppImage`**: `backend/Dockerfile` builds this image after it applies all patches in `backend/patches/` in alphabetical order. This build disables capture backends and systray, and includes the pre-generated default 3D LUT.
+`backend/Dockerfile` builds a custom-patched `HyperHDR` AppImage (`bin/HyperHDR-custom.AppImage`) from upstream `v22.0.0.0` source after applying all patches in `backend/patches/` in alphabetical order, and packages it in `HyperLED.zip` and `HyperLED-root.zip`. Capture backends and systray are disabled at compile time (since `hyperled-bridge` handles screen capture), and the pre-generated default 3D LUT is bundled inside the AppImage.
 
 > [!IMPORTANT]
-> Report issues with these bundled HyperHDR builds to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
+> Report issues with this bundled HyperHDR build to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
 
 ```dockerfile
 COPY patches /workspace/patches

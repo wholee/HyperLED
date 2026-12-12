@@ -113,8 +113,8 @@ export function TargetFpsControl() {
  * Controlled width × height capture resolution row.
  *
  * Rendered in `SettingsTabContent` for a single global capture size by default,
- * or in `MasterSettingsTabContent` / `PerGameTabContent` when the hidden
- * "Enable per profile capture resolution" advanced option is enabled.
+ * or in `MasterSettingsTabContent` / `PerGameTabContent` when
+ * "Enable per profile capture resolution" is enabled in Settings.
  */
 export function CaptureResolutionField({
   width,

@@ -5,9 +5,12 @@
 #define _GNU_SOURCE
 #include "bridge.h"
 
+#if HYPERLED_ENABLE_PORTAL
+
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -547,3 +550,25 @@ int portal_start_session(struct bridge_ctx *ctx) {
             p->node_id, p->pw_fd);
     return 0;
 }
+
+#else /* !HYPERLED_ENABLE_PORTAL */
+
+#include <unistd.h>
+
+void portal_close_session(struct portal_ctx *p) {
+    if (p && p->pw_fd >= 0) {
+        close(p->pw_fd);
+        p->pw_fd = -1;
+    }
+}
+
+int portal_probe_available(void) {
+    return 0;
+}
+
+int portal_start_session(struct bridge_ctx *ctx) {
+    (void)ctx;
+    return -1;
+}
+
+#endif /* HYPERLED_ENABLE_PORTAL */

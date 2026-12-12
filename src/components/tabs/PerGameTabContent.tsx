@@ -3,25 +3,26 @@
  *
  * Manages per-game HyperHDR overrides for the currently running app
  * (`runningApp.appId`). When a game has no saved profile yet (`exists === false`),
- * `getGameProfile` seeds the form with inherited Global profile values without
- * creating a file on disk; the first edit (or copying another profile) persists
- * the override and notifies the parent modal via `onProfilePresenceChange` so
- * the header badge updates and Global-profile edits lock out.
+ * only a "Create Profile" button is shown while Global profile remains active.
+ * Clicking "Create Profile" persists a new override seeded from the Global
+ * profile, live-applies it, reveals the per-game settings editor, and notifies
+ * the parent modal via `onProfilePresenceChange` so the header badge updates and
+ * Global-profile edits lock out.
  *
  * Deleting the override reverts the running game to the inherited Global
- * profile and reloads the form with Global defaults.
+ * profile and returns this tab to the "Create Profile" button state.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
-import { FaTrash } from "react-icons/fa";
+import { FaPlus, FaTrash } from "react-icons/fa";
 import { applyGameProfile, applyProfileToGame, deleteGameProfile, getGameProfile, saveGameProfile } from "../../api";
 import { setStatusBanner } from "../StatusBanner";
-import { DangerActionButton } from "../common/Controls";
+import { DangerActionButton, PrimaryActionButton } from "../common/Controls";
 import { CaptureResolutionField, TargetFpsControl } from "../editor/CaptureControls";
 import { EffectConfigSection } from "../editor/EffectConfigSection";
 import { HyperhdrVisualSettingsEditor } from "../editor/HyperhdrVisualSettingsEditor";
 import { LoadGameProfileModal, LoadSavedProfileRow } from "../overlays/LoadGameProfileModal";
-import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_BACKGROUND_EFFECT_CFG, DEFAULT_BLACKBORDER_CFG, DEFAULT_COLOR_CFG, DEFAULT_SMOOTHING_CFG, INITIAL_DRAFT, MAX_HEIGHT, MAX_WIDTH, withAutorestartNote } from "../../constants";
+import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_BACKGROUND_EFFECT_CFG, DEFAULT_BLACKBORDER_CFG, DEFAULT_COLOR_CFG, DEFAULT_SMOOTHING_CFG, INITIAL_DRAFT, MAX_HEIGHT, MAX_WIDTH } from "../../constants";
 import { useAvailableEffects } from "../../hooks/usePluginState";
 import { EffectValue, GameProfileSummary, HyperhdrBackgroundEffectConfig, HyperhdrBlackborderConfig, HyperhdrColorConfig, HyperhdrSmoothingConfig } from "../../types";
 import { getErrorMessage, normalizeBackgroundEffectConfig, normalizeBlackborderConfig, normalizeColorConfig, normalizeSmoothingConfig, parseIntInRange } from "../../utils/normalize";
@@ -33,19 +34,20 @@ import { getErrorMessage, normalizeBackgroundEffectConfig, normalizeBlackborderC
 export function PerGameTabContent({
   runningApp,
   onProfilePresenceChange,
+  signal,
   showHdrOption,
   perProfileCaptureResolution,
-  showAutorestartNote,
   getModalWindow,
 }: {
   runningApp: { appId: string; appName: string };
   onProfilePresenceChange: (exists: boolean, resolvedName?: string) => void;
+  signal: "HDR" | "SDR" | null;
   showHdrOption: boolean;
   perProfileCaptureResolution: boolean;
-  showAutorestartNote: boolean;
   getModalWindow?: () => Window | undefined;
 }) {
   const effectOptions = useAvailableEffects();
+  const [loadedAppId, setLoadedAppId] = useState<string>("");
   const [selectedAppId, setSelectedAppId] = useState<string>("");
   const [gameName, setGameName] = useState<string>("");
   const [profileSavedOnDisk, setProfileSavedOnDisk] = useState<boolean>(false);
@@ -65,12 +67,17 @@ export function PerGameTabContent({
     useState<HyperhdrBackgroundEffectConfig>(DEFAULT_BACKGROUND_EFFECT_CFG);
   const [busy, setBusy] = useState(false);
 
+  const tabRootRef = useRef<HTMLDivElement | null>(null);
   // Refs coordinating debounced auto-save and unmount flushing (mirrors
   // MasterSettingsTabContent: `latestRef` avoids stale closures, `lastSavedRef`
-  // deduplicates writes, and `dirtyRef` triggers a flush on tab switch/unmount).
+  // deduplicates writes, `dirtyRef` triggers a flush on tab switch/unmount, and
+  // `profileSavedRef` ensures auto-save only runs for explicitly created profiles).
   const initializedRef = useRef(false);
+  const profileSavedRef = useRef(false);
   const mountedRef = useRef(true);
   const dirtyRef = useRef(false);
+  const loadReqIdRef = useRef(0);
+  const pendingFocusTransitionRef = useRef<"created" | "deleted" | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestRef = useRef({
     appId: "",
@@ -86,15 +93,12 @@ export function PerGameTabContent({
   });
   const lastSavedRef = useRef<string>("");
 
-  const showHdrOptionRef = useRef(showHdrOption);
-  showHdrOptionRef.current = showHdrOption;
   const perProfileCaptureResolutionRef = useRef(perProfileCaptureResolution);
   perProfileCaptureResolutionRef.current = perProfileCaptureResolution;
 
   /**
-   * Persists the running game's profile override and live-applies it to HyperHDR.
-   * On first save for a game, marks `profileSavedOnDisk` true and notifies the
-   * parent modal via `onProfilePresenceChange`.
+   * Persists edits to an existing per-game profile override and live-applies
+   * them to HyperHDR.
    */
   const commitPerGame = useCallback(
     async (isUnmounting = false) => {
@@ -102,7 +106,13 @@ export function PerGameTabContent({
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
-      if (!initializedRef.current || !dirtyRef.current) return;
+      if (
+        !initializedRef.current ||
+        !profileSavedRef.current ||
+        !dirtyRef.current
+      ) {
+        return;
+      }
       const {
         appId,
         gameName: currentName,
@@ -151,13 +161,14 @@ export function PerGameTabContent({
           isEnabled,
           smoothing,
           backgroundEffect,
-          showHdrOptionRef.current ? isHdr : false,
+          isHdr,
           capWidthVal,
           capHeightVal
         );
         lastSavedRef.current = serialized;
         const msg = await applyGameProfile(appId);
         if (!isUnmounting && mountedRef.current) {
+          profileSavedRef.current = true;
           setProfileSavedOnDisk(true);
           onProfilePresenceChange(true, resolvedName);
           setStatusBanner({ text: msg || "Applied", isError: false });
@@ -176,7 +187,7 @@ export function PerGameTabContent({
   );
 
   const scheduleCommit = useCallback(() => {
-    if (!initializedRef.current) return;
+    if (!initializedRef.current || !profileSavedRef.current) return;
     dirtyRef.current = true;
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
@@ -188,19 +199,22 @@ export function PerGameTabContent({
   }, [commitPerGame]);
 
   const loadProfile = useCallback(
-    async (appId: string, fallbackName?: string) => {
+    async (appId: string, fallbackName?: string, manageBusy = true) => {
       if (!appId || appId === "default") return;
+      const reqId = ++loadReqIdRef.current;
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
       dirtyRef.current = false;
       initializedRef.current = false;
-      setBusy(true);
+      if (manageBusy) {
+        setBusy(true);
+      }
 
       try {
         const data = await getGameProfile(appId, fallbackName);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || reqId !== loadReqIdRef.current) return;
         const resolvedName =
           data.name || fallbackName || `App ${data.app_id}`;
         const exists = Boolean(data.exists);
@@ -225,9 +239,11 @@ export function PerGameTabContent({
           blackborder: normBb,
           backgroundEffect: normBg,
         };
-        lastSavedRef.current = JSON.stringify(latestRef.current);
+        lastSavedRef.current = exists ? JSON.stringify(latestRef.current) : "";
+        profileSavedRef.current = exists;
 
         setSelectedAppId(data.app_id);
+        setLoadedAppId(data.app_id);
         setGameName(resolvedName);
         setProfileSavedOnDisk(exists);
         onProfilePresenceChange(exists, resolvedName);
@@ -241,14 +257,17 @@ export function PerGameTabContent({
         setBackgroundEffectCfg(normBg);
         initializedRef.current = true;
       } catch (e: unknown) {
-        if (mountedRef.current) {
+        if (mountedRef.current && reqId === loadReqIdRef.current) {
+          setSelectedAppId(appId);
+          setLoadedAppId(appId);
+          setGameName(fallbackName || `App ${appId}`);
           setStatusBanner({
             text: `Failed to load profile: ${getErrorMessage(e)}`,
             isError: true,
           });
         }
       } finally {
-        if (mountedRef.current) {
+        if (manageBusy && mountedRef.current && reqId === loadReqIdRef.current) {
           setBusy(false);
         }
       }
@@ -264,7 +283,7 @@ export function PerGameTabContent({
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
-      if (dirtyRef.current) {
+      if (dirtyRef.current && profileSavedRef.current) {
         void commitPerGame(true);
       }
     };
@@ -273,19 +292,24 @@ export function PerGameTabContent({
   // Reload whenever the foreground game changes; when returning to SteamOS Home
   // (`runningApp.appId` empty), cancel any pending debounce and reset to idle state.
   useEffect(() => {
-    if (runningApp.appId) {
+    if (runningApp.appId && runningApp.appId !== "default") {
       void loadProfile(runningApp.appId, runningApp.appName);
     } else {
+      loadReqIdRef.current += 1;
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
       dirtyRef.current = false;
       initializedRef.current = false;
+      profileSavedRef.current = false;
+      pendingFocusTransitionRef.current = null;
       latestRef.current.appId = "";
       latestRef.current.hdr = false;
       latestRef.current.captureWidth = INITIAL_DRAFT.width;
       latestRef.current.captureHeight = INITIAL_DRAFT.height;
+      lastSavedRef.current = "";
+      setLoadedAppId("");
       setSelectedAppId("");
       setGameName("");
       setEnabled(true);
@@ -302,6 +326,148 @@ export function PerGameTabContent({
     onProfilePresenceChange,
   ]);
 
+  const hasRunningGame = Boolean(
+    runningApp.appId && runningApp.appId !== "default"
+  );
+  const isLoadingInitial = hasRunningGame && loadedAppId !== runningApp.appId;
+
+  // Keep gamepad focus inside the tab body when transitioning between the
+  // single "Create Profile" button and the full profile editor.
+  useEffect(() => {
+    if (busy || isLoadingInitial || !pendingFocusTransitionRef.current) return;
+    const transition = pendingFocusTransitionRef.current;
+    if (
+      (transition === "created" && !profileSavedOnDisk) ||
+      (transition === "deleted" && profileSavedOnDisk)
+    ) {
+      return;
+    }
+    pendingFocusTransitionRef.current = null;
+    const t = setTimeout(() => {
+      const rootEl = tabRootRef.current;
+      if (!rootEl?.isConnected) return;
+      const target =
+        transition === "deleted"
+          ? rootEl.querySelector<HTMLElement>(
+              "button.hyperled-primary-btn:not(:disabled)"
+            )
+          : rootEl.querySelector<HTMLElement>(
+              "button:not(:disabled), input:not(:disabled), [tabindex='0']"
+            );
+      target?.focus({ preventScroll: true });
+    }, 25);
+    return () => clearTimeout(t);
+  }, [busy, isLoadingInitial, profileSavedOnDisk]);
+
+  /**
+   * Explicitly creates and activates a custom game profile for the running game,
+   * seeded with the latest inherited Global profile values.
+   */
+  const handleCreateProfile = async () => {
+    const appId = selectedAppId || runningApp.appId;
+    if (!appId || appId === "default" || busy) return;
+    const reqId = ++loadReqIdRef.current;
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    dirtyRef.current = false;
+    setBusy(true);
+
+    try {
+      const fallbackName = gameName || runningApp.appName;
+      const data = await getGameProfile(appId, fallbackName);
+      if (!mountedRef.current || reqId !== loadReqIdRef.current) return;
+
+      const resolvedName =
+        data.name || fallbackName || `App ${data.app_id}`;
+      const isEnabled = data.enabled !== false;
+      const isHdr = Boolean(data.hdr);
+      const capW = String(data.capture_width ?? INITIAL_DRAFT.width);
+      const capH = String(data.capture_height ?? INITIAL_DRAFT.height);
+      const normColor = normalizeColorConfig(data.color);
+      const normSmoothing = normalizeSmoothingConfig(data.smoothing);
+      const normBb = normalizeBlackborderConfig(data.blackborderdetector);
+      const normBg = normalizeBackgroundEffectConfig(data.backgroundEffect);
+
+      let capWidthVal: number | undefined;
+      let capHeightVal: number | undefined;
+      if (perProfileCaptureResolutionRef.current) {
+        const parsedW = parseIntInRange(capW, 1, MAX_WIDTH);
+        const parsedH = parseIntInRange(capH, 1, MAX_HEIGHT);
+        if (parsedW !== null && parsedH !== null) {
+          capWidthVal = parsedW;
+          capHeightVal = parsedH;
+        }
+      }
+
+      if (!data.exists) {
+        await saveGameProfile(
+          data.app_id,
+          resolvedName,
+          normColor,
+          normBb,
+          undefined,
+          isEnabled,
+          normSmoothing,
+          normBg,
+          isHdr,
+          capWidthVal,
+          capHeightVal
+        );
+      }
+      await applyGameProfile(data.app_id);
+      if (!mountedRef.current || reqId !== loadReqIdRef.current) return;
+
+      latestRef.current = {
+        appId: data.app_id,
+        gameName: resolvedName,
+        enabled: isEnabled,
+        hdr: isHdr,
+        captureWidth: capW,
+        captureHeight: capH,
+        color: normColor,
+        smoothing: normSmoothing,
+        blackborder: normBb,
+        backgroundEffect: normBg,
+      };
+      lastSavedRef.current = JSON.stringify(latestRef.current);
+      dirtyRef.current = false;
+      profileSavedRef.current = true;
+      initializedRef.current = true;
+
+      setSelectedAppId(data.app_id);
+      setLoadedAppId(data.app_id);
+      setGameName(resolvedName);
+      setEnabled(isEnabled);
+      setHdr(isHdr);
+      setCaptureWidth(capW);
+      setCaptureHeight(capH);
+      setColorCfg(normColor);
+      setSmoothingCfg(normSmoothing);
+      setBlackborderCfg(normBb);
+      setBackgroundEffectCfg(normBg);
+      pendingFocusTransitionRef.current = "created";
+      setProfileSavedOnDisk(true);
+      onProfilePresenceChange(true, resolvedName);
+      setStatusBanner({
+        text: `Created profile for ${resolvedName}`,
+        isError: false,
+      });
+    } catch (e: unknown) {
+      if (mountedRef.current && reqId === loadReqIdRef.current) {
+        setStatusBanner({
+          text: `Failed to create profile: ${getErrorMessage(e)}`,
+          isError: true,
+        });
+      }
+    } finally {
+      if (mountedRef.current && reqId === loadReqIdRef.current) {
+        setBusy(false);
+      }
+    }
+  };
+
   const handleOffToggle = (offSelected: boolean) => {
     const nextEnabled = !offSelected;
     latestRef.current.enabled = nextEnabled;
@@ -309,7 +475,10 @@ export function PerGameTabContent({
     scheduleCommit();
   };
 
+  const isHdrSignal = signal === "HDR";
+
   const handleHdrToggle = (nextHdr: boolean) => {
+    if (!isHdrSignal) return;
     latestRef.current.hdr = nextHdr;
     setHdr(nextHdr);
     scheduleCommit();
@@ -388,7 +557,7 @@ export function PerGameTabContent({
           gameName || `App ${selectedAppId}`
         );
         if (!mountedRef.current) return;
-        await loadProfile(selectedAppId, gameName);
+        await loadProfile(selectedAppId, gameName, false);
         if (!mountedRef.current) return;
         setStatusBanner({
           text:
@@ -413,7 +582,7 @@ export function PerGameTabContent({
   );
 
   const openLoadProfileModal = () => {
-    if (!selectedAppId) return;
+    if (!selectedAppId || !profileSavedOnDisk) return;
     const targetWindow = getModalWindow?.();
     const modalElement = (
       <LoadGameProfileModal
@@ -431,48 +600,63 @@ export function PerGameTabContent({
 
   /**
    * Cancels pending debounced edits, deletes the game's custom profile on disk,
-   * unlocks Global profile editing in the parent modal, and reloads the running
-   * game so the form repopulates with inherited Global defaults.
+   * unlocks Global profile editing in the parent modal, and returns the tab to
+   * the "Create Profile" button state.
    */
   const handleDelete = async () => {
     if (!selectedAppId) return;
+    loadReqIdRef.current += 1;
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
     dirtyRef.current = false;
+    profileSavedRef.current = false;
     setBusy(true);
     try {
       const targetName = gameName || `App ${selectedAppId}`;
       await deleteGameProfile(selectedAppId);
+      if (!mountedRef.current) return;
       setProfileSavedOnDisk(false);
       onProfilePresenceChange(false);
-      if (runningApp.appId) {
-        await loadProfile(runningApp.appId, runningApp.appName);
+      if (runningApp.appId && runningApp.appId !== "default") {
+        await loadProfile(runningApp.appId, runningApp.appName, false);
+        pendingFocusTransitionRef.current = "deleted";
       } else {
+        setLoadedAppId("");
         setSelectedAppId("");
         setGameName("");
       }
-      setStatusBanner({
-        text: `Removed profile for ${targetName}`,
-        isError: false,
-      });
+      if (mountedRef.current) {
+        setStatusBanner({
+          text: `Removed profile for ${targetName}`,
+          isError: false,
+        });
+      }
     } catch (e: unknown) {
-      const errMsg = `Delete failed: ${getErrorMessage(e)}`;
-      setStatusBanner({
-        text: errMsg,
-        isError: true,
-      });
+      if (mountedRef.current) {
+        const errMsg = `Delete failed: ${getErrorMessage(e)}`;
+        setStatusBanner({
+          text: errMsg,
+          isError: true,
+        });
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
-  const displayGameLabel = gameName || selectedAppId;
+  const displayGameLabel =
+    gameName || runningApp.appName || selectedAppId || runningApp.appId;
+  const hasActiveProfile = Boolean(
+    hasRunningGame && !isLoadingInitial && selectedAppId && profileSavedOnDisk
+  );
   const isOff = !enabled;
 
   return (
-    <div className="hyperled-master-tab">
+    <div ref={tabRootRef} className="hyperled-master-tab">
       <PanelSection title="Custom Game Profile">
         <PanelSectionRow>
           <div
@@ -484,19 +668,56 @@ export function PerGameTabContent({
               overflowWrap: "break-word",
             }}
           >
-            {selectedAppId ? (
+            {!hasRunningGame ? (
+              "Overrides Global profile for individual games and automatically restores Global profile when exiting a game."
+            ) : isLoadingInitial || profileSavedOnDisk ? (
               <>
                 Overrides Global profile while playing{" "}
                 <strong>{displayGameLabel}</strong> (Global profile is
                 automatically restored when exiting the game).
               </>
             ) : (
-              "Overrides Global profile for individual games and automatically restores Global profile when exiting a game."
+              <>
+                No custom profile for <strong>{displayGameLabel}</strong> —
+                Global profile is currently in use.
+              </>
             )}
           </div>
         </PanelSectionRow>
 
-        {selectedAppId ? (
+        {!hasRunningGame ? (
+          <PanelSectionRow>
+            <div
+              style={{
+                padding: "8px 10px",
+                borderRadius: "6px",
+                fontSize: "12px",
+                lineHeight: 1.4,
+                backgroundColor: "rgba(255, 193, 7, 0.14)",
+                border: "1px solid rgba(255, 193, 7, 0.4)",
+                color: "#ffe082",
+              }}
+            >
+              Launch a game to configure its Custom Game Profile.
+            </div>
+          </PanelSectionRow>
+        ) : isLoadingInitial ? (
+          <PanelSectionRow>
+            <div style={{ fontSize: "12px", opacity: 0.75, padding: "4px 0" }}>
+              Loading profile...
+            </div>
+          </PanelSectionRow>
+        ) : !profileSavedOnDisk ? (
+          <PanelSectionRow className="hyperled-primary-row">
+            <PrimaryActionButton
+              disabled={busy}
+              onClick={() => void handleCreateProfile()}
+            >
+              <FaPlus />
+              <span>{busy ? "Creating Profile..." : "Create Profile"}</span>
+            </PrimaryActionButton>
+          </PanelSectionRow>
+        ) : (
           <>
             <LoadSavedProfileRow
               description={`Copy settings from Global profile or another game to ${displayGameLabel}`}
@@ -518,14 +739,21 @@ export function PerGameTabContent({
               <>
                 {showHdrOption && (
                   <PanelSectionRow>
-                    <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+                    <div
+                      className="hyperled-transparent-field"
+                      style={{ width: "100%", opacity: isHdrSignal ? 1 : 0.55 }}
+                    >
                       <ToggleField
+                        disabled={!isHdrSignal}
                         label="HDR"
-                        description={withAutorestartNote(
-                          `Enable HyperHDR HDR-to-SDR tone mapping for ${displayGameLabel}.`,
-                          showAutorestartNote
-                        )}
-                        checked={hdr}
+                        description={
+                          isHdrSignal
+                            ? `Enable HyperHDR HDR-to-SDR tone mapping for ${displayGameLabel} (overrides Automatic HDR).`
+                            : signal === "SDR"
+                              ? "HDR-to-SDR tone mapping is disabled while receiving an SDR signal. Switch to an HDR source to enable."
+                              : "HDR-to-SDR tone mapping is disabled because no active HDR signal is detected."
+                        }
+                        checked={isHdrSignal ? hdr : false}
                         onChange={handleHdrToggle}
                       />
                     </div>
@@ -544,26 +772,10 @@ export function PerGameTabContent({
               </>
             )}
           </>
-        ) : (
-          <PanelSectionRow>
-            <div
-              style={{
-                padding: "8px 10px",
-                borderRadius: "6px",
-                fontSize: "12px",
-                lineHeight: 1.4,
-                backgroundColor: "rgba(255, 193, 7, 0.14)",
-                border: "1px solid rgba(255, 193, 7, 0.4)",
-                color: "#ffe082",
-              }}
-            >
-              Launch a game to configure its Custom Game Profile.
-            </div>
-          </PanelSectionRow>
         )}
       </PanelSection>
 
-      {selectedAppId && !isOff && (
+      {hasActiveProfile && !isOff && (
         <>
           <EffectConfigSection
             title="Background Effect"
@@ -580,7 +792,6 @@ export function PerGameTabContent({
             color={colorCfg}
             smoothing={smoothingCfg}
             blackborder={blackborderCfg}
-            showAutorestartNote={showAutorestartNote}
             onChangeColor={handleColorChange}
             onChangeSmoothing={handleSmoothingChange}
             onChangeBlackborder={handleBlackborderChange}
@@ -588,7 +799,7 @@ export function PerGameTabContent({
         </>
       )}
 
-      {selectedAppId && profileSavedOnDisk && (
+      {hasActiveProfile && (
         <PanelSection>
           <PanelSectionRow className="hyperled-danger-row">
             <DangerActionButton

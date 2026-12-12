@@ -670,7 +670,7 @@ class HyperhdrRpcMixin:
                     or diff.get("smoothing_changed", False)
                     or diff.get("bb_changed", False)
                     or diff.get("bg_db_changed", False)
-                    or diff.get("hdr_changed", False)
+                    or diff.get("hdr_db_changed", diff.get("hdr_changed", False))
                     or (clean_fg is not None and (clean_prev_fg is None or clean_fg != clean_prev_fg))
                 )
             )
@@ -931,7 +931,9 @@ class HyperhdrRpcMixin:
                             else None,
                             clean_fg,
                         )
-                    if hdr is not None:
+                    if hdr is not None and (
+                        not isinstance(diff, dict) or diff.get("hdr_db_changed", False)
+                    ):
                         merged_full_cfg["flatbufServer"] = self._build_flatbuf_db_config(
                             merged_full_cfg.get("flatbufServer")
                             if isinstance(merged_full_cfg.get("flatbufServer"), dict)
@@ -1106,6 +1108,63 @@ class HyperhdrRpcMixin:
                 "setconfig_applied": False,
                 "hdr_live_ok": False,
             }
+        finally:
+            sock.close()
+
+    def _set_hyperhdr_live_hdr_rpc(self, enable: bool) -> bool:
+        """Toggle HyperHDR's live ``videomodehdr`` + ``HDR`` component over JSON-RPC.
+
+        Used by automatic bridge HDR signal synchronization so entering or
+        leaving HDR10/HLG updates HyperHDR's 3D LUT immediately without touching
+        SQLite or re-applying unrelated profile sections.
+        """
+        target_host = str(self.config.get("host", "127.0.0.1")).strip() or "127.0.0.1"
+        rpc_port = int(self.config.get("json_rpc_port", DEFAULT_JSONSERVER_PORT))
+        sock = self._open_rpc_socket(host=target_host, port=rpc_port)
+        if sock is None:
+            return False
+        try:
+            hdr_cmd: dict = {
+                "command": "videomodehdr",
+                "HDR": 1 if bool(enable) else 0,
+                "tan": 14,
+            }
+            if bool(enable):
+                hdr_cmd["flatbuffers_user_lut_filename"] = "lut_lin_tables.3d"
+            hdr_resp = self._rpc_call(
+                sock,
+                hdr_cmd,
+                expected_command="videomodehdr",
+                expected_tan=14,
+            )
+            if not hdr_resp.get("success", False) and "flatbuffers_user_lut_filename" in hdr_cmd:
+                hdr_resp = self._rpc_call(
+                    sock,
+                    {
+                        "command": "videomodehdr",
+                        "HDR": 1 if bool(enable) else 0,
+                        "tan": 14,
+                    },
+                    expected_command="videomodehdr",
+                    expected_tan=14,
+                )
+            comp_resp = self._rpc_call(
+                sock,
+                {
+                    "command": "componentstate",
+                    "tan": 15,
+                    "componentstate": {
+                        "component": "HDR",
+                        "state": bool(enable),
+                    },
+                },
+                expected_command="componentstate",
+                expected_tan=15,
+            )
+            return bool(hdr_resp.get("success", False) or comp_resp.get("success", False))
+        except Exception as e:
+            decky.logger.warning(f"[HyperLED] Live HDR RPC toggle failed: {e}")
+            return False
         finally:
             sock.close()
 

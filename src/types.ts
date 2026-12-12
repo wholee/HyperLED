@@ -19,9 +19,6 @@ export type SmoothingInterpolatorType =
   | "HybridRgbInterpolator"
   | "ExponentialInterpolator";
 
-/** `"custom"` selects the integrated HyperLED fork; `"normal"` selects upstream HyperHDR. */
-export type HyperhdrBuild = "custom" | "normal";
-
 /** Persisted plugin settings payload exchanged with `get_config` / `set_config`. */
 export interface PluginConfig {
   connection_type?: "tcp" | "socket";
@@ -37,13 +34,13 @@ export interface PluginConfig {
   per_profile_capture_resolution?: boolean;
   exclude_steam_overlay: boolean;
   desktop_mode_capture?: boolean;
-  hyperhdr_build?: HyperhdrBuild;
+  kms_monitor?: string;
   autostart_hyperhdr: boolean;
   autostart_bridge: boolean;
   disable_when_undocked: boolean;
   always_send_bridge_data: boolean;
-  show_always_send_bridge_data?: boolean;
   show_hdr_option?: boolean;
+  auto_hdr?: boolean;
   debug_logging: boolean;
   auto_check_updates: boolean;
   notify_updates: boolean;
@@ -59,13 +56,15 @@ export interface DraftState {
   customFps: string;
   width: string;
   height: string;
+  perProfileCaptureResolution: boolean;
   excludeSteamOverlay: boolean;
   desktopModeCapture: boolean;
-  hyperhdrBuild: HyperhdrBuild;
   autostartHyperhdr: boolean;
   autostartBridge: boolean;
   disableWhenUndocked: boolean;
   alwaysSendBridgeData: boolean;
+  showHdrOption: boolean;
+  autoHdr: boolean;
   debugLogging: boolean;
   autoCheckUpdates: boolean;
   notifyUpdates: boolean;
@@ -226,6 +225,15 @@ export type BridgeStatus = {
   connected: boolean;
   paused: boolean;
   target: string;
+  source?: string;
+  monitor?: string;
+  res?: string;
+  fps?: number;
+  sent_fps?: number;
+  path?: string;
+  hdr?: boolean;
+  hdr_mode?: string;
+  verbose?: boolean;
 };
 
 /** Combined live status snapshot pushed by the backend via `decky.emit("hyperled_status_changed")`. */
@@ -244,6 +252,7 @@ export interface ProcessCpuStat {
 }
 
 export interface CpuUsageSnapshot {
+  signal?: "HDR" | "SDR" | null;
   hyperhdr: ProcessCpuStat;
   bridge: ProcessCpuStat;
 }

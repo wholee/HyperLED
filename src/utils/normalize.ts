@@ -90,13 +90,15 @@ export function validateDraft(
       fps: fpsValue,
       width: widthValue,
       height: heightValue,
+      per_profile_capture_resolution: d.perProfileCaptureResolution,
       exclude_steam_overlay: d.excludeSteamOverlay,
       desktop_mode_capture: d.desktopModeCapture,
-      hyperhdr_build: d.hyperhdrBuild,
       autostart_hyperhdr: d.autostartHyperhdr,
       autostart_bridge: d.autostartBridge,
       disable_when_undocked: d.disableWhenUndocked,
       always_send_bridge_data: d.alwaysSendBridgeData,
+      show_hdr_option: d.showHdrOption,
+      auto_hdr: d.autoHdr,
       debug_logging: d.debugLogging,
       auto_check_updates: d.autoCheckUpdates,
       notify_updates: d.notifyUpdates,
@@ -122,6 +124,7 @@ export function mapConfigToDraft(cfg: PluginConfig): DraftState {
         : "",
     width: String(cfg.width ?? INITIAL_DRAFT.width),
     height: String(cfg.height ?? INITIAL_DRAFT.height),
+    perProfileCaptureResolution: Boolean(cfg.per_profile_capture_resolution),
     excludeSteamOverlay:
       typeof cfg.exclude_steam_overlay === "boolean"
         ? cfg.exclude_steam_overlay
@@ -130,11 +133,12 @@ export function mapConfigToDraft(cfg: PluginConfig): DraftState {
       typeof cfg.desktop_mode_capture === "boolean"
         ? cfg.desktop_mode_capture
         : true,
-    hyperhdrBuild: cfg.hyperhdr_build === "normal" ? "normal" : "custom",
     autostartHyperhdr: Boolean(cfg.autostart_hyperhdr),
     autostartBridge: Boolean(cfg.autostart_bridge),
     disableWhenUndocked: Boolean(cfg.disable_when_undocked),
     alwaysSendBridgeData: Boolean(cfg.always_send_bridge_data),
+    showHdrOption: Boolean(cfg.show_hdr_option),
+    autoHdr: typeof cfg.auto_hdr === "boolean" ? cfg.auto_hdr : true,
     debugLogging: Boolean(cfg.debug_logging),
     autoCheckUpdates:
       typeof cfg.auto_check_updates === "boolean"

@@ -106,7 +106,6 @@ jobs:
             "${PLUGIN_NAME}/README.md"
             "${PLUGIN_NAME}/dist/index.js"
             "${PLUGIN_NAME}/bin/HyperHDR-custom.AppImage"
-            "${PLUGIN_NAME}/bin/HyperHDR.AppImage"
             "${PLUGIN_NAME}/bin/LICENSE-HyperHDR"
             "${PLUGIN_NAME}/bin/3RD_PARTY_LICENSES-HyperHDR"
             "${PLUGIN_NAME}/bin/hyperled-bridge"
@@ -147,24 +146,6 @@ jobs:
             fi
             if [[ ! -s "squashfs-root/usr/share/licenses/system/PACKAGES.txt" ]]; then
               echo "::error::Missing bundled system library license manifest in HyperHDR-custom.AppImage"
-              exit 1
-            fi
-          )
-
-          # Verify that unpatched HyperHDR.AppImage extracts cleanly and contains the hyperhdr binary.
-          normal_check_dir="$(mktemp -d)"
-          trap 'rm -rf "${appimage_check_dir}" "${normal_check_dir}"' EXIT
-          unzip -p "${zip_path}" "${PLUGIN_NAME}/bin/HyperHDR.AppImage" > "${normal_check_dir}/HyperHDR.AppImage"
-          chmod +x "${normal_check_dir}/HyperHDR.AppImage"
-          (
-            cd "${normal_check_dir}"
-            ./HyperHDR.AppImage --appimage-extract >/dev/null
-            if [[ ! -x "squashfs-root/usr/bin/hyperhdr" ]]; then
-              echo "::error::Missing hyperhdr binary in HyperHDR.AppImage"
-              exit 1
-            fi
-            if [[ ! -s "squashfs-root/usr/share/licenses/system/PACKAGES.txt" ]]; then
-              echo "::error::Missing bundled system library license manifest in HyperHDR.AppImage"
               exit 1
             fi
           )
@@ -229,9 +210,9 @@ jobs:
             > Root is used **only** to apply the `cap_sys_admin+ep` capability to `hyperled-bridge` ([`py_modules/hyperled/capabilities.py`](https://github.com/wholee/HyperLED/blob/${{ github.ref_name }}/py_modules/hyperled/capabilities.py)) so it can read the display framebuffer in Desktop Mode without screen-sharing dialogs. Both HyperHDR and `hyperled-bridge` immediately drop privileges and run as the normal `deck` user.
 
             ### Upstream HyperHDR Source & Licenses
-            Bundled `bin/HyperHDR-custom.AppImage` and `bin/HyperHDR.AppImage` are built from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) using [`backend/Dockerfile`](https://github.com/wholee/HyperLED/blob/${{ github.ref_name }}/backend/Dockerfile) and [`backend/patches/`](https://github.com/wholee/HyperLED/tree/${{ github.ref_name }}/backend/patches). License texts for HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled SteamOS Holo/Arch shared libraries are included inside each release zip (`bin/` and `usr/share/licenses/` inside each AppImage).
+            Bundled `bin/HyperHDR-custom.AppImage` is built from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) using [`backend/Dockerfile`](https://github.com/wholee/HyperLED/blob/${{ github.ref_name }}/backend/Dockerfile) and [`backend/patches/`](https://github.com/wholee/HyperLED/tree/${{ github.ref_name }}/backend/patches). License texts for HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled SteamOS Holo/Arch shared libraries are included inside each release zip (`bin/` and `usr/share/licenses/` inside the AppImage).
 
-            Report issues with these bundled HyperHDR builds to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
+            Report issues with this bundled HyperHDR build to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
           generate_release_notes: true
           fail_on_unmatched_files: true
         env:

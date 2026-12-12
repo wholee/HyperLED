@@ -30,14 +30,14 @@ DEFAULT_CONFIG = {
     # Passes the active Steam appId to Gamescope capture to omit Steam overlays.
     "exclude_steam_overlay": True,
     "desktop_mode_capture": True,
-    # Selects which bundled AppImage to launch (see HYPERHDR_APPIMAGE_FILES).
-    "hyperhdr_build": "custom",
+    # KMS monitor selection policy: "auto", "external", "internal", or a connector name (e.g. "DP-1").
+    "kms_monitor": "auto",
     "autostart_hyperhdr": False,
     "autostart_bridge": False,
     "disable_when_undocked": False,
     "always_send_bridge_data": False,
-    "show_always_send_bridge_data": False,
     "show_hdr_option": False,
+    "auto_hdr": True,
     "debug_logging": False,
     "auto_check_updates": True,
     "notify_updates": True,
@@ -75,6 +75,8 @@ BRIDGE_CONFIG_KEYS = (
     "per_profile_capture_resolution",
     "exclude_steam_overlay",
     "desktop_mode_capture",
+    "kms_monitor",
+    "auto_hdr",
 )
 
 # Built-in HyperHDR effect names used as a UI fallback when HyperHDR is stopped
@@ -226,15 +228,10 @@ TOKEN_REQUEST_TIMEOUT_S = 65.0
 # Hard cap on buffered unread bytes per JSON-RPC response to guard against OOM.
 MAX_RPC_BUFFER_BYTES = 1_048_576
 
-# Allowed enum values for HyperHDR configuration sanitization and build choice.
+# Allowed enum values for HyperHDR configuration sanitization.
 ALLOWED_TEMP_SETTINGS = {"disabled", "cold", "neutral", "warm", "custom"}
-# Bundled AppImage filenames under bin/: "custom" is the HyperLED-patched build
-# (e.g. extra smoothing/HDR features), "normal" is upstream HyperHDR.
-HYPERHDR_APPIMAGE_FILES = {
-    "custom": "HyperHDR-custom.AppImage",
-    "normal": "HyperHDR.AppImage",
-}
-ALLOWED_HYPERHDR_BUILDS = set(HYPERHDR_APPIMAGE_FILES.keys())
+# Bundled HyperLED-patched HyperHDR AppImage filename under bin/.
+HYPERHDR_APPIMAGE_FILENAME = "HyperHDR-custom.AppImage"
 ALLOWED_MAPPING_TYPES = {"advanced", "unicolor_mean"}
 ALLOWED_BLACKBORDER_MODES = {"default", "classic", "osd", "letterbox"}
 ALLOWED_SMOOTHING_TYPES = {

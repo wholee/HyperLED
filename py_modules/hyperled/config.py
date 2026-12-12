@@ -23,7 +23,6 @@ from pathlib import Path
 import decky
 
 from .constants import (
-    ALLOWED_HYPERHDR_BUILDS,
     BRIDGE_CONFIG_KEYS,
     DEFAULT_CONFIG,
     MAX_FPS,
@@ -357,14 +356,6 @@ class ConfigDockMixin:
         desktop_mode_capture = bool(
             cfg.get("desktop_mode_capture", self.config.get("desktop_mode_capture", True))
         )
-        raw_hyperhdr_build = str(
-            cfg.get("hyperhdr_build", self.config.get("hyperhdr_build", "custom")) or "custom"
-        ).strip().lower()
-        if raw_hyperhdr_build not in ALLOWED_HYPERHDR_BUILDS:
-            raise ValueError(
-                f"hyperhdr_build must be one of {sorted(ALLOWED_HYPERHDR_BUILDS)}"
-            )
-        hyperhdr_build = raw_hyperhdr_build
         autostart_hyperhdr = bool(
             cfg.get("autostart_hyperhdr", self.config["autostart_hyperhdr"])
         )
@@ -377,14 +368,11 @@ class ConfigDockMixin:
         always_send_bridge_data = bool(
             cfg.get("always_send_bridge_data", self.config["always_send_bridge_data"])
         )
-        show_always_send_bridge_data = bool(
-            cfg.get(
-                "show_always_send_bridge_data",
-                self.config.get("show_always_send_bridge_data", False),
-            )
-        )
         show_hdr_option = bool(
             cfg.get("show_hdr_option", self.config.get("show_hdr_option", False))
+        )
+        auto_hdr = bool(
+            cfg.get("auto_hdr", self.config.get("auto_hdr", True))
         )
         debug_logging = bool(
             cfg.get("debug_logging", self.config.get("debug_logging", False))
@@ -431,6 +419,16 @@ class ConfigDockMixin:
             except (TypeError, ValueError):
                 update_boot_count = 0
 
+        raw_kms_monitor = str(
+            cfg.get("kms_monitor", self.config.get("kms_monitor", "auto")) or "auto"
+        ).strip()[:64] or "auto"
+        if raw_kms_monitor.lower() == "next" or any(ch.isspace() for ch in raw_kms_monitor):
+            kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()[:64] or "auto"
+            if kms_monitor.lower() == "next":
+                kms_monitor = "auto"
+        else:
+            kms_monitor = raw_kms_monitor
+
         return {
             "connection_type": connection_type,
             "host": host,
@@ -445,13 +443,13 @@ class ConfigDockMixin:
             "per_profile_capture_resolution": per_profile_capture_resolution,
             "exclude_steam_overlay": exclude_steam_overlay,
             "desktop_mode_capture": desktop_mode_capture,
-            "hyperhdr_build": hyperhdr_build,
+            "kms_monitor": kms_monitor,
             "autostart_hyperhdr": autostart_hyperhdr,
             "autostart_bridge": autostart_bridge,
             "disable_when_undocked": disable_when_undocked,
             "always_send_bridge_data": always_send_bridge_data,
-            "show_always_send_bridge_data": show_always_send_bridge_data,
             "show_hdr_option": show_hdr_option,
+            "auto_hdr": auto_hdr,
             "debug_logging": debug_logging,
             "auto_check_updates": auto_check_updates,
             "notify_updates": notify_updates,
@@ -485,10 +483,9 @@ class ConfigDockMixin:
                     # Backfill newly added / advanced config keys onto disk on upgrade.
                     if (
                         "show_hdr_option" not in loaded
-                        or "show_always_send_bridge_data" not in loaded
+                        or "auto_hdr" not in loaded
                         or "debug_logging" not in loaded
                         or "per_profile_capture_resolution" not in loaded
-                        or "hyperhdr_build" not in loaded
                     ):
                         self._save_config()
                     decky.logger.debug(f"[HyperLED] Config loaded successfully: {json.dumps(self.config)}")
@@ -505,9 +502,9 @@ class ConfigDockMixin:
     def _refresh_config_from_disk_if_modified(self) -> bool:
         """Reload ``settings.json`` if its nanosecond mtime changed since our last read/write.
 
-        Allows power users to toggle hidden flags (e.g. ``show_hdr_option``,
-        ``debug_logging``, ``hyperhdr_build``) by editing ``settings.json`` directly
-        without restarting Decky. Invalid external edits are logged and ignored so
+        Allows power users to toggle flags (e.g. ``show_hdr_option``,
+        ``debug_logging``) by editing ``settings.json`` directly without
+        restarting Decky. Invalid external edits are logged and ignored so
         the in-memory config stays intact.
         """
         if not self.config_file.exists():
@@ -521,7 +518,6 @@ class ConfigDockMixin:
         try:
             loaded = json.loads(self.config_file.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
-                old_build = self._get_hyperhdr_build()
                 merged = {**self.config, **loaded}
                 self.config = self._validate_config(merged)
                 self._apply_log_level()
@@ -529,18 +525,38 @@ class ConfigDockMixin:
                 decky.logger.info(
                     f"[HyperLED] Reloaded externally modified config from {self.config_file}"
                 )
-                new_build = self._get_hyperhdr_build()
-                if new_build != old_build:
-                    new_appimage = self._get_hyperhdr_appimage(new_build)
-                    decky.logger.info(
-                        f"[HyperLED] HyperHDR build changed: {old_build} -> {new_build} ({new_appimage.name})"
-                    )
                 return True
         except Exception as e:
             decky.logger.warning(
                 f"[HyperLED] Ignoring invalid external edit to {self.config_file}: {e}"
             )
         return False
+
+    def _chown_to_user(self, path: Path | str, recursive: bool = False) -> None:
+        """Ensure ``path`` is owned by the desktop user when running as root.
+
+        In ``HyperLED-root.zip`` builds, ``main.py`` runs as ``root`` while
+        user-space tools and manual edits run as the desktop user. Chowning
+        settings/profile/token files before ``os.replace()`` prevents root-owned
+        files from blocking unprivileged writes. Skipped when ``user_home`` is
+        itself owned by ``0:0`` (e.g. root-only appliances or FAT/exFAT mounts).
+        """
+        if os.geteuid() != 0:
+            return
+        try:
+            st = os.stat(self.user_home)
+            uid, gid = st.st_uid, st.st_gid
+            if uid == 0 and gid == 0:
+                return
+            os.chown(path, uid, gid)
+            if recursive and os.path.isdir(path):
+                for root_dir, dirs, files in os.walk(path):
+                    for d_name in dirs:
+                        os.chown(os.path.join(root_dir, d_name), uid, gid)
+                    for f_name in files:
+                        os.chown(os.path.join(root_dir, f_name), uid, gid)
+        except OSError as e:
+            decky.logger.debug(f"[HyperLED] chown {path} skipped: {e}")
 
     def _save_config(self):
         """Atomically persist ``self.config`` to ``settings.json`` via temp file + ``os.replace``.
@@ -552,6 +568,7 @@ class ConfigDockMixin:
         try:
             data = json.dumps(self.config, indent=2)
             tmp_file.write_text(data, encoding="utf-8")
+            self._chown_to_user(tmp_file)
             os.replace(tmp_file, self.config_file)
             try:
                 self._config_file_mtime_ns = self.config_file.stat().st_mtime_ns
@@ -571,21 +588,18 @@ class ConfigDockMixin:
         """
         decky.logger.debug("[HyperLED] get_config called")
         prev_show_hdr = self._is_hdr_option_enabled()
+        prev_auto_hdr = self._is_auto_hdr_enabled()
         reloaded = await asyncio.to_thread(self._refresh_config_from_disk_if_modified)
-        if reloaded and prev_show_hdr and not self._is_hdr_option_enabled():
-            if await self._can_use_hyperhdr_rpc():
-                active_id = (
-                    self._active_game_app_id
-                    if self._active_game_app_id
-                    and self._game_profile_path(self._active_game_app_id).is_file()
-                    else "default"
+        if reloaded and (
+            prev_show_hdr != self._is_hdr_option_enabled()
+            or prev_auto_hdr != self._is_auto_hdr_enabled()
+        ):
+            try:
+                await self._sync_hdr_from_bridge_signal(self._bridge_hdr_detected)
+            except Exception as e:
+                decky.logger.warning(
+                    f"[HyperLED] Failed syncing HDR after external config reload: {e}"
                 )
-                try:
-                    await self.apply_game_profile(active_id)
-                except Exception as e:
-                    decky.logger.warning(
-                        f"[HyperLED] Failed clearing HDR after show_hdr_option disabled: {e}"
-                    )
         return dict(self.config)
 
     async def set_config(self, cfg):
@@ -594,8 +608,7 @@ class ConfigDockMixin:
         Refreshes any external disk edits first (so fields omitted by the UI are
         not clobbered), then applies targeted side effects only for keys that
         actually changed:
-        - ``host`` / ``json_rpc_port`` / ``hyperhdr_build``: invalidate cached
-          HyperHDR RPC/DB state (and restart HyperHDR if the build switched).
+        - ``host`` / ``json_rpc_port``: invalidate cached HyperHDR RPC/DB state.
         - ``show_hdr_option`` turned off: re-apply active profile to disable HDR.
         - ``disable_when_undocked`` toggled while undocked: pause or resume services.
         - ``always_send_bridge_data`` toggled while LEDs are off: start or pause
@@ -628,24 +641,17 @@ class ConfigDockMixin:
                 f"[HyperLED] {len(changed_fields)} field(s) changed: {', '.join(changed_fields)}"
             )
 
-        if "host" in changed_fields or "json_rpc_port" in changed_fields or "hyperhdr_build" in changed_fields:
+        if "host" in changed_fields or "json_rpc_port" in changed_fields:
             self._setconfig_unauth_logged = False
             self._reset_hyperhdr_runtime_state()
 
         bridge_changed = any(k in changed_fields for k in BRIDGE_CONFIG_KEYS)
 
-        old_hyperhdr_build = self._get_hyperhdr_build()
         self.config.update(validated)
         if "debug_logging" in changed_fields:
             self._apply_log_level()
             decky.logger.info(
                 f"[HyperLED] Debug logging {'enabled' if self._is_debug_logging_enabled() else 'disabled'}"
-            )
-        if "hyperhdr_build" in changed_fields:
-            new_build = self._get_hyperhdr_build()
-            new_appimage = self._get_hyperhdr_appimage(new_build)
-            decky.logger.info(
-                f"[HyperLED] HyperHDR build changed: {old_hyperhdr_build} -> {new_build} ({new_appimage.name})"
             )
         self._save_config()
 
@@ -653,33 +659,13 @@ class ConfigDockMixin:
             decky.logger.debug("[HyperLED] Plugin shutting down, skipping runtime updates")
             return "saved"
 
-        if "hyperhdr_build" in changed_fields and await self.status_running():
-            decky.logger.info(
-                f"[HyperLED] Restarting HyperHDR to apply build '{self._get_hyperhdr_build()}'"
-            )
+        if "show_hdr_option" in changed_fields or "auto_hdr" in changed_fields:
             try:
-                await self.stop_hyperhdr()
-                await self.start_hyperhdr()
+                await self._sync_hdr_from_bridge_signal(self._bridge_hdr_detected)
             except Exception as e:
-                decky.logger.error(
-                    f"[HyperLED] Failed restarting HyperHDR after build change: {e}"
+                decky.logger.warning(
+                    f"[HyperLED] Failed syncing HDR after HDR config change: {e}"
                 )
-                raise
-
-        if "show_hdr_option" in changed_fields and not self._is_hdr_option_enabled():
-            if await self._can_use_hyperhdr_rpc():
-                active_id = (
-                    self._active_game_app_id
-                    if self._active_game_app_id
-                    and self._game_profile_path(self._active_game_app_id).is_file()
-                    else "default"
-                )
-                try:
-                    await self.apply_game_profile(active_id)
-                except Exception as e:
-                    decky.logger.warning(
-                        f"[HyperLED] Failed clearing HDR after show_hdr_option disabled: {e}"
-                    )
 
         if "disable_when_undocked" in changed_fields:
             docked = self._is_docked()

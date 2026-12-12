@@ -14,8 +14,22 @@ export const statusRunning = callable<[], boolean>("status_running");
 
 // --- Gamescope capture bridge & telemetry ---
 export const togglePipe = callable<[], string>("toggle_pipe");
+export const pausePipe = callable<[boolean?], string>("pause_pipe");
 export const statusPipe = callable<[], boolean>("status_pipe");
 export const getBridgeStatus = callable<[], BridgeStatus>("get_bridge_status");
+export const getKmsMonitors = callable<[], string[]>("get_kms_monitors");
+export const setKmsMonitor = callable<
+  [string],
+  { ok: boolean; monitor: string; reply: string }
+>("set_kms_monitor");
+export const setBridgeHdrMode = callable<
+  [string],
+  { ok: boolean; hdr: boolean; hdr_mode: string; reply: string }
+>("set_bridge_hdr_mode");
+export const setBridgeVerbose = callable<
+  [boolean],
+  { ok: boolean; verbose: boolean; reply: string }
+>("set_bridge_verbose");
 export const getDesktopCaptureInfo = callable<
   [],
   { supported: boolean; is_root: boolean; has_kms_cap: boolean }

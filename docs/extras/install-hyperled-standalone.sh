@@ -110,9 +110,9 @@ unzip -jo "${TMP_ZIP}" "HyperLED/bin/hyperled-bridge" -d "${INSTALL_DIR}" >/dev/
 chmod +x "${INSTALL_DIR}/hyperled-bridge"
 
 if [[ "${USE_REMOTE}" == false ]]; then
-  echo "Extracting unpatched HyperHDR.AppImage..."
-  unzip -jo "${TMP_ZIP}" "HyperLED/bin/HyperHDR.AppImage" -d "${INSTALL_DIR}" >/dev/null
-  chmod +x "${INSTALL_DIR}/HyperHDR.AppImage"
+  echo "Extracting HyperHDR-custom.AppImage..."
+  unzip -jo "${TMP_ZIP}" "HyperLED/bin/HyperHDR-custom.AppImage" -d "${INSTALL_DIR}" >/dev/null
+  chmod +x "${INSTALL_DIR}/HyperHDR-custom.AppImage"
 fi
 
 echo "Creating systemd user service(s) in ${SYSTEMD_USER_DIR}..."
@@ -127,7 +127,7 @@ systemd_quote() {
 
 QUOTED_INSTALL_DIR="$(systemd_quote "${INSTALL_DIR}")"
 QUOTED_USERDATA_DIR="$(systemd_quote "${USERDATA_DIR}")"
-QUOTED_HYPERHDR_BIN="$(systemd_quote "${INSTALL_DIR}/HyperHDR.AppImage")"
+QUOTED_HYPERHDR_BIN="$(systemd_quote "${INSTALL_DIR}/HyperHDR-custom.AppImage")"
 QUOTED_BRIDGE_BIN="$(systemd_quote "${INSTALL_DIR}/hyperled-bridge")"
 
 if [[ "${USE_REMOTE}" == false ]]; then
