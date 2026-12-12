@@ -1500,22 +1500,39 @@ class ProfilesMixin:
             setconfig_applied = bool(rpc_res.get("setconfig_applied", False))
 
             if setconfig_applied and led_enabled:
-                prev_boot_hdr = (
-                    bool(self._memory_db_state.get("boot_hdr_tone_mapping", False))
+                prev_mem_dict = (
+                    self._memory_db_state
                     if isinstance(self._memory_db_state, dict)
+                    else None
+                )
+                prev_boot_hdr = (
+                    bool(prev_mem_dict.get("boot_hdr_tone_mapping", False))
+                    if prev_mem_dict
                     else False
                 )
                 prev_db_hdr = (
-                    bool(self._memory_db_state.get("db_hdr_tone_mapping", False))
-                    if isinstance(self._memory_db_state, dict)
+                    bool(prev_mem_dict.get("db_hdr_tone_mapping", False))
+                    if prev_mem_dict
                     else False
+                )
+                prev_mem_sm = prev_mem_dict.get("smoothing") if prev_mem_dict else None
+                prev_mem_bb = prev_mem_dict.get("blackborderdetector") if prev_mem_dict else None
+                next_mem_sm = (
+                    target["smoothing"]
+                    if target["smoothing"].get("enable", True) or not isinstance(prev_mem_sm, dict)
+                    else {**prev_mem_sm, "enable": False}
+                )
+                next_mem_bb = (
+                    target["blackborderdetector"]
+                    if target["blackborderdetector"].get("enable", True) or not isinstance(prev_mem_bb, dict)
+                    else {**prev_mem_bb, "enable": False}
                 )
                 self._memory_db_state = {
                     "boot_hdr_tone_mapping": False if diff["hdr_db_changed"] else prev_boot_hdr,
                     "db_hdr_tone_mapping": False if diff["hdr_db_changed"] else prev_db_hdr,
                     "sparse_processing": bool(target["color"].get("sparse_processing", False)),
-                    "smoothing": json.loads(json.dumps(target["smoothing"])),
-                    "blackborderdetector": json.loads(json.dumps(target["blackborderdetector"])),
+                    "smoothing": json.loads(json.dumps(next_mem_sm)),
+                    "blackborderdetector": json.loads(json.dumps(next_mem_bb)),
                 }
 
             db_changed = False

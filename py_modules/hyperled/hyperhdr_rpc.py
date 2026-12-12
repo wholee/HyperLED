@@ -117,7 +117,8 @@ class HyperhdrRpcMixin:
         )
         is_local = self._is_local_host(target_host)
 
-        for attempt in range(2 if is_local and token is None else 1):
+        max_attempts = 2 if (is_local and token is None) else 1
+        for attempt in range(max_attempts):
             effective_token = (
                 token
                 if token is not None
@@ -146,12 +147,45 @@ class HyperhdrRpcMixin:
                     if not resp.get("success", False):
                         sock.close()
                         sock = None
-                        if is_local and attempt == 0:
+                        if attempt + 1 < max_attempts:
                             decky.logger.info(
                                 "[HyperLED] Local JSON-RPC token rejected; re-syncing token in HyperHDR database"
                             )
                             self._bootstrap_hyperhdr_database()
                             continue
+                        # If a stored token was revoked or belongs to a wiped DB while
+                        # HyperHDR does not require token auth on this connection (e.g.
+                        # localApiAuth=false or apiAuth=false), fall back to an
+                        # unauthenticated socket rather than locking out RPC.
+                        unauth_sock = None
+                        try:
+                            unauth_sock = socket.create_connection((target_host, rpc_port), timeout=timeout)
+                            unauth_sock.settimeout(timeout)
+                            req_resp = self._rpc_call(
+                                unauth_sock,
+                                {
+                                    "command": "authorize",
+                                    "subcommand": "tokenRequired",
+                                    "tan": 1,
+                                },
+                                expected_command="authorize-tokenRequired",
+                                expected_tan=1,
+                            )
+                            req_info = req_resp.get("info") if isinstance(req_resp, dict) else None
+                            if (
+                                req_resp.get("success", False)
+                                and isinstance(req_info, dict)
+                                and not bool(req_info.get("required", True))
+                            ):
+                                decky.logger.info(
+                                    f"[HyperLED] Stored token rejected on {target_host}:{rpc_port}, "
+                                    "but token auth is not required; proceeding unauthenticated"
+                                )
+                                return unauth_sock
+                        except Exception:
+                            pass
+                        if unauth_sock is not None:
+                            unauth_sock.close()
                         decky.logger.warning(
                             f"[HyperLED] HyperHDR JSONServer login failed on {target_host}:{rpc_port}: {resp}"
                         )
@@ -904,19 +938,39 @@ class HyperhdrRpcMixin:
                             clean_color,
                         )
                     if clean_smoothing is not None:
-                        merged_full_cfg["smoothing"] = self._merge_section_preserving_unknown_keys(
+                        existing_sm = (
                             merged_full_cfg.get("smoothing")
                             if isinstance(merged_full_cfg.get("smoothing"), dict)
-                            else None,
-                            clean_smoothing,
+                            else None
                         )
+                        if (
+                            isinstance(diff, dict)
+                            and not clean_smoothing.get("enable", True)
+                            and isinstance(existing_sm, dict)
+                        ):
+                            merged_full_cfg["smoothing"] = {**existing_sm, "enable": False}
+                        else:
+                            merged_full_cfg["smoothing"] = self._merge_section_preserving_unknown_keys(
+                                existing_sm,
+                                clean_smoothing,
+                            )
                     if clean_bb is not None:
-                        merged_full_cfg["blackborderdetector"] = self._merge_section_preserving_unknown_keys(
+                        existing_bb = (
                             merged_full_cfg.get("blackborderdetector")
                             if isinstance(merged_full_cfg.get("blackborderdetector"), dict)
-                            else None,
-                            clean_bb,
+                            else None
                         )
+                        if (
+                            isinstance(diff, dict)
+                            and not clean_bb.get("enable", True)
+                            and isinstance(existing_bb, dict)
+                        ):
+                            merged_full_cfg["blackborderdetector"] = {**existing_bb, "enable": False}
+                        else:
+                            merged_full_cfg["blackborderdetector"] = self._merge_section_preserving_unknown_keys(
+                                existing_bb,
+                                clean_bb,
+                            )
                     if clean_bg is not None:
                         merged_full_cfg["backgroundEffect"] = self._merge_section_preserving_unknown_keys(
                             merged_full_cfg.get("backgroundEffect")
@@ -1193,7 +1247,7 @@ class HyperhdrRpcMixin:
             return {"active": False, "source_name": "", "is_default": target_id == "default"}
 
         source_name = (
-            "Default profile"
+            "Global profile"
             if target_id == "default"
             else str(profile.get("name") or f"App {target_id}")
         )
