@@ -492,6 +492,10 @@
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
+    window.addEventListener("hashchange", () => {
+      const nextHash = (location.hash || "").replace("#", "").trim();
+      if (nextHash) switchTab(nextHash);
+    });
 
     $("btn-toggle-hyperhdr").addEventListener("click", async () => {
       try {
@@ -882,7 +886,8 @@
     if (version) $("app-version").textContent = `v${version}`;
     const initialHash = (location.hash || "").replace("#", "");
     switchTab(initialHash || "led-hardware");
-    await Promise.all([loadHardwareTab(), loadProfileListAndCurrent("default"), loadSettingsTab()]);
+    const activeProfileId = await rpc("get_active_profile_id").catch(() => "default");
+    await Promise.all([loadHardwareTab(), loadProfileListAndCurrent(activeProfileId || "default"), loadSettingsTab()]);
     startEventsStream();
   }
 
