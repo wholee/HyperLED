@@ -20,7 +20,9 @@ import asyncio
 import json
 import os
 import pwd
+import secrets
 import signal
+import stat
 import time
 from collections import deque
 from pathlib import Path
@@ -206,8 +208,65 @@ class ProcessBridgeMixin:
                     pass
 
     # ---------------------------------------------------
-    # Process recovery
+    # Process recovery & private FlatBuffers IPC socket
     # ---------------------------------------------------
+
+    @staticmethod
+    def _read_proc_environ(pid: int) -> dict[str, str]:
+        """Read NUL-delimited environment variables from ``/proc/<pid>/environ``."""
+        try:
+            raw = Path(f"/proc/{int(pid)}/environ").read_bytes()
+        except OSError:
+            return {}
+        env_map: dict[str, str] = {}
+        for entry in raw.split(b"\x00"):
+            if b"=" not in entry:
+                continue
+            key_b, val_b = entry.split(b"=", 1)
+            key = key_b.decode("utf-8", errors="ignore").strip()
+            if key:
+                env_map[key] = val_b.decode("utf-8", errors="replace")
+        return env_map
+
+    def _resolve_private_flatbuf_socket_path(self) -> str:
+        """Ensure a ``0o700`` user-owned directory exists and return the private FlatBuffers socket path."""
+        uid, gid, _, _ = self._resolve_user_identity()
+        runtime_dir = self._resolve_runtime_dir(uid)
+        sock_dir = (
+            runtime_dir / "hyperled"
+            if runtime_dir is not None
+            else Path(f"/tmp/hyperled-{uid}")
+        )
+        if sock_dir.is_symlink():
+            raise RuntimeError(f"Refusing symlinked socket directory: {sock_dir}")
+        sock_dir.mkdir(parents=True, exist_ok=True)
+        st = os.lstat(sock_dir)
+        if not stat.S_ISDIR(st.st_mode):
+            raise RuntimeError(f"Socket parent path is not a directory: {sock_dir}")
+        if os.geteuid() == 0 and (uid != 0 or gid != 0):
+            try:
+                os.chown(sock_dir, uid, gid)
+            except OSError:
+                pass
+        try:
+            os.chmod(sock_dir, 0o700)
+        except OSError:
+            pass
+        return str(sock_dir / "hyperhdr-flatbuf.sock")
+
+    def _get_active_flatbuf_socket_path(self) -> str:
+        """Return the active private FlatBuffers UNIX socket path for local HyperHDR."""
+        if getattr(self, "_flatbuf_socket_path", ""):
+            return self._flatbuf_socket_path
+        if self._is_local_host(self.config.get("host", "127.0.0.1")):
+            try:
+                self._flatbuf_socket_path = self._resolve_private_flatbuf_socket_path()
+                return self._flatbuf_socket_path
+            except Exception as e:
+                decky.logger.warning(
+                    f"[HyperLED] Failed resolving private FlatBuffers socket directory: {e}"
+                )
+        return str(self.config.get("socket_path") or "/tmp/hyperhdr-domain")
 
     def _recover_existing_process(self):
         """Scan running processes on startup to re-attach to surviving daemons.
@@ -215,7 +274,9 @@ class ProcessBridgeMixin:
         If Decky reloads the plugin without cleanly unloading it, HyperHDR or
         ``hyperled-bridge`` may still be running. HyperHDR is matched either by
         the AppImage wrapper filename or by the FUSE-mounted ``/tmp/.mount_*``
-        inner binary running with this plugin's ``--userdata`` directory.
+        inner binary running with this plugin's ``--userdata`` directory, and
+        its ``HYPERLED_RPC_SECRET`` and ``HYPERLED_FLATBUF_UNIX_SOCKET``
+        variables are recovered from ``/proc/<pid>/environ``.
         One-shot bridge CLI control invocations (``-P``, ``-R``, ``-S``, ``-q``) are
         excluded so we only attach to the resident bridge daemon.
         """
@@ -237,7 +298,7 @@ class ProcessBridgeMixin:
                     or any(arg.startswith(f"--userdata={userdata_str}") for arg in cmdline[1:])
                 )
 
-                if not self.hyperhdr_proc and (
+                is_matching_hyperhdr = (
                     exe_name == HYPERHDR_APPIMAGE_FILENAME
                     or (
                         exe_name == "hyperhdr"
@@ -247,12 +308,22 @@ class ProcessBridgeMixin:
                             or has_matching_userdata
                         )
                     )
-                ):
-                    if has_matching_userdata or exe_name == HYPERHDR_APPIMAGE_FILENAME:
+                ) and (has_matching_userdata or exe_name == HYPERHDR_APPIMAGE_FILENAME)
+
+                if is_matching_hyperhdr:
+                    if not self.hyperhdr_proc:
                         decky.logger.info(
                             f"[HyperLED] Attached to existing process PID {proc.pid}"
                         )
                         self.hyperhdr_proc = psutil.Process(proc.pid)
+                    if not self._rpc_secret or not self._flatbuf_socket_path:
+                        proc_env = self._read_proc_environ(proc.pid)
+                        secret = str(proc_env.get("HYPERLED_RPC_SECRET") or "").strip()
+                        fb_sock = str(proc_env.get("HYPERLED_FLATBUF_UNIX_SOCKET") or "").strip()
+                        if len(secret) > 36 and not self._rpc_secret:
+                            self._rpc_secret = secret
+                        if fb_sock and not self._flatbuf_socket_path:
+                            self._flatbuf_socket_path = fb_sock
 
                 if (
                     not self.pipe_proc
@@ -287,6 +358,8 @@ class ProcessBridgeMixin:
             result = await self._start_hyperhdr_locked()
         if result == "HyperHDR started":
             await self._apply_initial_profile_after_start()
+            if await self.status_pipe():
+                await self._reconfigure_running_bridge()
         return result
 
     def _prepare_hyperhdr_db_before_start(self) -> tuple[dict, dict]:
@@ -465,7 +538,6 @@ class ProcessBridgeMixin:
     async def _apply_initial_profile_after_start(
         self,
         trigger_foreground: bool = True,
-        allow_db_restart: bool = False,
     ) -> None:
         """Apply the active game profile or Master settings default profile once HyperHDR RPC is ready."""
         target_id = "default"
@@ -482,7 +554,6 @@ class ProcessBridgeMixin:
                 res = await self.apply_game_profile(
                     target_id,
                     trigger_foreground=trigger_foreground,
-                    allow_db_restart=allow_db_restart,
                 )
                 if res.startswith("Applied "):
                     decky.logger.debug(
@@ -529,15 +600,23 @@ class ProcessBridgeMixin:
         boot_live_state, boot_mem_state = await asyncio.to_thread(
             self._prepare_hyperhdr_db_before_start
         )
-        await self._resolve_stale_socket()
 
         uid, gid, username, extra_groups = self._resolve_user_identity()
+        runtime_dir = self._resolve_runtime_dir(uid)
+        self._flatbuf_socket_path = self._resolve_private_flatbuf_socket_path()
+        self._rpc_secret = secrets.token_hex(32)
+        await self._resolve_stale_socket()
+
         env = {
             "HOME": str(self.user_home),
             "USER": str(getattr(decky, "DECKY_USER", "") or username or "deck"),
             "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
             "LANG": "en_US.UTF-8",
+            "HYPERLED_RPC_SECRET": self._rpc_secret,
+            "HYPERLED_FLATBUF_UNIX_SOCKET": self._flatbuf_socket_path,
         }
+        if runtime_dir is not None:
+            env["XDG_RUNTIME_DIR"] = str(runtime_dir)
 
         cmd = [
             str(appimage),
@@ -613,6 +692,7 @@ class ProcessBridgeMixin:
                 await self._finish_task(self.hyperhdr_log_task)
                 await self._finish_task(self.hyperhdr_watch_task)
                 self.hyperhdr_proc = None
+                self._rpc_secret = ""
                 self._reset_hyperhdr_runtime_state()
                 raise RuntimeError(
                     f"HyperHDR exited immediately with code {proc.returncode}"
@@ -647,6 +727,7 @@ class ProcessBridgeMixin:
         decky.logger.debug("[HyperLED] stop_hyperhdr called")
 
         if not await self.status_running():
+            self._rpc_secret = ""
             self._reset_hyperhdr_runtime_state()
             return "HyperHDR not running"
 
@@ -655,6 +736,7 @@ class ProcessBridgeMixin:
         try:
             await self._terminate_proc(proc, "HyperHDR", timeout=5.0, kill_pg=True)
             self.hyperhdr_proc = None
+            self._rpc_secret = ""
             self._reset_hyperhdr_runtime_state()
             await self._finish_task(self.hyperhdr_log_task)
             await self._finish_task(self.hyperhdr_watch_task)
@@ -987,7 +1069,7 @@ class ProcessBridgeMixin:
         cfg_args.extend(["-H", self._desired_bridge_hdr_mode()])
 
         if self.config.get("connection_type") == "socket":
-            cfg_args.extend(["-u", str(self.config["socket_path"])])
+            cfg_args.extend(["-u", self._get_active_flatbuf_socket_path()])
         else:
             cfg_args.extend([
                 "-i", str(self.config["host"]),
@@ -1126,8 +1208,8 @@ class ProcessBridgeMixin:
         port = int(self.config.get("port", 19400))
         w, h = self._get_effective_capture_resolution()
         fps = int(self.config["fps"])
-        if self.config.get("connection_type") == "socket" and self.config.get("socket_path"):
-            unix_arg = str(self.config["socket_path"])
+        if self.config.get("connection_type") == "socket":
+            unix_arg = self._get_active_flatbuf_socket_path()
         else:
             unix_arg = "-"
         startup_ms = int(self.config["tcp_startup_timeout"])
@@ -1337,7 +1419,7 @@ class ProcessBridgeMixin:
 
     def _get_configured_bridge_target(self) -> str:
         if self.config.get("connection_type") == "socket":
-            return f"unix:{self.config.get('socket_path', '')}"
+            return f"unix:{self._get_active_flatbuf_socket_path()}"
         return f"{self.config.get('host', '')}:{int(self.config.get('port', 19400))}"
 
     async def _query_bridge_status(self) -> dict | None:

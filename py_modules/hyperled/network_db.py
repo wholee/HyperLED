@@ -1,47 +1,32 @@
-"""Network discovery, JSON-RPC token persistence, and direct HyperHDR SQLite access.
+"""Network discovery and pre-start HyperHDR SQLite database staging.
 
 This module defines :class:`HyperhdrDatabaseMixin`, mixed into the main Decky
 ``Plugin`` class (see ``main.py``). It owns:
 
-- Discovering reachable LAN IPv4 addresses and HyperHDR Web UI ports / LED
-  controller type so the frontend can display a direct Web UI link and warn
-  when HyperHDR is still configured with its dummy ``file`` controller.
-- Managing per-host JSON-RPC API tokens in ``settings_dir/tokens.json`` (with
-  ``0o600`` permissions and localhost alias fallback).
-- Directly inspecting and patching HyperHDR's SQLite database
-  (``runtime_dir/hyperhdr/db/hyperhdr.db``) on local hosts. Direct DB writes
-  (optionally followed by a controlled daemon restart) are required when:
-  - Bootstrapping an API token and ``network``/``jsonServer``/``flatbufServer``
-    settings so the plugin can authenticate and stream frames out of the box.
-  - Persisting settings that HyperHDR's lightweight live JSON-RPC commands
-    cannot modify when ``setconfig`` is admin-gated or unavailable (such as
-    ``sparse_processing``, smoothing interpolator tuning, blackborder detector
-    parameters, or boot-time HDR tone-mapping LUT initialization).
-  - Pre-staging profile changes while HyperHDR is stopped.
+- Discovering reachable LAN IPv4 addresses and the configured LED controller
+  type (via live ``config/getconfig`` RPC when running, falling back to
+  ``hyperhdr.db`` when stopped) so the frontend can warn when HyperHDR is still
+  configured with its default ``file`` controller.
+- Pre-start seeding and offline profile staging of HyperHDR's SQLite database
+  (``runtime_dir/hyperhdr/db/hyperhdr.db``) while HyperHDR is stopped.
 
-Remote hosts (where :meth:`_is_local_host` is False) never touch the local
-SQLite database and rely solely on JSON-RPC with their stored host token.
+While HyperHDR is running, all runtime configuration updates flow exclusively
+over authenticated loopback JSON-RPC (``127.0.0.1:19444`` via
+``HYPERLED_RPC_SECRET``) without direct SQLite writes or daemon restarts.
 """
 
 import asyncio
-import hashlib
 import ipaddress
 import json
-import os
-import re
-import secrets
 import socket
 import sqlite3
 import time
-import uuid
 
 import decky
 import psutil
 
 from .constants import (
     DEFAULT_JSONSERVER_PORT,
-    DEFAULT_WEBUI_HTTP_PORT,
-    DEFAULT_WEBUI_HTTPS_PORT,
     GLOBAL_HYPERHDR_SETTINGS_TYPES,
     LOCAL_HOST_ALIASES,
     VIRTUAL_IFACE_PREFIXES,
@@ -160,174 +145,71 @@ class HyperhdrDatabaseMixin:
             return default
         return port_val if 1 <= port_val <= 65535 else default
 
-    def _read_hyperhdr_webui_ports_and_controller(self) -> tuple[int, int, str]:
-        """Read HyperHDR HTTP/HTTPS Web UI ports and LED controller type from SQLite DB."""
-        http_port = DEFAULT_WEBUI_HTTP_PORT
-        https_port = DEFAULT_WEBUI_HTTPS_PORT
+    def _read_hyperhdr_controller_type(self) -> str:
+        """Read the active HyperHDR LED controller type from live RPC or SQLite fallback."""
+        if self._is_proc_alive(self.hyperhdr_proc) or not self._is_local_host(
+            self.config.get("host", "127.0.0.1")
+        ):
+            sock = self._open_rpc_socket(timeout=1.0)
+            if sock is not None:
+                try:
+                    resp = self._rpc_call(
+                        sock,
+                        {"command": "config", "subcommand": "getconfig", "tan": 21},
+                        expected_command="config-getconfig",
+                        expected_tan=21,
+                    )
+                    info = resp.get("info") if isinstance(resp, dict) else None
+                    dev = info.get("device") if isinstance(info, dict) else None
+                    raw_type = dev.get("type") if isinstance(dev, dict) else None
+                    if isinstance(raw_type, str) and raw_type.strip():
+                        return raw_type.strip().lower()
+                except Exception:
+                    pass
+                finally:
+                    sock.close()
+
         controller_type = ""
         if not self.hyperhdr_db_file.is_file():
-            return http_port, https_port, controller_type
+            return controller_type
         try:
             with self._db_lock:
                 conn = sqlite3.connect(str(self.hyperhdr_db_file), timeout=5.0)
                 try:
-                    raw_web = self._read_db_setting_locked(conn, "webConfig")
                     raw_device = self._read_db_setting_locked(conn, "device", instance=0)
                 finally:
                     conn.close()
-            if isinstance(raw_web, dict):
-                http_port = self._parse_valid_port(
-                    raw_web.get("port"), DEFAULT_WEBUI_HTTP_PORT
-                )
-                https_port = self._parse_valid_port(
-                    raw_web.get("sslPort"), DEFAULT_WEBUI_HTTPS_PORT
-                )
             if isinstance(raw_device, dict):
                 raw_type = raw_device.get("type")
                 if isinstance(raw_type, str):
                     controller_type = raw_type.strip().lower()
         except Exception as e:
             decky.logger.debug(
-                f"[HyperLED] Failed reading webConfig/device from HyperHDR DB: {e}"
+                f"[HyperLED] Failed reading device from HyperHDR DB: {e}"
             )
-        return http_port, https_port, controller_type
+        return controller_type
 
     async def get_hyperhdr_webui_info(self) -> dict:
-        """Return reachable LAN IP, HyperHDR Web UI ports, and LED controller info."""
+        """Return reachable LAN IP and active HyperHDR LED controller status."""
 
         def _resolve() -> dict:
             lan_ips = self._get_local_lan_ips()
-            http_port, https_port, controller_type = (
-                self._read_hyperhdr_webui_ports_and_controller()
-            )
+            controller_type = self._read_hyperhdr_controller_type()
             primary_ip = lan_ips[0] if lan_ips else "127.0.0.1"
             return {
                 "ip": primary_ip,
                 "ips": lan_ips,
-                "http_port": http_port,
-                "https_port": https_port,
+                "http_port": 0,
+                "https_port": 0,
                 "controller_type": controller_type,
                 "is_debug_file_controller": controller_type == "file",
             }
 
         return await asyncio.to_thread(_resolve)
 
-    def _load_tokens(self) -> None:
-        """Load per-host JSON-RPC tokens from ``tokens.json`` under ``_tokens_lock``.
-
-        Supports both the current metadata-dict schema and legacy flat
-        ``{host: "token_string"}`` entries.
-        """
-        with self._tokens_lock:
-            self.host_tokens = {}
-            if not self.tokens_file.is_file():
-                return
-            try:
-                raw = json.loads(self.tokens_file.read_text(encoding="utf-8"))
-                if not isinstance(raw, dict):
-                    return
-                for raw_host, entry in raw.items():
-                    key = self._normalize_host_key(raw_host)
-                    if not key:
-                        continue
-                    if isinstance(entry, str) and entry.strip():
-                        self.host_tokens[key] = {
-                            "host": str(raw_host).strip(),
-                            "token": entry.strip(),
-                            "id": "",
-                            "comment": "HyperLED",
-                            "json_rpc_port": DEFAULT_JSONSERVER_PORT,
-                            "updated_at": "",
-                        }
-                    elif isinstance(entry, dict):
-                        tok = str(entry.get("token") or "").strip()
-                        if tok:
-                            self.host_tokens[key] = {
-                                "host": str(entry.get("host") or raw_host).strip(),
-                                "token": tok,
-                                "id": str(entry.get("id") or "").strip(),
-                                "comment": str(entry.get("comment") or "HyperLED").strip(),
-                                "json_rpc_port": int(
-                                    entry.get("json_rpc_port") or DEFAULT_JSONSERVER_PORT
-                                ),
-                                "updated_at": str(entry.get("updated_at") or "").strip(),
-                            }
-            except Exception as e:
-                decky.logger.warning(f"[HyperLED] Failed loading tokens store: {e}")
-
-    def _save_tokens(self) -> None:
-        """Atomically persist ``host_tokens`` to ``tokens.json`` with ``0o600`` permissions."""
-        with self._tokens_lock:
-            tmp_file = self.tokens_file.with_suffix(".tmp")
-            try:
-                tmp_file.write_text(
-                    json.dumps(self.host_tokens, indent=2),
-                    encoding="utf-8",
-                )
-                os.chmod(tmp_file, 0o600)
-                self._chown_to_user(tmp_file)
-                os.replace(tmp_file, self.tokens_file)
-            except OSError as e:
-                tmp_file.unlink(missing_ok=True)
-                decky.logger.error(f"[HyperLED] Failed saving tokens store: {e}")
-
-    def _get_token_entry_for_host(self, host: str | None = None) -> dict | None:
-        """Return a copy of the stored token entry for ``host`` (defaulting to configured host).
-
-        For loopback targets, falls back across ``127.0.0.1``, ``localhost``, and
-        ``::1`` so locally provisioned tokens match regardless of alias spelling.
-        """
-        target = host if host is not None else self.config.get("host", "127.0.0.1")
-        key = self._normalize_host_key(self._strip_host_brackets(target))
-        if not key:
-            return None
-        with self._tokens_lock:
-            entry = self.host_tokens.get(key)
-            if entry is None and key in LOCAL_HOST_ALIASES:
-                for alias in ("127.0.0.1", "localhost", "::1"):
-                    if alias in self.host_tokens:
-                        entry = self.host_tokens[alias]
-                        break
-            return dict(entry) if isinstance(entry, dict) else None
-
-    def _get_token_for_host(self, host: str | None = None) -> str | None:
-        entry = self._get_token_entry_for_host(host)
-        if isinstance(entry, dict):
-            tok = str(entry.get("token") or "").strip()
-            return tok or None
-        return None
-
-    def _store_host_token(
-        self,
-        host: str,
-        token: str,
-        token_id: str = "",
-        comment: str = "HyperLED",
-        json_rpc_port: int = DEFAULT_JSONSERVER_PORT,
-    ) -> None:
-        clean_host = str(host).strip()
-        key = self._normalize_host_key(clean_host)
-        if not key or not token.strip():
-            return
-        with self._tokens_lock:
-            self.host_tokens[key] = {
-                "host": clean_host,
-                "token": token.strip(),
-                "id": str(token_id or "").strip(),
-                "comment": str(comment or "HyperLED").strip(),
-                "json_rpc_port": int(json_rpc_port),
-                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            }
-        self._save_tokens()
-
     @staticmethod
     def _utc_iso_now() -> str:
         return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
-
-    @staticmethod
-    def _hash_hyperhdr_token(token: str) -> bytes:
-        """Match HyperHDR AuthTable::hashToken (SHA-512 lowercase hex stored as SQLite BLOB)."""
-        return hashlib.sha512(token.strip().encode("utf-8")).hexdigest().encode("ascii")
 
     def _open_hyperhdr_db_locked(self) -> sqlite3.Connection:
         """Open ``hyperhdr.db`` with a 5s busy timeout and ensure ``auth``/``settings`` tables exist.
@@ -454,11 +336,10 @@ class HyperhdrDatabaseMixin:
 
     @staticmethod
     def _build_required_network_db_config(existing_net: dict | None = None) -> dict:
-        """Build HyperHDR's ``network`` config row preserving user flags.
+        """Build HyperHDR's ``network`` config row enforcing authenticated loopback API access.
 
-        Forces ``apiAuth=True`` (token auth enabled) and ``localApiAuth=False``
-        (loopback API permitted without blocking the plugin) while preserving
-        ``localAdminAuth``, ``internetAccessAPI``, and ``ipWhitelist``. Note:
+        Headless HyperHDR binds ``JsonServer`` strictly to ``127.0.0.1`` and
+        authenticates ``authorize/login`` via ``HYPERLED_RPC_SECRET``. Note:
         ``restirctedInternetAccessAPI`` intentionally matches HyperHDR's upstream
         spelling.
         """
@@ -472,13 +353,11 @@ class HyperhdrDatabaseMixin:
         return {
             **base,
             "apiAuth": True,
-            "internetAccessAPI": bool(base.get("internetAccessAPI", False)),
-            "restirctedInternetAccessAPI": bool(
-                base.get("restirctedInternetAccessAPI", False)
-            ),
+            "internetAccessAPI": False,
+            "restirctedInternetAccessAPI": False,
             "ipWhitelist": whitelist,
-            "localApiAuth": False,
-            "localAdminAuth": bool(base.get("localAdminAuth", True)),
+            "localApiAuth": True,
+            "localAdminAuth": True,
         }
 
     def _build_flatbuf_db_config(
@@ -503,113 +382,44 @@ class HyperhdrDatabaseMixin:
         }
 
     def _bootstrap_hyperhdr_database(self) -> dict:
-        """Ensure local HyperHDR DB has a provisioned app token and required JSON-RPC/FlatBuffers settings.
-
-        Reuses any existing 36-char UUID token from ``tokens.json`` (or mints a
-        new UUIDv4 + unique 5-char ID), stores its SHA-512 hex digest as a SQLite
-        BLOB in ``auth`` matching HyperHDR's ``AuthTable::hashToken``, and upserts
-        ``network``, ``jsonServer``, and ``flatbufServer`` in a single committed
-        transaction under ``_db_lock``. Returns ``daemon_reload_needed=True`` when
-        any setting row changed so callers know whether an already-running daemon
-        must be restarted to pick up the new settings.
-        """
+        """Seed baseline ``network``, ``jsonServer``, and ``flatbufServer`` rows in ``hyperhdr.db`` while stopped."""
         rpc_port = int(self.config.get("json_rpc_port", DEFAULT_JSONSERVER_PORT))
-        entry = self._get_token_entry_for_host("127.0.0.1")
-        existing_tok = str(entry.get("token") or "").strip() if isinstance(entry, dict) else ""
-        existing_id = str(entry.get("id") or "").strip() if isinstance(entry, dict) else ""
-
-        created_new_token = False
-        if len(existing_tok) == 36:
-            token = existing_tok
-            token_id = (
-                existing_id
-                if re.match(r"^[a-zA-Z0-9_-]{5}$", existing_id)
-                else secrets.token_hex(3)[:5]
-            )
-        else:
-            token = str(uuid.uuid4())
-            token_id = secrets.token_hex(3)[:5]
-            created_new_token = True
-
-        token_blob = sqlite3.Binary(self._hash_hyperhdr_token(token))
-        inserted_db_token = False
-        daemon_reload_needed = False
+        settings_updated = False
 
         try:
             with self._db_lock:
                 conn = self._open_hyperhdr_db_locked()
                 try:
-                    tok_row = conn.execute(
-                        "SELECT id FROM auth WHERE token = ? LIMIT 1",
-                        (token_blob,),
-                    ).fetchone()
-                    if not tok_row:
-                        while conn.execute(
-                            "SELECT 1 FROM auth WHERE id = ? LIMIT 1",
-                            (token_id,),
-                        ).fetchone():
-                            token_id = secrets.token_hex(3)[:5]
-                        now_iso = self._utc_iso_now()
-                        conn.execute(
-                            """
-                            INSERT INTO auth (
-                                user, password, token, salt, comment, portal_token, id, created_at, last_use
-                            ) VALUES (NULL, NULL, ?, NULL, ?, NULL, ?, ?, ?)
-                            """,
-                            (token_blob, "HyperLED", token_id, now_iso, ""),
-                        )
-                        inserted_db_token = True
-                    elif tok_row[0] and str(tok_row[0]).strip():
-                        token_id = str(tok_row[0]).strip()
-
                     existing_net = self._read_db_setting_locked(conn, "network")
                     net_cfg = self._build_required_network_db_config(
                         existing_net if isinstance(existing_net, dict) else None
                     )
                     if self._write_db_setting_locked(conn, "network", net_cfg):
-                        daemon_reload_needed = True
+                        settings_updated = True
 
                     json_srv_cfg = {"port": rpc_port}
                     if self._write_db_setting_locked(conn, "jsonServer", json_srv_cfg):
-                        daemon_reload_needed = True
+                        settings_updated = True
 
                     existing_fbs = self._read_db_setting_locked(conn, "flatbufServer")
                     fbs_cfg = self._build_flatbuf_db_config(
                         existing_fbs if isinstance(existing_fbs, dict) else None
                     )
                     if self._write_db_setting_locked(conn, "flatbufServer", fbs_cfg):
-                        daemon_reload_needed = True
+                        settings_updated = True
 
                     conn.commit()
                 finally:
                     conn.close()
 
-            if created_new_token or not entry or entry.get("id") != token_id:
-                self._store_host_token(
-                    host="127.0.0.1",
-                    token=token,
-                    token_id=token_id,
-                    comment="HyperLED",
-                    json_rpc_port=rpc_port,
-                )
-            self._setconfig_unauth_logged = False
-
-            if inserted_db_token:
+            if settings_updated:
                 decky.logger.info(
-                    f"[HyperLED] Provisioned HyperHDR API token in SQLite DB (id={token_id}, new={created_new_token})"
-                )
-            if daemon_reload_needed:
-                decky.logger.info(
-                    "[HyperLED] Updated required HyperHDR database settings (network/jsonServer/flatbufServer)"
+                    "[HyperLED] Seeded required HyperHDR database settings (network/jsonServer/flatbufServer)"
                 )
         except Exception as e:
             decky.logger.error(f"[HyperLED] Failed bootstrapping HyperHDR SQLite database: {e}")
 
-        return {
-            "token_created": created_new_token,
-            "token_inserted": inserted_db_token,
-            "daemon_reload_needed": daemon_reload_needed,
-        }
+        return {"settings_updated": settings_updated}
 
     @staticmethod
     def _merge_section_preserving_unknown_keys(
@@ -864,83 +674,10 @@ class HyperhdrDatabaseMixin:
                     conn.close()
             if any_changed:
                 decky.logger.debug(
-                    f"[HyperLED] Applied settings update to HyperHDR SQLite database (restart_needed={restart_needed})"
+                    f"[HyperLED] Staged settings update to HyperHDR SQLite database"
                 )
             return {"ok": True, "changed": any_changed, "restart_needed": restart_needed}
         except Exception as e:
             decky.logger.error(f"[HyperLED] Failed updating HyperHDR SQLite database: {e}")
             return {"ok": False, "changed": False, "restart_needed": False}
-
-    async def _restart_hyperhdr_for_db_changes(
-        self,
-        target_profile: dict | None = None,
-        foreground_effect: dict | None = None,
-        trigger_foreground: bool = False,
-    ) -> bool:
-        """Restart local HyperHDR so direct SQLite settings edits become active in memory.
-
-        Guarded by ``_restarting_for_db`` (preventing re-entrant restart loops)
-        and serialized under ``_hyperhdr_lock``. Stops HyperHDR *before* writing
-        ``target_profile`` to ``hyperhdr.db`` so the shutting-down daemon cannot
-        flush stale in-memory settings over our SQLite edits, starts it back up,
-        and then reconciles live RPC state (passing ``allow_db_restart=False`` on
-        the fallback path to guarantee no recursive restart).
-        """
-        if self._shutting_down or self._restarting_for_db:
-            return False
-        if not await self.status_running():
-            return False
-        self._ensure_locks()
-        self._restarting_for_db = True
-        try:
-            decky.logger.info(
-                "[HyperLED] Restarting local HyperHDR to activate SQLite database edits"
-            )
-            async with self._hyperhdr_lock:
-                await self._stop_hyperhdr_locked()
-                if isinstance(target_profile, dict) and target_profile.get("enabled", True) is not False:
-                    await asyncio.to_thread(
-                        self._apply_sections_to_hyperhdr_db,
-                        target_profile.get("color"),
-                        target_profile.get("smoothing"),
-                        target_profile.get("blackborderdetector"),
-                        target_profile.get("backgroundEffect"),
-                        foreground_effect,
-                        False,
-                        False,
-                        False,
-                    )
-                res = await self._start_hyperhdr_locked()
-            if res == "HyperHDR started":
-                if isinstance(target_profile, dict):
-                    wants_hdr = self._wants_hdr_tonemapping_for_profile(
-                        target_profile.get("app_id", "default"),
-                        target_profile.get("hdr", False),
-                    )
-                    live_target = dict(
-                        target_profile,
-                        hdr=bool(
-                            wants_hdr
-                            and self._bridge_hdr_detected
-                            and self._can_hyperhdr_live_lut_hdr()
-                        ),
-                    )
-                    await self._sync_post_start_live_rpc(
-                        live_target,
-                        foreground_effect=foreground_effect if trigger_foreground else None,
-                    )
-                else:
-                    await self._apply_initial_profile_after_start(
-                        trigger_foreground=trigger_foreground,
-                        allow_db_restart=False,
-                    )
-                return True
-            return False
-        except Exception as e:
-            decky.logger.error(
-                f"[HyperLED] Failed restarting HyperHDR for database changes: {e}"
-            )
-            return False
-        finally:
-            self._restarting_for_db = False
 

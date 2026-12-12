@@ -8,9 +8,12 @@ Key responsibilities:
 - **Wire framing**: Newline-delimited JSON request/response framing with
   ``command`` and ``tan`` (Transaction Number) matching to filter out
   unsolicited HyperHDR push events on the same TCP stream.
-- **Authentication & local token self-healing**: Logs in with per-host tokens
-  from ``tokens.json``; for local daemons, re-bootstraps the loopback token in
-  HyperHDR's SQLite DB and retries once if rejected.
+- **Authentication**: Authenticates against the loopback-bound headless HyperHDR
+  JSONServer (``127.0.0.1:19444``) using the ephemeral ``HYPERLED_RPC_SECRET``
+  passed in the child process environment at launch (or recovered from
+  ``/proc/<pid>/environ`` across Decky reloads), granting full admin RPC access
+  (``config/getconfig`` and ``config/setconfig``) without touching SQLite auth
+  tables or disk tokens.
 - **State introspection**: Combines ``config/getconfig`` (DB-backed config)
   with ``serverinfo`` (live component toggles, HDR mode, priority channels, and
   active color adjustments) to populate ``_live_applied_state`` and
@@ -98,13 +101,7 @@ class HyperhdrRpcMixin:
         port: int | None = None,
         timeout: float = 1.5,
     ) -> socket.socket | None:
-        """Open a TCP connection to HyperHDR JSONServer and authenticate if a token is configured.
-
-        For local hosts (when no explicit ``token`` override is provided),
-        performs up to two attempts: if the loopback token is missing or
-        rejected by HyperHDR, re-syncs the token into HyperHDR's SQLite DB via
-        ``_bootstrap_hyperhdr_database()`` and retries once.
-        """
+        """Open a TCP connection to HyperHDR JSONServer and authenticate with ``HYPERLED_RPC_SECRET``."""
         raw_host = str(
             host if host is not None else self.config.get("host", "127.0.0.1")
         ).strip()
@@ -116,86 +113,40 @@ class HyperhdrRpcMixin:
             port if port is not None else self.config.get("json_rpc_port", DEFAULT_JSONSERVER_PORT)
         )
         is_local = self._is_local_host(target_host)
+        effective_token = (
+            token
+            if token is not None
+            else (self._rpc_secret if is_local else "")
+        )
 
-        max_attempts = 2 if (is_local and token is None) else 1
-        for attempt in range(max_attempts):
-            effective_token = (
-                token
-                if token is not None
-                else self._get_token_for_host(target_host)
-            )
-            if not effective_token and is_local and attempt == 0:
-                self._bootstrap_hyperhdr_database()
-                effective_token = self._get_token_for_host(target_host)
-
-            sock = None
-            try:
-                sock = socket.create_connection((target_host, rpc_port), timeout=timeout)
-                sock.settimeout(timeout)
-                if effective_token:
-                    resp = self._rpc_call(
-                        sock,
-                        {
-                            "command": "authorize",
-                            "subcommand": "login",
-                            "token": effective_token,
-                            "tan": 1,
-                        },
-                        expected_command="authorize-login",
-                        expected_tan=1,
-                    )
-                    if not resp.get("success", False):
-                        sock.close()
-                        sock = None
-                        if attempt + 1 < max_attempts:
-                            decky.logger.info(
-                                "[HyperLED] Local JSON-RPC token rejected; re-syncing token in HyperHDR database"
-                            )
-                            self._bootstrap_hyperhdr_database()
-                            continue
-                        # If a stored token was revoked or belongs to a wiped DB while
-                        # HyperHDR does not require token auth on this connection (e.g.
-                        # localApiAuth=false or apiAuth=false), fall back to an
-                        # unauthenticated socket rather than locking out RPC.
-                        unauth_sock = None
-                        try:
-                            unauth_sock = socket.create_connection((target_host, rpc_port), timeout=timeout)
-                            unauth_sock.settimeout(timeout)
-                            req_resp = self._rpc_call(
-                                unauth_sock,
-                                {
-                                    "command": "authorize",
-                                    "subcommand": "tokenRequired",
-                                    "tan": 1,
-                                },
-                                expected_command="authorize-tokenRequired",
-                                expected_tan=1,
-                            )
-                            req_info = req_resp.get("info") if isinstance(req_resp, dict) else None
-                            if (
-                                req_resp.get("success", False)
-                                and isinstance(req_info, dict)
-                                and not bool(req_info.get("required", True))
-                            ):
-                                decky.logger.info(
-                                    f"[HyperLED] Stored token rejected on {target_host}:{rpc_port}, "
-                                    "but token auth is not required; proceeding unauthenticated"
-                                )
-                                return unauth_sock
-                        except Exception:
-                            pass
-                        if unauth_sock is not None:
-                            unauth_sock.close()
-                        decky.logger.warning(
-                            f"[HyperLED] HyperHDR JSONServer login failed on {target_host}:{rpc_port}: {resp}"
-                        )
-                        return None
-                return sock
-            except Exception:
-                if sock is not None:
+        sock = None
+        try:
+            sock = socket.create_connection((target_host, rpc_port), timeout=timeout)
+            sock.settimeout(timeout)
+            if effective_token:
+                resp = self._rpc_call(
+                    sock,
+                    {
+                        "command": "authorize",
+                        "subcommand": "login",
+                        "token": effective_token,
+                        "tan": 1,
+                    },
+                    expected_command="authorize-login",
+                    expected_tan=1,
+                )
+                if not resp.get("success", False):
                     sock.close()
-                return None
-        return None
+                    sock = None
+                    decky.logger.warning(
+                        f"[HyperLED] HyperHDR JSONServer login failed on {target_host}:{rpc_port}: {resp}"
+                    )
+                    return None
+            return sock
+        except Exception:
+            if sock is not None:
+                sock.close()
+            return None
 
     async def _can_use_hyperhdr_rpc(self) -> bool:
         """True if local HyperHDR daemon is running or a remote HyperHDR host is configured."""
@@ -356,9 +307,6 @@ class HyperhdrRpcMixin:
                         full_cfg["flatbufServer"].get("hdrToneMapping", mem_hdr)
                     )
                     hdr_enabled = mem_hdr
-            elif get_resp.get("error") == "No Authorization":
-                # Cache unauthorized status so subsequent edits skip getconfig/setconfig.
-                self._setconfig_unauth_logged = True
 
             resp = self._rpc_call(
                 sock,
@@ -743,7 +691,7 @@ class HyperhdrRpcMixin:
             or do_bg
             or do_fg
         )
-        try_setconfig = bool(led_enabled and needs_setconfig and not self._setconfig_unauth_logged)
+        try_setconfig = bool(led_enabled and needs_setconfig)
 
         if not (any_live_cmd or try_setconfig):
             return {
@@ -1009,20 +957,8 @@ class HyperhdrRpcMixin:
                     if set_resp.get("success", False):
                         any_ok = True
                         setconfig_applied = True
-                    elif set_resp.get("error") == "No Authorization":
-                        if not self._setconfig_unauth_logged:
-                            self._setconfig_unauth_logged = True
-                            decky.logger.debug(
-                                f"[HyperLED] setconfig not permitted by HyperHDR JsonServer: {set_resp}"
-                            )
                     else:
                         decky.logger.warning(f"[HyperLED] setconfig returned failure: {set_resp}")
-                elif get_resp.get("error") == "No Authorization":
-                    if not self._setconfig_unauth_logged:
-                        self._setconfig_unauth_logged = True
-                        decky.logger.debug(
-                            f"[HyperLED] getconfig/setconfig requires admin authorization on HyperHDR JsonServer: {get_resp}"
-                        )
                 else:
                     decky.logger.warning(f"[HyperLED] getconfig failed before setconfig: {get_resp}")
 

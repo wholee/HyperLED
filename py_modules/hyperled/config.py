@@ -272,46 +272,50 @@ class ConfigDockMixin:
             test_sock.close()
 
     async def _resolve_stale_socket(self):
-        """Remove a leftover UNIX domain socket file if no HyperHDR process owns it.
+        """Remove leftover UNIX domain socket files if no HyperHDR process owns them.
 
         Uses ``os.lstat`` + ``S_ISSOCK`` so regular files or symlinks are never
         deleted, probes connectivity in a worker thread, and double-checks
         ``status_running()`` before unlinking to avoid racing a starting daemon.
         """
-        socket_path_str = str(self.config.get("socket_path", "")).strip()
-        if not socket_path_str:
-            return
+        candidates: list[str] = []
+        active_sock = self._get_active_flatbuf_socket_path().strip()
+        if active_sock:
+            candidates.append(active_sock)
+        legacy_sock = str(self.config.get("socket_path", "")).strip()
+        if legacy_sock and legacy_sock not in candidates:
+            candidates.append(legacy_sock)
 
-        sock_path = Path(socket_path_str)
-
-        try:
-            st = os.lstat(sock_path)
-        except FileNotFoundError:
-            return
-        except OSError as e:
-            decky.logger.warning(f"[HyperLED] Could not inspect socket path {sock_path}: {e}")
-            return
-
-        if not stat.S_ISSOCK(st.st_mode):
-            decky.logger.warning(
-                f"[HyperLED] Path {sock_path} exists but is not a socket; leaving untouched"
-            )
-            return
-
-        is_stale, err_msg = await asyncio.to_thread(self._probe_unix_socket, str(sock_path))
-        if err_msg is not None:
-            decky.logger.warning(f"[HyperLED] Socket check error on {sock_path}: {err_msg}")
-            if not await self.status_running():
-                is_stale = True
-        elif not is_stale:
-            decky.logger.debug(f"[HyperLED] Socket {sock_path} is active")
-
-        if is_stale and not await self.status_running():
+        for socket_path_str in candidates:
+            sock_path = Path(socket_path_str)
             try:
-                sock_path.unlink(missing_ok=True)
-                decky.logger.debug(f"[HyperLED] Removed stale socket file at {sock_path}")
+                st = os.lstat(sock_path)
+            except FileNotFoundError:
+                continue
             except OSError as e:
-                decky.logger.error(f"[HyperLED] Failed to remove stale socket {sock_path}: {e}")
+                decky.logger.warning(f"[HyperLED] Could not inspect socket path {sock_path}: {e}")
+                continue
+
+            if not stat.S_ISSOCK(st.st_mode):
+                decky.logger.warning(
+                    f"[HyperLED] Path {sock_path} exists but is not a socket; leaving untouched"
+                )
+                continue
+
+            is_stale, err_msg = await asyncio.to_thread(self._probe_unix_socket, str(sock_path))
+            if err_msg is not None:
+                decky.logger.warning(f"[HyperLED] Socket check error on {sock_path}: {err_msg}")
+                if not await self.status_running():
+                    is_stale = True
+            elif not is_stale:
+                decky.logger.debug(f"[HyperLED] Socket {sock_path} is active")
+
+            if is_stale and not await self.status_running():
+                try:
+                    sock_path.unlink(missing_ok=True)
+                    decky.logger.debug(f"[HyperLED] Removed stale socket file at {sock_path}")
+                except OSError as e:
+                    decky.logger.error(f"[HyperLED] Failed to remove stale socket {sock_path}: {e}")
 
     # ---------------------------------------------------
     # Config
@@ -651,7 +655,6 @@ class ConfigDockMixin:
             )
 
         if "host" in changed_fields or "json_rpc_port" in changed_fields:
-            self._setconfig_unauth_logged = False
             self._reset_hyperhdr_runtime_state()
 
         bridge_changed = any(k in changed_fields for k in BRIDGE_CONFIG_KEYS)

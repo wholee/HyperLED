@@ -14,10 +14,9 @@ This module defines :class:`ProfilesMixin`, mixed into the main Decky
   (``_live_applied_state``) and its boot/SQLite-backed state
   (``_memory_db_state``) to minimize RPC traffic and avoid unnecessary daemon
   restarts.
-- Applying profiles via live JSON-RPC, falling back to direct SQLite writes or
-  a controlled HyperHDR restart when ``setconfig`` is admin-gated or when
-  restart-only parameters (e.g., ``sparse_processing``, smoothing interpolator
-  tuning, blackborder parameters, or boot-time HDR LUT init) change.
+- Applying profiles via live authenticated JSON-RPC (including ``config/setconfig``
+  for persistent section parameters), and pre-staging profiles to SQLite only
+  while HyperHDR is stopped.
 - Coordinating Steam game launch/exit events (``on_game_state_changed``) under
   a strict lock hierarchy (``_game_state_lock`` -> ``_profile_apply_lock``).
 """
@@ -1210,29 +1209,13 @@ class ProfilesMixin:
                 )
             return "Saved Startup Effect settings (LEDs are currently off)"
 
-        # 1. JSON-RPC call first
+        # 1. JSON-RPC call (authenticated via HYPERLED_RPC_SECRET)
         rpc_res = await asyncio.to_thread(
             self._apply_foreground_effect_rpc,
             clean_fg,
             effective_prev_fg,
         )
-        rpc_ok = bool(rpc_res.get("rpc_ok", False))
-        needs_setconfig = bool(rpc_res.get("needs_setconfig", False))
-        setconfig_applied = bool(rpc_res.get("setconfig_applied", False))
-
-        # 2. Sequential database edit if setconfig did not persist foregroundEffect
-        if is_local and needs_setconfig and not setconfig_applied:
-            await asyncio.to_thread(
-                self._apply_sections_to_hyperhdr_db,
-                None,
-                None,
-                None,
-                None,
-                clean_fg,
-                None,
-            )
-
-        if rpc_ok:
+        if bool(rpc_res.get("rpc_ok", False)):
             return "Applied Startup Effect settings"
         return "Saved Startup Effect settings (live RPC unavailable)"
 
@@ -1263,7 +1246,6 @@ class ProfilesMixin:
         app_id: str,
         prev_foreground_effect: dict | None = None,
         trigger_foreground: bool = False,
-        allow_db_restart: bool = True,
     ) -> str:
         """Apply a saved Global or per-game profile to HyperHDR and sync the capture bridge.
 
@@ -1281,13 +1263,9 @@ class ProfilesMixin:
         3. If HyperHDR RPC is unavailable (daemon stopped), pre-stage the profile
            into local SQLite so it activates on next start.
         4. Otherwise, lazily hydrate ``_live_applied_state`` / ``_memory_db_state``
-           when ``_current_hyperhdr_state_key()`` changes (e.g. daemon restart or
-           host/port change), compute the granular diff, and apply via:
-           - Fast restart path if restart-only settings changed and ``setconfig``
-             is already known to be admin-gated (``_setconfig_unauth_logged``).
-           - Live JSON-RPC (``_send_hyperhdr_json_rpc``), followed on local hosts
-             by either a controlled DB restart or a direct SQLite write (with
-             ``preserve_disabled_params=True``) when ``setconfig`` did not persist.
+           when ``_current_hyperhdr_state_key()`` changes, compute the granular
+           diff, and apply live over authenticated loopback JSON-RPC
+           (``_send_hyperhdr_json_rpc``, including ``config/setconfig``).
         """
         self._ensure_locks()
         async with self._profile_apply_lock:
@@ -1458,25 +1436,8 @@ class ProfilesMixin:
 
             decky.logger.debug(
                 f"[HyperLED] Applying profile diff ({prev_prof_label} -> {target['app_id']}): "
-                f"changed={diff['changed_labels']}, restart_if_no_setconfig={diff['restart_needed_if_no_setconfig']}"
+                f"changed={diff['changed_labels']}"
             )
-
-            # Fast restart path when a DB-only setting differs and setconfig is known to be admin-gated
-            if (
-                is_local
-                and led_enabled
-                and allow_db_restart
-                and diff["restart_needed_if_no_setconfig"]
-                and self._setconfig_unauth_logged
-            ):
-                restarted = await self._restart_hyperhdr_for_db_changes(
-                    target_profile=target,
-                    foreground_effect=master_fg if fg_needed else None,
-                    trigger_foreground=fg_needed,
-                )
-                if restarted:
-                    self._active_applied_profile = target["app_id"]
-                    return f"Applied {state_label} settings"
 
             prev_live = self._live_applied_state
             rpc_res = await asyncio.to_thread(
@@ -1535,47 +1496,6 @@ class ProfilesMixin:
                     "blackborderdetector": json.loads(json.dumps(next_mem_bb)),
                 }
 
-            db_changed = False
-            if is_local and led_enabled and not setconfig_applied:
-                if (
-                    allow_db_restart
-                    and rpc_ok
-                    and diff["restart_needed_if_no_setconfig"]
-                ):
-                    restarted = await self._restart_hyperhdr_for_db_changes(
-                        target_profile=target,
-                        foreground_effect=master_fg if fg_needed else None,
-                        trigger_foreground=fg_needed,
-                    )
-                    if restarted:
-                        self._active_applied_profile = target["app_id"]
-                        return f"Applied {state_label} settings"
-
-                has_db_diff = bool(
-                    diff["color_changed"]
-                    or diff["smoothing_changed"]
-                    or diff["bb_changed"]
-                    or diff["bg_db_changed"]
-                    or diff["hdr_db_changed"]
-                    or fg_needed
-                )
-                if has_db_diff:
-                    hdr_applied_live = bool(rpc_res.get("hdr_live_ok", False))
-                    db_res = await asyncio.to_thread(
-                        self._apply_sections_to_hyperhdr_db,
-                        target["color"] if diff["color_changed"] else None,
-                        target["smoothing"] if diff["smoothing_changed"] else None,
-                        target["blackborderdetector"] if diff["bb_changed"] else None,
-                        background_cfg if diff["bg_db_changed"] else None,
-                        master_fg if fg_needed else None,
-                        False if diff["hdr_db_changed"] else None,
-                        hdr_applied_live,
-                        True,
-                    )
-                    db_changed = bool(db_res.get("changed", False))
-                    if db_res.get("ok", False) and diff["hdr_db_changed"] and isinstance(self._memory_db_state, dict):
-                        self._memory_db_state["db_hdr_tone_mapping"] = False
-
             if rpc_ok:
                 self._active_applied_profile = target["app_id"]
                 live_target = dict(target, hdr=runtime_hdr)
@@ -1585,7 +1505,8 @@ class ProfilesMixin:
                     bool(led_enabled and bg_enabled),
                 )
                 decky.logger.info(
-                    f"[HyperLED] Applied HyperHDR settings for {target['app_id']} (enabled={led_enabled}, hdr={runtime_hdr}, wants_hdr={wants_hdr}, db_changed={db_changed})"
+                    f"[HyperLED] Applied HyperHDR settings for {target['app_id']} "
+                    f"(enabled={led_enabled}, hdr={runtime_hdr}, wants_hdr={wants_hdr}, setconfig={setconfig_applied})"
                 )
                 await self._emit_status_update()
                 return f"Applied {state_label} settings"

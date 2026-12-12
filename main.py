@@ -5,10 +5,10 @@ the ``hyperled-bridge`` capture process on SteamOS / Linux. Rather than putting
 all logic into one monolithic file, the ``Plugin`` class composes six focused
 mixins under ``py_modules/hyperled/``:
 
-- ``HyperhdrDatabaseMixin``: SQLite bootstrapping, schema/settings persistence,
-  and loopback JSON-RPC token management.
-- ``HyperhdrRpcMixin``: Newline-delimited JSON-RPC client for live HyperHDR
-  control and background-effect coordination.
+- ``HyperhdrDatabaseMixin``: Pre-start SQLite bootstrapping and profile staging
+  for local headless HyperHDR instances.
+- ``HyperhdrRpcMixin``: Ephemeral-secret-authenticated loopback JSON-RPC client
+  for live HyperHDR control and background-effect coordination.
 - ``ProfilesMixin``: Per-game and default visual profile storage, sanitization,
   diffing, and live/DB application.
 - ``ConfigDockMixin``: ``settings.json`` persistence, validation, and udev-based
@@ -106,7 +106,7 @@ class Plugin(
         self._update_restart_task = None
         self._cpu_monitor_task = None
         # Threading locks guard state accessed from asyncio.to_thread workers
-        # (CPU /proc sampling, SQLite DB I/O, tokens.json, and default profile).
+        # (CPU /proc sampling, SQLite DB I/O, and default profile).
         self._cpu_lock = threading.Lock()
         self._cpu_trackers = {
             "hyperhdr": self._new_cpu_tracker(),
@@ -117,8 +117,8 @@ class Plugin(
         self._resume_hyperhdr_on_dock = False
         self._resume_bridge_on_dock = False
         self._resume_bridge_on_bg_off = False
-        self._setconfig_unauth_logged = False
-        self._restarting_for_db = False
+        self._rpc_secret: str = ""
+        self._flatbuf_socket_path: str = ""
         self._last_applied_fg: dict | None = None
         self._last_emitted_status: dict | None = None
         self._hardware_info: dict | None = None
@@ -154,13 +154,7 @@ class Plugin(
         self.hyperhdr_db_dir = self.hyperhdr_dir / "db"
         self.hyperhdr_db_file = self.hyperhdr_db_dir / "hyperhdr.db"
         self._db_lock = threading.Lock()
-
-        # Per-host JSON-RPC tokens store
-        self.tokens_file = self.settings_dir / "tokens.json"
-        self._tokens_lock = threading.Lock()
         self._default_profile_lock = threading.Lock()
-        self.host_tokens: dict[str, dict] = {}
-        self._load_tokens()
 
         # -----------------------
         # Config (settings.json)
@@ -345,9 +339,10 @@ class Plugin(
         decky.logger.debug(f"[HyperLED] Settings dir: {self.settings_dir}")
         decky.logger.debug(f"[HyperLED] Runtime dir: {self.runtime_dir}")
         decky.logger.debug(f"[HyperLED] Active config: {json.dumps(self.config)}")
-        db_boot = await asyncio.to_thread(self._bootstrap_hyperhdr_database)
         # Re-attach to daemons that may still be running across a Decky reload.
         self._recover_existing_process()
+        if not await self.status_running():
+            await asyncio.to_thread(self._bootstrap_hyperhdr_database)
         if self.pipe_proc is not None:
             st = await self._query_bridge_status()
             if st is not None and st.get("paused"):
@@ -393,9 +388,13 @@ class Plugin(
             await self._stop_services_for_undock(record_resume=False)
         else:
             hyperhdr_was_running = await self.status_running()
-            if hyperhdr_was_running and db_boot.get("daemon_reload_needed", False):
+            if (
+                hyperhdr_was_running
+                and self._is_local_host(self.config.get("host", "127.0.0.1"))
+                and not self._rpc_secret
+            ):
                 decky.logger.info(
-                    "[HyperLED] Restarting running HyperHDR so updated database settings become active"
+                    "[HyperLED] Restarting legacy HyperHDR process without HYPERLED_RPC_SECRET to activate headless v2 runtime"
                 )
                 try:
                     await self.stop_hyperhdr()
@@ -403,7 +402,7 @@ class Plugin(
                     hyperhdr_was_running = False
                 except Exception as e:
                     decky.logger.error(
-                        f"[HyperLED] Failed restarting HyperHDR after database update: {e}"
+                        f"[HyperLED] Failed restarting legacy HyperHDR daemon: {e}"
                     )
 
             if self.config.get("autostart_hyperhdr", False) and not await self.status_running():
@@ -417,7 +416,6 @@ class Plugin(
                 # without replaying the startup foreground effect.
                 await self._apply_initial_profile_after_start(
                     trigger_foreground=False,
-                    allow_db_restart=True,
                 )
 
             if self.config.get("autostart_bridge", False) and not await self.status_pipe():
