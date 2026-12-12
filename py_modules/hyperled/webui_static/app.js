@@ -27,6 +27,9 @@
     liveTimer: null,
     testingDirection: false,
     blinkingLedIndex: null,
+    ledCursor: 0,
+    ledPicking: false,
+    ledSvgFocused: false,
     testTimer: null,
     wizardStep: "idle",
     wizardRedSeen: "",
@@ -162,6 +165,18 @@
     return out;
   }
 
+  function ledHintText() {
+    if (state.ledPicking) return "D-pad / arrows: move · L1/R1: step · A / Enter: blink · B / Esc: done";
+    if (state.ledSvgFocused) return "Press A / Enter to pick an LED with the D-pad or arrow keys";
+    return "Click an LED to blink it, or focus here & press A / Enter to use a controller";
+  }
+
+  function updateLedHint() {
+    // Patch only the hint so focus changes never rebuild the <rect>s mid-click.
+    const el = document.querySelector("#led-svg [data-led-hint]");
+    if (el) el.textContent = ledHintText();
+  }
+
   function renderLedSvg() {
     const svg = $("led-svg");
     const leds = computePreviewLeds(state.layout);
@@ -170,8 +185,10 @@
       `<rect x="${padX}" y="${padY}" width="${scrW}" height="${scrH}" rx="8" fill="#0d141c" stroke="rgba(255,255,255,0.22)" stroke-width="2" />`,
       `<text x="320" y="175" text-anchor="middle" fill="rgba(255,255,255,0.88)" font-size="16" font-weight="700">${leds.length} LEDs</text>`,
       `<text x="320" y="196" text-anchor="middle" fill="rgba(255,255,255,0.56)" font-size="12">Front View · ${state.layout.direction === "cw" ? "Clockwise (CW)" : "Counter-Clockwise (CCW)"}</text>`,
-      `<text x="320" y="215" text-anchor="middle" fill="rgba(255,213,79,0.78)" font-size="11">Click any LED zone to blink that physical LED</text>`,
+      `<text data-led-hint="1" x="320" y="215" text-anchor="middle" fill="rgba(255,213,79,0.78)" font-size="11">${ledHintText()}</text>`,
     ];
+    if (state.ledCursor >= leds.length) state.ledCursor = Math.max(0, leds.length - 1);
+    if (leds.length === 0) state.ledPicking = false;
 
     leds.forEach((led, idx) => {
       const x = padX + led.hmin * scrW;
@@ -197,6 +214,17 @@
         parts.push(`<text style="pointer-events:none" x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + 3).toFixed(1)}" text-anchor="middle" fill="${isFirst && !isSelected ? "#0b1016" : "rgba(255,255,255,0.88)"}" font-size="${isFirst || isSelected ? 10 : 8.5}" font-weight="700">${isFirst ? "#1" : idx + 1}</text>`);
       }
     });
+
+    if (state.ledPicking && leds[state.ledCursor]) {
+      const led = leds[state.ledCursor];
+      const x = padX + led.hmin * scrW - 3;
+      const y = padY + led.vmin * scrH - 3;
+      const w = Math.max(2, (led.hmax - led.hmin) * scrW) + 6;
+      const h = Math.max(2, (led.vmax - led.vmin) * scrH) + 6;
+      parts.push(`<rect style="pointer-events:none" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="none" stroke="#ffffff" stroke-width="2.6"><animate attributeName="stroke-opacity" values="1;0.35;1" dur="1.1s" repeatCount="indefinite" /></rect>`);
+      parts.push(`<text style="pointer-events:none" x="320" y="234" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">LED #${state.ledCursor + 1}</text>`);
+    }
+    svg.classList.toggle("led-picking", state.ledPicking);
 
     svg.innerHTML = parts.join("");
     $("btn-save-hardware").textContent = `Save LED Hardware & ${leds.length}-LED Layout`;
@@ -676,11 +704,18 @@
       }
     });
 
-    $("led-svg").addEventListener("click", async (ev) => {
+    $("led-svg").addEventListener("click", (ev) => {
       const target = ev.target && ev.target.closest ? ev.target.closest("[data-led-idx]") : null;
       if (!target) return;
       const idx = Number.parseInt(target.getAttribute("data-led-idx"), 10);
       if (!Number.isFinite(idx) || idx < 0) return;
+      state.ledCursor = idx;
+      void blinkLed(idx);
+    });
+
+    bindLedPickerInput();
+
+    async function blinkLed(idx) {
       if (state.testTimer) { clearTimeout(state.testTimer); state.testTimer = null; }
       state.testingDirection = false;
       $("btn-test-direction").textContent = "Highlight Physical LED #1 & Direction";
@@ -700,7 +735,159 @@
         renderLedSvg();
         showBanner(e.message, "error");
       }
-    });
+    }
+
+    /* ---- Controller (Gamepad API) + keyboard navigation for the LED diagram ---- */
+    function findSpatialNeighbor(leds, fromIdx, dir) {
+      const from = leds[fromIdx];
+      if (!from) return null;
+      const cx = (r) => (r.hmin + r.hmax) * 0.5 * 16;
+      const cy = (r) => (r.vmin + r.vmax) * 0.5 * 9;
+      const fx = cx(from), fy = cy(from);
+      let best = null, bestScore = Infinity;
+      leds.forEach((led, idx) => {
+        if (idx === fromIdx) return;
+        const dx = cx(led) - fx, dy = cy(led) - fy;
+        let primary, perp;
+        if (dir === "left") { primary = -dx; perp = Math.abs(dy); }
+        else if (dir === "right") { primary = dx; perp = Math.abs(dy); }
+        else if (dir === "up") { primary = -dy; perp = Math.abs(dx); }
+        else { primary = dy; perp = Math.abs(dx); }
+        if (primary <= 1e-4) return;
+        const score = primary + perp * 2.5;
+        if (score < bestScore) { bestScore = score; best = idx; }
+      });
+      return best;
+    }
+
+    function pickerActivate() {
+      const leds = computePreviewLeds(state.layout);
+      if (leds.length === 0) return;
+      if (!state.ledPicking) {
+        state.ledPicking = true;
+        renderLedSvg();
+        return;
+      }
+      void blinkLed(state.ledCursor);
+    }
+
+    function pickerCancel() {
+      if (!state.ledPicking) return false;
+      state.ledPicking = false;
+      renderLedSvg();
+      return true;
+    }
+
+    function pickerMove(dir) {
+      if (!state.ledPicking) return false;
+      const leds = computePreviewLeds(state.layout);
+      const next = findSpatialNeighbor(leds, state.ledCursor, dir);
+      if (next === null) return true; // stay put at the edge, keep input captured
+      state.ledCursor = next;
+      renderLedSvg();
+      return true;
+    }
+
+    function pickerStep(delta) {
+      if (!state.ledPicking) return;
+      const n = computePreviewLeds(state.layout).length;
+      if (n === 0) return;
+      state.ledCursor = (state.ledCursor + delta + n) % n;
+      renderLedSvg();
+    }
+
+    function bindLedPickerInput() {
+      const svg = $("led-svg");
+      svg.addEventListener("focus", () => {
+        state.ledSvgFocused = true;
+        updateLedHint();
+        startGamepadPolling();
+      });
+      svg.addEventListener("blur", () => {
+        state.ledSvgFocused = false;
+        if (state.ledPicking) {
+          state.ledPicking = false;
+          renderLedSvg();
+        } else {
+          updateLedHint();
+        }
+      });
+      svg.addEventListener("keydown", (e) => {
+        const dirs = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          pickerActivate();
+        } else if (dirs[e.key]) {
+          if (pickerMove(dirs[e.key])) e.preventDefault();
+        } else if (e.key === "Escape") {
+          if (pickerCancel()) { e.preventDefault(); e.stopPropagation(); }
+        } else if (e.key === "PageUp" || e.key === "PageDown" || e.key === "[" || e.key === "]") {
+          if (state.ledPicking) { e.preventDefault(); pickerStep(e.key === "PageUp" || e.key === "[" ? -1 : 1); }
+        }
+      });
+      window.addEventListener("gamepadconnected", () => {
+        if (state.ledSvgFocused) startGamepadPolling();
+      });
+    }
+
+    // Standard Gamepad mapping: 0=A 1=B 4=LB 5=RB 12=up 13=down 14=left 15=right.
+    const GP_ACTIONS = { 0: "a", 1: "b", 4: "lb", 5: "rb", 12: "up", 13: "down", 14: "left", 15: "right" };
+    const gpHeld = {};
+    let gpPolling = false;
+
+    function readGamepadActions() {
+      const active = new Set();
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (const pad of pads) {
+        if (!pad) continue;
+        for (const [btn, action] of Object.entries(GP_ACTIONS)) {
+          if (pad.buttons[btn] && pad.buttons[btn].pressed) active.add(action);
+        }
+        const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
+        if (ax < -0.6) active.add("left");
+        if (ax > 0.6) active.add("right");
+        if (ay < -0.6) active.add("up");
+        if (ay > 0.6) active.add("down");
+      }
+      return active;
+    }
+
+    function startGamepadPolling() {
+      if (gpPolling || !navigator.getGamepads) return;
+      gpPolling = true;
+      const tick = (now) => {
+        if (!state.ledSvgFocused) {
+          gpPolling = false;
+          for (const k of Object.keys(gpHeld)) delete gpHeld[k];
+          return;
+        }
+        const active = readGamepadActions();
+        for (const action of new Set(Object.values(GP_ACTIONS))) {
+          if (!active.has(action)) { delete gpHeld[action]; continue; }
+          const held = gpHeld[action];
+          const isDir = action === "up" || action === "down" || action === "left" || action === "right";
+          let fire = false;
+          if (!held) { gpHeld[action] = { next: now + 380 }; fire = true; }
+          else if (isDir && now >= held.next) { held.next = now + 110; fire = true; }
+          if (!fire) continue;
+          if (action === "a") pickerActivate();
+          else if (action === "b") pickerCancel();
+          else if (action === "lb") pickerStep(-1);
+          else if (action === "rb") pickerStep(1);
+          else if (state.ledPicking) pickerMove(action);
+          else if (action === "up" || action === "down") {
+            // Not picking: let the controller move focus off the diagram.
+            const focusables = Array.from(document.querySelectorAll("button, input, select, textarea, [tabindex]:not([tabindex='-1'])"))
+              .filter((el) => !el.disabled && el.offsetParent !== null);
+            const i = focusables.indexOf($("led-svg"));
+            const target = focusables[i + (action === "up" ? -1 : 1)];
+            if (target) target.focus();
+          }
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }
 
     $("btn-live-colors").addEventListener("click", () => {
       state.liveColorsEnabled = !state.liveColorsEnabled;
