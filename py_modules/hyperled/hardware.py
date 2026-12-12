@@ -256,6 +256,71 @@ def inspect_drm_connectors(drm_root: Path = DEFAULT_DRM_ROOT) -> dict:
     }
 
 
+def _extract_edid_monitor_name(edid_bytes: bytes) -> str:
+    """Extract the ASCII Monitor Name (descriptor tag ``0xFC``) from a 128+ byte EDID blob."""
+    if len(edid_bytes) < 128:
+        return ""
+    for offset in (54, 72, 90, 108):
+        block = edid_bytes[offset : offset + 18]
+        if len(block) == 18 and block[0:3] == b"\x00\x00\x00" and block[3] == 0xFC:
+            raw_text = block[5:18].decode("ascii", errors="ignore").split("\n", 1)[0]
+            cleaned = "".join(ch for ch in raw_text if 32 <= ord(ch) <= 126).strip()
+            if cleaned:
+                return cleaned
+    return ""
+
+
+def read_drm_connector_display_names(drm_root: Path = DEFAULT_DRM_ROOT) -> dict[str, str]:
+    """Return human-readable display names keyed by DRM connector (``DP-1`` and ``cardN:DP-1``)."""
+    if not drm_root.exists():
+        return {}
+
+    names: dict[str, str] = {}
+    connector_counts: dict[str, int] = {}
+    entries: list[tuple[str, str, str]] = []
+    try:
+        for entry in sorted(drm_root.iterdir(), key=lambda p: p.name):
+            name = entry.name
+            if "-" not in name or not name.startswith("card"):
+                continue
+            card_name, connector = name.split("-", 1)
+            if not card_name[4:].isdigit() or not connector:
+                continue
+            if is_synthetic_drm_connector(connector):
+                continue
+            status_file = entry / "status"
+            if not status_file.is_file():
+                continue
+            status = _read_sysfs_text(status_file).lower()
+            if status != "connected" and not (
+                status == "unknown" and connector.lower().startswith(("dsi-", "lvds-"))
+            ):
+                continue
+
+            edid_name = ""
+            edid_file = entry / "edid"
+            if edid_file.is_file():
+                try:
+                    edid_name = _extract_edid_monitor_name(edid_file.read_bytes())
+                except OSError:
+                    edid_name = ""
+            if not edid_name and is_internal_panel_connector(connector):
+                edid_name = "Internal Panel"
+
+            entries.append((card_name, connector, edid_name))
+            connector_counts[connector] = connector_counts.get(connector, 0) + 1
+    except OSError:
+        return {}
+
+    for card_name, connector, disp_name in entries:
+        if not disp_name:
+            continue
+        names[f"{card_name}:{connector}"] = disp_name
+        if connector_counts.get(connector, 0) == 1:
+            names[connector] = disp_name
+    return names
+
+
 def identify_valve_device(
     sys_vendor: str,
     board_vendor: str,
