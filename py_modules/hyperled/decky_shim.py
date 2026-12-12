@@ -55,7 +55,7 @@ def _read_plugin_version() -> str:
                 return str(data["version"])
         except Exception:
             pass
-    return "2.1.0"
+    return "2.1.1"
 
 
 DECKY_PLUGIN_DIR = str(os.environ.get("DECKY_PLUGIN_DIR") or _PLUGIN_DIR)
