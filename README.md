@@ -124,7 +124,7 @@ Under **Settings → Settings → HDR**:
 Under **Settings → Settings → Capture Preferences**:
 
 - **Exclude Steam Overlay** *(default: on)*: Binds capture to the active game's Steam App ID (`SPA_FORMAT_VIDEO_gamescope_focus_appid`) so Steam menus, notifications, and the QAM don't affect LEDs. Disable to capture the full Gamescope composite (`focus_appid = 0`).
-- **Desktop Mode Capture** *(`HyperLED-root.zip` only, default: on)*: Switches to zero-copy DRM/KMS capture (with multi-GPU monitor selection, hardware plane rotation/reflection, CRTC viewport cropping, and X11 fallback) when Gamescope exits for Desktop Mode, and back to Gamescope in Gaming Mode. When disabled, the bridge disconnects in Desktop Mode so HyperHDR turns off the LEDs instead of freezing on the last frame.
+- **Desktop Mode Capture** *(`HyperLED-root.zip` only, default: on)*: Switches to zero-copy DRM/KMS capture (with **Desktop Mode Monitor** selection—`Auto (Prefer External)`, `External Display`, `Internal Display`, or a specific DRM connector—plus hardware plane rotation/reflection, CRTC viewport cropping, and X11 fallback) when Gamescope exits for Desktop Mode, and back to Gamescope in Gaming Mode. When disabled, the bridge disconnects in Desktop Mode so HyperHDR turns off the LEDs instead of freezing on the last frame.
 - **Enable per profile capture resolution** *(default: off)*: Configure capture downscale width and height separately for Global profile and individual Custom Game Profiles.
 - **Always Send Bridge Data** *(default: off)*: Keep `hyperled-bridge` streaming frames even when the active profile is set to **Off**.
 
