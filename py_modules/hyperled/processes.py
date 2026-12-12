@@ -1199,14 +1199,69 @@ class ProcessBridgeMixin:
         ok = bool(reply and reply.startswith("OK"))
         return {"ok": ok, "verbose": bool(flag), "reply": reply or ""}
 
+    @staticmethod
+    def _list_sysfs_drm_monitors() -> list[str]:
+        """Enumerate connected physical DRM connectors from ``/sys/class/drm/card*-*``.
+
+        Serves as a fallback/supplement to ``MONITORS`` IPC when ``hyperled-bridge``
+        is stopped or when a connected panel's CRTC is temporarily powered down
+        (such as ``eDP-1`` while docked in Gaming Mode). Prefixes ``cardN:`` only
+        when multiple GPUs expose connected outputs with the same connector name.
+        """
+        drm_root = Path("/sys/class/drm")
+        if not drm_root.exists():
+            return []
+
+        entries: list[tuple[str, str]] = []
+        counts: dict[str, int] = {}
+        try:
+            for entry in sorted(drm_root.iterdir(), key=lambda p: p.name):
+                name = entry.name
+                if "-" not in name or not name.startswith("card"):
+                    continue
+                card_name, connector = name.split("-", 1)
+                if not card_name[4:].isdigit() or not connector:
+                    continue
+                if connector.startswith(("Virtual-", "Writeback-")):
+                    continue
+                status_file = entry / "status"
+                if not status_file.is_file():
+                    continue
+                try:
+                    status = status_file.read_text(encoding="utf-8").strip().lower()
+                except OSError:
+                    continue
+                if status != "connected":
+                    continue
+                entries.append((card_name, connector))
+                counts[connector] = counts.get(connector, 0) + 1
+        except OSError:
+            return []
+
+        result: list[str] = []
+        for card_name, connector in entries:
+            label = f"{card_name}:{connector}" if counts.get(connector, 0) > 1 else connector
+            if label not in result:
+                result.append(label)
+        return result
+
     async def get_kms_monitors(self) -> list[str]:
-        """Frontend RPC: list active DRM/KMS monitor connectors reported by ``hyperled-bridge``."""
+        """Frontend RPC: list connected DRM/KMS monitor connectors from ``hyperled-bridge`` and sysfs."""
+        monitors: list[str] = []
         reply = await self._send_bridge_ctl_socket("MONITORS", timeout=2.0)
         if reply and reply.startswith("OK"):
             raw = reply[2:].strip()
             if raw:
-                return [m.strip() for m in raw.split(",") if m.strip()]
-        return []
+                for item in raw.split(","):
+                    clean = item.strip()
+                    if clean and clean not in monitors:
+                        monitors.append(clean)
+
+        sysfs_monitors = await asyncio.to_thread(self._list_sysfs_drm_monitors)
+        for conn in sysfs_monitors:
+            if conn not in monitors and not any(m.endswith(f":{conn}") for m in monitors):
+                monitors.append(conn)
+        return monitors
 
     async def set_kms_monitor(self, monitor: str) -> dict:
         """Frontend RPC: switch the active KMS monitor (``auto``, ``external``, ``internal``, ``next``, or connector)."""

@@ -433,6 +433,8 @@ class ConfigDockMixin:
                 kms_monitor = "auto"
         else:
             kms_monitor = raw_kms_monitor
+        if kms_monitor.lower() in ("auto", "external", "internal"):
+            kms_monitor = kms_monitor.lower()
 
         return {
             "connection_type": connection_type,
