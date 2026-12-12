@@ -1636,9 +1636,23 @@ class HyperledTrayDaemon:
             sys.stderr.write("hyperled-tray: StatusNotifierWatcher not active\n")
             return 1
 
-        last_poll = time.monotonic()
         poller = select.poll()
+        # Self-pipe: SIGTERM/SIGINT write a byte here (signal.set_wakeup_fd) so the
+        # poll() below returns immediately instead of after its 2 s timeout.
+        wake_r, wake_w = os.pipe()
+        os.set_blocking(wake_r, False)
+        os.set_blocking(wake_w, False)
+        prev_wakeup_fd = signal.set_wakeup_fd(wake_w)
+        poller.register(wake_r, select.POLLIN)
+        try:
+            return self._run_loop(poller, wake_r)
+        finally:
+            signal.set_wakeup_fd(prev_wakeup_fd)
+            os.close(wake_r)
+            os.close(wake_w)
 
+    def _run_loop(self, poller: "select.poll", wake_r: int) -> int:
+        last_poll = time.monotonic()
         while self.running:
             while True:
                 prc = self.lib.sd_bus_process(self.bus, None)
@@ -1664,6 +1678,11 @@ class HyperledTrayDaemon:
                         poller.unregister(fd)
                     except KeyError:
                         pass
+                try:
+                    while os.read(wake_r, 64):
+                        pass
+                except (BlockingIOError, OSError):
+                    pass
             else:
                 time.sleep(0.25)
 
