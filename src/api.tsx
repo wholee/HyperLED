@@ -5,7 +5,7 @@
  */
 import { callable, toaster } from "@decky/api";
 import { FaDownload } from "react-icons/fa";
-import { ApplyUpdateResult, BackgroundEffectStatus, BridgeStatus, CpuUsageSnapshot, GameProfileData, GameProfileSummary, HyperhdrBackgroundEffectConfig, HyperhdrBlackborderConfig, HyperhdrColorConfig, HyperhdrForegroundEffectConfig, HyperhdrSmoothingConfig, HyperhdrWebUiInfo, PluginConfig, UpdateCheckResult, UpdateStatus, UpdateToastPayload } from "./types";
+import { ApplyUpdateResult, BackgroundEffectStatus, BridgeStatus, CpuUsageSnapshot, DesktopCaptureInfo, GameProfileData, GameProfileSummary, HardwareInfo, HyperhdrBackgroundEffectConfig, HyperhdrBlackborderConfig, HyperhdrColorConfig, HyperhdrForegroundEffectConfig, HyperhdrSmoothingConfig, HyperhdrWebUiInfo, PluginConfig, UpdateCheckResult, UpdateStatus, UpdateToastPayload } from "./types";
 
 // --- HyperHDR daemon lifecycle ---
 export const startHyperhdr = callable<[], string>("start_hyperhdr");
@@ -30,10 +30,10 @@ export const setBridgeVerbose = callable<
   [boolean],
   { ok: boolean; verbose: boolean; reply: string }
 >("set_bridge_verbose");
-export const getDesktopCaptureInfo = callable<
-  [],
-  { supported: boolean; is_root: boolean; has_kms_cap: boolean }
->("get_desktop_capture_info");
+export const getDesktopCaptureInfo = callable<[], DesktopCaptureInfo>(
+  "get_desktop_capture_info"
+);
+export const getHardwareInfo = callable<[], HardwareInfo>("get_hardware_info");
 
 export const getCpuUsage = callable<[], CpuUsageSnapshot>("get_cpu_usage");
 

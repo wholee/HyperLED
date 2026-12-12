@@ -14,7 +14,7 @@ import { HyperledSettingsModal } from "./HyperledSettingsModal";
 import { setStatusBanner, useStatusBanner } from "./StatusBanner";
 import { StatusDot } from "./common/Controls";
 import { STATUS_POLL_MS } from "../constants";
-import { usePluginConfigDraft, useRunningAppInfo } from "../hooks/usePluginState";
+import { useHardwareInfo, usePluginConfigDraft, useRunningAppInfo } from "../hooks/usePluginState";
 import { BackgroundEffectStatus, BridgeStatus, PluginStatusSnapshot } from "../types";
 import { getErrorMessage } from "../utils/normalize";
 import { closeAllSideMenus, resolveModalTarget, suppressModalOpenSounds } from "../utils/steamUi";
@@ -42,6 +42,8 @@ export function Content() {
   const settingsModalMountedRef = useRef(false);
 
   const { draft, updateDraft } = usePluginConfigDraft();
+  const hardwareInfo = useHardwareInfo();
+  const hasInternalPanel = hardwareInfo?.has_internal_panel ?? true;
 
   // Subscribe to backend status push events and keep a slow fallback poll while
   // the QAM is open. Keyed on `runningApp.appId` so switching games triggers an
@@ -300,14 +302,16 @@ export function Content() {
           />
         </PanelSectionRow>
 
-        <PanelSectionRow>
-          <ToggleField
-            label="Disable when undocked"
-            description="Stop HyperHDR and bridge when no external display is connected"
-            checked={draft.disableWhenUndocked}
-            onChange={(v) => updateDraft({ disableWhenUndocked: v }, true)}
-          />
-        </PanelSectionRow>
+        {hasInternalPanel && (
+          <PanelSectionRow>
+            <ToggleField
+              label="Disable when undocked"
+              description="Stop HyperHDR and bridge when no external display is connected"
+              checked={draft.disableWhenUndocked}
+              onChange={(v) => updateDraft({ disableWhenUndocked: v }, true)}
+            />
+          </PanelSectionRow>
+        )}
       </PanelSection>
 
       <PanelSection title="Configuration">

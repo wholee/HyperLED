@@ -4,10 +4,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Router } from "@decky/ui";
-import { getAvailableEffects, getConfig, setConfig } from "../api";
+import { getAvailableEffects, getConfig, getHardwareInfo, setConfig } from "../api";
 import { setStatusBanner } from "../components/StatusBanner";
 import { AUTO_APPLY_DEBOUNCE_MS, INITIAL_DRAFT, buildEffectDropdownOptions } from "../constants";
-import { DraftState } from "../types";
+import { DraftState, HardwareInfo } from "../types";
 import { getErrorMessage, mapConfigToDraft, validateDraft } from "../utils/normalize";
 
 /** Reads the currently active game from Steam's `Router.MainRunningApp`. */
@@ -68,6 +68,36 @@ export function useAvailableEffects(): { data: string; label: string }[] {
   }, []);
 
   return options;
+}
+
+let cachedHardwareInfo: HardwareInfo | null = null;
+
+/**
+ * Queries backend DMI, battery, and DRM connector metadata (`get_hardware_info`),
+ * caching the snapshot across QAM and modal mounts to avoid UI layout flicker.
+ */
+export function useHardwareInfo(): HardwareInfo | null {
+  const [hardwareInfo, setHardwareInfo] = useState<HardwareInfo | null>(
+    () => cachedHardwareInfo
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void getHardwareInfo()
+      .then((info) => {
+        if (cancelled || !info || typeof info !== "object") return;
+        cachedHardwareInfo = info;
+        setHardwareInfo(info);
+      })
+      .catch(() => {
+        // Keep fallback defaults if backend hardware query fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return hardwareInfo;
 }
 
 /**

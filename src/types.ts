@@ -11,6 +11,34 @@
 
 export type SettingsTabKey = "master" | "per-game" | "settings";
 
+export type DeviceFormFactor = "handheld" | "laptop" | "console" | "desktop";
+
+export interface HardwareInfo {
+  device_id: string;
+  device_name: string;
+  form_factor: DeviceFormFactor;
+  has_internal_panel: boolean;
+  has_battery: boolean;
+  drm_available?: boolean;
+  internal_connectors?: string[];
+  external_connected?: boolean;
+  sys_vendor?: string;
+  board_vendor?: string;
+  product_name?: string;
+  board_name?: string;
+  chassis_type?: number | null;
+  os_id?: string;
+  os_variant_id?: string;
+}
+
+export interface DesktopCaptureInfo {
+  supported: boolean;
+  is_root: boolean;
+  has_kms_cap: boolean;
+  has_internal_panel?: boolean;
+  form_factor?: DeviceFormFactor;
+}
+
 export type SmoothingInterpolatorType =
   | "Stepper"
   | "YuvInterpolator"

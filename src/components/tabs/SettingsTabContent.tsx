@@ -20,7 +20,7 @@ import { setStatusBanner } from "../StatusBanner";
 import { CaptureResolutionField } from "../editor/CaptureControls";
 import { EffectConfigSection } from "../editor/EffectConfigSection";
 import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG, KMS_MONITOR_POLICY_OPTIONS } from "../../constants";
-import { useAvailableEffects, usePluginConfigDraft } from "../../hooks/usePluginState";
+import { useAvailableEffects, useHardwareInfo, usePluginConfigDraft } from "../../hooks/usePluginState";
 import { ApplyUpdateResult, DropdownOptionEntry, EffectValue, HyperhdrForegroundEffectConfig, HyperhdrWebUiInfo, UpdateStatus } from "../../types";
 import { getErrorMessage, normalizeForegroundEffectConfig, normalizeKmsMonitor } from "../../utils/normalize";
 
@@ -43,12 +43,16 @@ export function SettingsTabContent({
 }) {
   const { draft, draftRef, updateDraft, commitDraft } = usePluginConfigDraft();
   const effectOptions = useAvailableEffects();
+  const hardwareInfo = useHardwareInfo();
   const [foregroundEffectCfg, setForegroundEffectCfg] =
     useState<HyperhdrForegroundEffectConfig>(DEFAULT_FOREGROUND_EFFECT_CFG);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [isRootPlugin, setIsRootPlugin] = useState(false);
+  const [desktopHasInternalPanel, setDesktopHasInternalPanel] = useState<
+    boolean | null
+  >(null);
   const [kmsMonitors, setKmsMonitors] = useState<string[]>([]);
   const [updateFeedback, setUpdateFeedback] = useState<{
     text: string;
@@ -136,6 +140,9 @@ export function SettingsTabContent({
         if (!cancelled && fgMountedRef.current) {
           const root = Boolean(info?.is_root);
           setIsRootPlugin(root);
+          if (typeof info?.has_internal_panel === "boolean") {
+            setDesktopHasInternalPanel(info.has_internal_panel);
+          }
           if (root) {
             void getKmsMonitors()
               .then((monitors) => {
@@ -416,12 +423,25 @@ export function SettingsTabContent({
     gap: "6px",
   };
 
-  const selectedKmsMonitor = normalizeKmsMonitor(draft.kmsMonitor);
-  const kmsMonitorOptions: DropdownOptionEntry[] = [...KMS_MONITOR_POLICY_OPTIONS];
+  const hasInternalPanel =
+    hardwareInfo?.has_internal_panel ?? desktopHasInternalPanel ?? true;
+  const rawSelectedKmsMonitor = normalizeKmsMonitor(draft.kmsMonitor);
+  const selectedKmsMonitor =
+    !hasInternalPanel && rawSelectedKmsMonitor === "internal"
+      ? "auto"
+      : rawSelectedKmsMonitor;
+  const kmsMonitorOptions: DropdownOptionEntry[] =
+    KMS_MONITOR_POLICY_OPTIONS.filter(
+      (opt) => hasInternalPanel || opt.data !== "internal"
+    );
   for (const conn of kmsMonitors) {
-    if (!kmsMonitorOptions.some((o) => o.data === conn)) {
-      kmsMonitorOptions.push({ data: conn, label: conn });
+    if (
+      (!hasInternalPanel && conn.toLowerCase() === "internal") ||
+      kmsMonitorOptions.some((o) => o.data === conn)
+    ) {
+      continue;
     }
+    kmsMonitorOptions.push({ data: conn, label: conn });
   }
   if (!kmsMonitorOptions.some((o) => o.data === selectedKmsMonitor)) {
     kmsMonitorOptions.push({
