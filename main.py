@@ -560,9 +560,51 @@ async def _run_standalone_desktop() -> int:
             pass
 
     await plugin._main()
+    sock_path = Path(plugin._tray_sock_path) if plugin._tray_sock_path else None
+    own_sock_ino: int | None = None
+    if sock_path is not None and sock_path.exists():
+        try:
+            own_sock_ino = os.lstat(sock_path).st_ino
+        except OSError:
+            own_sock_ino = None
+
+    async def _watch_decky_takeover() -> None:
+        """Yield cleanly if Decky Loader starts later and binds a new tray.sock."""
+        if sock_path is None or own_sock_ino is None:
+            return
+        while not stop_event.is_set():
+            await asyncio.sleep(5.0)
+            try:
+                cur_ino = os.lstat(sock_path).st_ino
+                if cur_ino != own_sock_ino and _is_existing_backend_active():
+                    decky.logger.info(
+                        "[HyperLED] Decky Loader backend took over tray.sock; exiting standalone fallback"
+                    )
+                    stop_event.set()
+                    return
+            except FileNotFoundError:
+                if _is_existing_backend_active():
+                    stop_event.set()
+                    return
+            except OSError:
+                pass
+
+    takeover_task = asyncio.create_task(_watch_decky_takeover())
     try:
         await stop_event.wait()
     finally:
+        takeover_task.cancel()
+        try:
+            await takeover_task
+        except asyncio.CancelledError:
+            pass
+        if sock_path is not None and own_sock_ino is not None:
+            try:
+                if os.lstat(sock_path).st_ino != own_sock_ino:
+                    # Do not unlink Decky Loader's newly bound tray.sock on exit.
+                    plugin._tray_sock_path = ""
+            except OSError:
+                plugin._tray_sock_path = ""
         await plugin._unload()
     return 0
 
