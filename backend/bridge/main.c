@@ -153,6 +153,18 @@ const char *dedup_mode_str(enum dedup_mode mode) {
     }
 }
 
+const char *render_path_str(enum render_path path) {
+    switch (path) {
+    case RENDER_PATH_EGL:
+        return "egl";
+    case RENDER_PATH_CPU:
+        return "cpu";
+    case RENDER_PATH_NONE:
+    default:
+        return "none";
+    }
+}
+
 int parse_dedup_mode(const char *str, enum dedup_mode *out) {
     if (!str || !*str || !out)
         return -1;
@@ -272,7 +284,7 @@ static void on_desktop_probe_timer(void *data, uint64_t expirations) {
     }
 }
 
-static int parse_int_range(const char *str, int min_val, int max_val, int *out) {
+int parse_int_range(const char *str, int min_val, int max_val, int *out) {
     if (!str || !*str)
         return -1;
     char *end = NULL;
@@ -284,7 +296,7 @@ static int parse_int_range(const char *str, int min_val, int max_val, int *out) 
     return 0;
 }
 
-static int parse_u64_range(const char *str, uint64_t min_val, uint64_t max_val, uint64_t *out) {
+int parse_u64_range(const char *str, uint64_t min_val, uint64_t max_val, uint64_t *out) {
     if (!str || !*str || *str == '-')
         return -1;
     char *end = NULL;
@@ -316,7 +328,7 @@ static void print_usage(const char *prog) {
             "  -y  FlatBuffers Register priority 100..199 (default: %d, env: FLATBUF_PRIORITY)\n"
             "  -s  Control UNIX socket path, or '-' to disable (env: FLATBUF_CTL_SOCK)\n"
             "  -P  Pause active instance (keeps PipeWire stream attached)\n"
-            "  -R  Resume paused instance (applies -u/-i/-p/-t/-T/-w/-h/-f/-a/-D/-N if passed)\n"
+            "  -R  Resume active instance (updates only explicitly passed CLI flags)\n"
             "  -S  Query active instance status\n"
             "  -q  Gracefully stop running instance and wait for exit\n"
             "  -v  Verbose per-frame logging        (env: FLATBUF_VERBOSE=1)\n",
@@ -378,6 +390,20 @@ int main(int argc, char *argv[]) {
     int verbose = 0;
     bool cli_has_host = false;
     bool cli_has_unix_sock = false;
+    bool cli_has_port = false;
+    bool cli_has_startup_ms = false;
+    bool cli_has_runtime_ms = false;
+    bool cli_has_width = false;
+    bool cli_has_height = false;
+    bool cli_has_fps = false;
+    bool cli_has_appid = false;
+    bool cli_has_desktop = false;
+    bool cli_has_portal = false;
+    bool cli_has_monitor = false;
+    bool cli_has_hdr = false;
+    bool cli_has_origin = false;
+    bool cli_has_priority = false;
+    bool cli_has_verbose = false;
     enum ctl_mode mode = CTL_RUN;
 
     const char *env_val;
@@ -440,57 +466,68 @@ int main(int argc, char *argv[]) {
                 fprintf(stderr, "Invalid port: %s\n", optarg);
                 return 1;
             }
+            cli_has_port = true;
             break;
         case 't':
             if (parse_int_range(optarg, 1, 60000, &startup_timeout_ms) < 0) {
                 fprintf(stderr, "Invalid startup connect timeout: %s\n", optarg);
                 return 1;
             }
+            cli_has_startup_ms = true;
             break;
         case 'T':
             if (parse_int_range(optarg, 1, 60000, &runtime_timeout_ms) < 0) {
                 fprintf(stderr, "Invalid runtime connect timeout: %s\n", optarg);
                 return 1;
             }
+            cli_has_runtime_ms = true;
             break;
         case 'w':
             if (parse_int_range(optarg, 1, 3840, &width) < 0) {
                 fprintf(stderr, "Invalid width: %s\n", optarg);
                 return 1;
             }
+            cli_has_width = true;
             break;
         case 'h':
             if (parse_int_range(optarg, 1, 2160, &height) < 0) {
                 fprintf(stderr, "Invalid height: %s\n", optarg);
                 return 1;
             }
+            cli_has_height = true;
             break;
         case 'f':
             if (parse_int_range(optarg, 0, 240, &fps) < 0) {
                 fprintf(stderr, "Invalid fps: %s\n", optarg);
                 return 1;
             }
+            cli_has_fps = true;
             break;
         case 'a':
             if (parse_u64_range(optarg, 0, (uint64_t)INT64_MAX, &focus_appid) < 0) {
                 fprintf(stderr, "Invalid focus AppID: %s\n", optarg);
                 return 1;
             }
+            cli_has_appid = true;
             break;
         case 'D':
             desktop_capture = 0;
+            cli_has_desktop = true;
             break;
         case 'N':
             portal_capture = 0;
+            cli_has_portal = true;
             break;
         case 'm':
             monitor_policy = optarg;
+            cli_has_monitor = true;
             break;
         case 'H':
             if (parse_hdr_mode(optarg, &hdr_mode) < 0) {
                 fprintf(stderr, "Invalid HDR mode: %s (expected passthrough|auto|on|off)\n", optarg);
                 return 1;
             }
+            cli_has_hdr = true;
             break;
         case 'O':
             if (!*optarg || strlen(optarg) > 63) {
@@ -498,12 +535,14 @@ int main(int argc, char *argv[]) {
                 return 1;
             }
             origin = optarg;
+            cli_has_origin = true;
             break;
         case 'y':
             if (parse_int_range(optarg, 100, 199, &priority) < 0) {
                 fprintf(stderr, "Invalid priority (expected 100..199): %s\n", optarg);
                 return 1;
             }
+            cli_has_priority = true;
             break;
         case 's':
             ctl_override = optarg;
@@ -522,6 +561,7 @@ int main(int argc, char *argv[]) {
             break;
         case 'v':
             verbose = 1;
+            cli_has_verbose = true;
             break;
         default:
             print_usage(argv[0]);
@@ -555,15 +595,69 @@ int main(int argc, char *argv[]) {
         } else if (mode == CTL_STATUS) {
             rc = send_ctl_command(ctl_path, "STATUS\n", NULL);
         } else if (mode == CTL_RESUME) {
-            char resume_cmd[800];
-            snprintf(resume_cmd, sizeof(resume_cmd), "RESUME %s %d %d %d %d %s %d %d %" PRIu64 " %d %d %s %s\n",
-                     host, port, width, height, fps,
-                     unix_sock[0] ? unix_sock : "-",
-                     startup_timeout_ms, runtime_timeout_ms, focus_appid,
-                     desktop_capture, portal_capture,
-                     (monitor_policy && *monitor_policy) ? monitor_policy : "auto",
-                     hdr_mode_str(hdr_mode));
-            rc = send_ctl_command(ctl_path, resume_cmd, "Bridge resumed");
+            bool any_partial = cli_has_unix_sock || cli_has_host || cli_has_port ||
+                               cli_has_startup_ms || cli_has_runtime_ms ||
+                               cli_has_width || cli_has_height || cli_has_fps ||
+                               cli_has_appid || cli_has_desktop || cli_has_portal ||
+                               cli_has_monitor || cli_has_hdr || cli_has_origin ||
+                               cli_has_priority || cli_has_verbose;
+            if (!any_partial) {
+                rc = send_ctl_command(ctl_path, "RESUME\n", "Bridge resumed");
+            } else {
+                char set_cmd[768];
+                size_t pos = (size_t)snprintf(set_cmd, sizeof(set_cmd), "SET resume=1");
+                if (cli_has_unix_sock && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " unix_sock=%s", unix_sock[0] ? unix_sock : "-");
+                if (cli_has_host && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos, " host=%s", host);
+                if (cli_has_port && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos, " port=%d", port);
+                if (cli_has_startup_ms && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " startup_timeout_ms=%d", startup_timeout_ms);
+                if (cli_has_runtime_ms && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " runtime_timeout_ms=%d", runtime_timeout_ms);
+                if (cli_has_width && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos, " width=%d", width);
+                if (cli_has_height && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos, " height=%d", height);
+                if (cli_has_fps && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos, " fps=%d", fps);
+                if (cli_has_appid && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " appid=%" PRIu64, focus_appid);
+                if (cli_has_desktop && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " desktop_capture=%d", desktop_capture);
+                if (cli_has_portal && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " portal_capture=%d", portal_capture);
+                if (cli_has_monitor && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " monitor=%s", monitor_policy);
+                if (cli_has_hdr && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " hdr_mode=%s", hdr_mode_str(hdr_mode));
+                if (cli_has_origin && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " origin=%s", origin);
+                if (cli_has_priority && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " priority=%d", priority);
+                if (cli_has_verbose && pos < sizeof(set_cmd))
+                    pos += (size_t)snprintf(set_cmd + pos, sizeof(set_cmd) - pos,
+                                            " verbose=%d", verbose);
+                if (pos + 2 >= sizeof(set_cmd)) {
+                    fprintf(stderr, "SET command too long\n");
+                    pw_deinit();
+                    return 1;
+                }
+                set_cmd[pos++] = '\n';
+                set_cmd[pos] = '\0';
+                rc = send_ctl_command(ctl_path, set_cmd, "Bridge resumed");
+            }
         }
         pw_deinit();
         return rc;
@@ -672,6 +766,7 @@ int main(int argc, char *argv[]) {
         ctx.active_source = CAPTURE_NONE;
         ctx.pending_source = CAPTURE_NONE;
         ctx.detected_hdr = HDR_TRANSFER_SDR;
+        ctx.render_path = RENDER_PATH_NONE;
         ctx.pw_has_explicit_transfer = 0;
         ctx.next_frame_ns = 0;
         ctx.last_stats_ns = 0;

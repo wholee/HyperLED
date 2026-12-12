@@ -168,6 +168,13 @@ enum dedup_mode {
     DEDUP_ON   = 2, /* Deduplicate identical frames on both TCP and UNIX transports */
 };
 
+/* Active downscaling/readback execution path reported in STATUS. */
+enum render_path {
+    RENDER_PATH_NONE = 0,
+    RENDER_PATH_EGL  = 1,
+    RENDER_PATH_CPU  = 2,
+};
+
 /* State for silent DRM/KMS scanout framebuffer capture (/dev/dri/card*). */
 struct kms_ctx {
     int fd;
@@ -285,6 +292,7 @@ struct bridge_ctx {
     char monitor_policy[64];                /* KMS monitor policy: auto|external|internal|<connector> */
     enum hdr_mode hdr_mode;                 /* Bridge HDR handling policy (-H / HDR IPC) */
     enum hdr_transfer detected_hdr;         /* Active source HDR EOTF (PipeWire or DRM) */
+    enum render_path render_path;           /* Active frame downscaling path (egl|cpu|none) */
     int pw_has_explicit_transfer;           /* 1 if PipeWire format specified a non-unknown transfer */
     int portal_declined;                    /* Suppresses repeat portal prompts after user cancels */
     uint32_t portal_token_seq;              /* Monotonic suffix for unique D-Bus request handles */
@@ -325,6 +333,9 @@ struct bridge_ctx {
     uint64_t stat_dedup;
     uint64_t stat_keepalive;
     uint64_t stat_replies;
+    uint64_t rate_window_start_ns;          /* Sliding window start for STATUS sent_fps */
+    uint64_t rate_window_sent;              /* Frames sent within current rate window */
+    double measured_sent_fps;               /* Rolling transmitted FPS reported in STATUS */
     int logged_first_buf;
     int logged_first_tx;
     int has_valid_frame;                    /* True once ctx->packet holds a real captured RGB24 frame */
@@ -359,6 +370,9 @@ int bridge_effective_hdr_active(const struct bridge_ctx *ctx);
 int bridge_effective_shader_tonemap(const struct bridge_ctx *ctx);
 const char *dedup_mode_str(enum dedup_mode mode);
 int parse_dedup_mode(const char *str, enum dedup_mode *out);
+const char *render_path_str(enum render_path path);
+int parse_int_range(const char *str, int min_val, int max_val, int *out);
+int parse_u64_range(const char *str, uint64_t min_val, uint64_t max_val, uint64_t *out);
 int unix_socket_listening(const char *path);
 int gamescope_socket_exists(void);
 int wayland_desktop_socket_exists(void);
@@ -401,6 +415,7 @@ int connect_flatbuf_startup(struct bridge_ctx *ctx);
 int check_flatbuf_rx(struct bridge_ctx *ctx);
 int send_all(int fd, const uint8_t *buf, size_t len);
 void send_captured_frame(struct bridge_ctx *ctx, uint64_t now);
+double current_sent_fps(const struct bridge_ctx *ctx, uint64_t now);
 void drop_flatbuf_sock(struct bridge_ctx *ctx);
 void log_first_tx_frame(struct bridge_ctx *ctx);
 void maybe_log_stats(struct bridge_ctx *ctx, uint64_t now);

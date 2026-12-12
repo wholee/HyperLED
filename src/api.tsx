@@ -26,6 +26,10 @@ export const setBridgeHdrMode = callable<
   [string],
   { ok: boolean; hdr: boolean; hdr_mode: string; reply: string }
 >("set_bridge_hdr_mode");
+export const setBridgeVerbose = callable<
+  [boolean],
+  { ok: boolean; verbose: boolean; reply: string }
+>("set_bridge_verbose");
 export const getDesktopCaptureInfo = callable<
   [],
   { supported: boolean; is_root: boolean; has_kms_cap: boolean }

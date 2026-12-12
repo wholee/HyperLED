@@ -544,11 +544,46 @@ int send_all(int fd, const uint8_t *buf, size_t len) {
 void drop_flatbuf_sock(struct bridge_ctx *ctx) {
     clear_pending_connect(ctx);
     ctx->has_prev_rgb = 0;
+    ctx->rate_window_start_ns = 0;
+    ctx->rate_window_sent = 0;
+    ctx->measured_sent_fps = 0.0;
     if (ctx->sock >= 0) {
         log_msg("CONN", "Closing FlatBuffers server socket fd=%d", ctx->sock);
         close(ctx->sock);
         ctx->sock = -1;
     }
+}
+
+static void record_tx_for_rate(struct bridge_ctx *ctx, uint64_t now) {
+    if (ctx->rate_window_start_ns == 0) {
+        ctx->rate_window_start_ns = now;
+        ctx->rate_window_sent = 1;
+        return;
+    }
+    ctx->rate_window_sent++;
+    uint64_t elapsed_ns = now > ctx->rate_window_start_ns ? (now - ctx->rate_window_start_ns) : 0;
+    if (elapsed_ns >= 1000000000ULL) {
+        ctx->measured_sent_fps =
+            ((double)ctx->rate_window_sent * 1000000000.0) / (double)elapsed_ns;
+        ctx->rate_window_start_ns = now;
+        ctx->rate_window_sent = 0;
+    }
+}
+
+double current_sent_fps(const struct bridge_ctx *ctx, uint64_t now) {
+    if (!ctx || ctx->paused || ctx->sock < 0 || ctx->active_source == CAPTURE_NONE)
+        return 0.0;
+    if (ctx->last_tx_ns == 0 || (now > ctx->last_tx_ns && (now - ctx->last_tx_ns) > 2500000000ULL))
+        return 0.0;
+    if (ctx->measured_sent_fps > 0.0)
+        return ctx->measured_sent_fps;
+    if (ctx->rate_window_start_ns != 0 && now > ctx->rate_window_start_ns &&
+        ctx->rate_window_sent > 0) {
+        uint64_t elapsed_ns = now - ctx->rate_window_start_ns;
+        if (elapsed_ns >= 100000000ULL)
+            return ((double)ctx->rate_window_sent * 1000000000.0) / (double)elapsed_ns;
+    }
+    return 0.0;
 }
 
 /*
@@ -586,6 +621,7 @@ void send_captured_frame(struct bridge_ctx *ctx, uint64_t now) {
     }
     ctx->last_tx_ns = now;
     ctx->stat_sent++;
+    record_tx_for_rate(ctx, now);
     log_first_tx_frame(ctx);
 }
 
@@ -726,6 +762,7 @@ void process_keepalive_tick(struct bridge_ctx *ctx, uint64_t now) {
         ctx->last_tx_ns = now;
         ctx->stat_sent++;
         ctx->stat_keepalive++;
+        record_tx_for_rate(ctx, now);
         if (ctx->verbose)
             log_msg("CONN", "Sent keepalive frame (%zu bytes)", ctx->packet_size);
     }

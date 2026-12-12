@@ -1184,6 +1184,13 @@ class ProcessBridgeMixin:
         await self._emit_status_update(force=True)
         return {"ok": ok, "hdr": hdr_active, "hdr_mode": active_mode, "reply": reply or ""}
 
+    async def set_bridge_verbose(self, enabled: bool) -> dict:
+        """Frontend/IPC RPC: toggle live verbose logging on ``hyperled-bridge`` without restarting it."""
+        flag = 1 if bool(enabled) else 0
+        reply = await self._send_bridge_ctl_socket(f"VERBOSE {flag}", timeout=2.0)
+        ok = bool(reply and reply.startswith("OK"))
+        return {"ok": ok, "verbose": bool(flag), "reply": reply or ""}
+
     async def get_kms_monitors(self) -> list[str]:
         """Frontend RPC: list active DRM/KMS monitor connectors reported by ``hyperled-bridge``."""
         reply = await self._send_bridge_ctl_socket("MONITORS", timeout=2.0)
@@ -1280,8 +1287,13 @@ class ProcessBridgeMixin:
                 "target": self._get_configured_bridge_target(),
                 "source": "",
                 "monitor": "",
+                "res": "",
+                "fps": int(self.config.get("fps", 30)),
+                "sent_fps": 0.0,
+                "path": "none",
                 "hdr": False,
                 "hdr_mode": "",
+                "verbose": False,
             }
             for token in line.split()[1:]:
                 if "=" not in token:
@@ -1297,18 +1309,37 @@ class ProcessBridgeMixin:
                     result["source"] = v
                 elif k == "monitor":
                     result["monitor"] = "" if v == "-" else v
+                elif k == "res":
+                    result["res"] = v
+                elif k == "fps":
+                    try:
+                        result["fps"] = int(v)
+                    except ValueError:
+                        pass
+                elif k == "sent_fps":
+                    try:
+                        result["sent_fps"] = float(v)
+                    except ValueError:
+                        pass
+                elif k == "path":
+                    result["path"] = v
                 elif k == "hdr":
                     result["hdr"] = v == "1"
                 elif k == "hdr_mode":
                     result["hdr_mode"] = v
+                elif k == "verbose":
+                    result["verbose"] = v == "1"
             return result
         except Exception:
             return None
 
     async def get_bridge_status(self) -> dict:
-        """Frontend RPC: return bridge running/connected/paused state, active target, source, monitor, and HDR state."""
+        """Frontend RPC: return bridge running/connected/paused state, active target, source, monitor, telemetry, and HDR state."""
         running = await self.status_pipe()
         target = self._get_configured_bridge_target()
+        w, h = self._get_effective_capture_resolution()
+        default_res = f"{w}x{h}"
+        default_fps = int(self.config.get("fps", 30))
         if not self._bridge_process_alive():
             return {
                 "running": False,
@@ -1317,8 +1348,13 @@ class ProcessBridgeMixin:
                 "target": target,
                 "source": "",
                 "monitor": "",
+                "res": default_res,
+                "fps": default_fps,
+                "sent_fps": 0.0,
+                "path": "none",
                 "hdr": False,
                 "hdr_mode": "",
+                "verbose": False,
             }
         st = await self._query_bridge_status()
         if st is None:
@@ -1329,8 +1365,13 @@ class ProcessBridgeMixin:
                 "target": target,
                 "source": "",
                 "monitor": "",
+                "res": default_res,
+                "fps": default_fps,
+                "sent_fps": 0.0,
+                "path": "none",
                 "hdr": False,
                 "hdr_mode": "",
+                "verbose": False,
             }
         return {
             "running": bool(running),
@@ -1339,8 +1380,13 @@ class ProcessBridgeMixin:
             "target": str(st.get("target") or target),
             "source": str(st.get("source") or ""),
             "monitor": str(st.get("monitor") or ""),
+            "res": str(st.get("res") or default_res),
+            "fps": int(st.get("fps", default_fps)),
+            "sent_fps": float(st.get("sent_fps", 0.0)),
+            "path": str(st.get("path") or "none"),
             "hdr": bool(st.get("hdr", False)),
             "hdr_mode": str(st.get("hdr_mode") or ""),
+            "verbose": bool(st.get("verbose", False)),
         }
 
     async def _monitor_bridge_connectivity(self):

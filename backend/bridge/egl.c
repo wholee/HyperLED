@@ -643,6 +643,7 @@ int egl_import_draw_and_readback(struct bridge_ctx *ctx, const EGLint *attrs,
         src += 4;
         dst += 3;
     }
+    ctx->render_path = RENDER_PATH_EGL;
     return 0;
 }
 
@@ -829,10 +830,12 @@ int process_cpu_video_buffer(struct bridge_ctx *ctx, const uint8_t *src,
 
     if (fmt == SPA_VIDEO_FORMAT_BGRx || fmt == SPA_VIDEO_FORMAT_BGRA) {
         downscale_cpu_to_rgb24(src, src_w, src_h, stride, 1, dst, out_w, out_h);
+        ctx->render_path = RENDER_PATH_CPU;
         return 0;
     }
     if (fmt == SPA_VIDEO_FORMAT_RGBx || fmt == SPA_VIDEO_FORMAT_RGBA) {
         downscale_cpu_to_rgb24(src, src_w, src_h, stride, 0, dst, out_w, out_h);
+        ctx->render_path = RENDER_PATH_CPU;
         return 0;
     }
 
@@ -881,6 +884,7 @@ int process_cpu_video_buffer(struct bridge_ctx *ctx, const uint8_t *src,
             }
         }
     }
+    ctx->render_path = RENDER_PATH_CPU;
     return 0;
 }
 

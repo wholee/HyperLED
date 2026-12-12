@@ -510,6 +510,7 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
     if (free_img)
         XDestroyImage(img);
     x11_io_jmp_active = 0;
+    ctx->render_path = RENDER_PATH_CPU;
 
     send_captured_frame(ctx, now);
     maybe_log_stats(ctx, now);

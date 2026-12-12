@@ -230,8 +230,13 @@ export type BridgeStatus = {
   target: string;
   source?: string;
   monitor?: string;
+  res?: string;
+  fps?: number;
+  sent_fps?: number;
+  path?: string;
   hdr?: boolean;
   hdr_mode?: string;
+  verbose?: boolean;
 };
 
 /** Combined live status snapshot pushed by the backend via `decky.emit("hyperled_status_changed")`. */
