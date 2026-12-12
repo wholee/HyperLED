@@ -18,6 +18,17 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
+#ifndef DRM_MODE_ROTATE_0
+#define DRM_MODE_ROTATE_0   (1U << 0)
+#define DRM_MODE_ROTATE_90  (1U << 1)
+#define DRM_MODE_ROTATE_180 (1U << 2)
+#define DRM_MODE_ROTATE_270 (1U << 3)
+#endif
+#ifndef DRM_MODE_REFLECT_X
+#define DRM_MODE_REFLECT_X  (1U << 4)
+#define DRM_MODE_REFLECT_Y  (1U << 5)
+#endif
+
 #define KMS_MAX_OUTPUTS 32
 
 struct kms_output {
@@ -202,6 +213,222 @@ static uint32_t kms_get_crtc_fb_id(int fd, uint32_t crtc_id) {
     if (fb_id == 0 && valid)
         fb_id = kms_find_primary_plane_fb(fd, crtc_id);
     return fb_id;
+}
+
+/*
+ * Query a DRM connector's "panel orientation" enum property (e.g. Steam Deck's
+ * internal 800x1280 portrait eDP panel mounted "Right Side Up") and return the
+ * physical counter-clockwise mount rotation in degrees (0, 90, 180, or 270).
+ */
+static int kms_query_panel_rotation_ccw(int fd, uint32_t connector_id) {
+    if (fd < 0 || connector_id == 0)
+        return 0;
+    drmModeObjectPropertiesPtr props =
+        drmModeObjectGetProperties(fd, connector_id, DRM_MODE_OBJECT_CONNECTOR);
+    if (!props)
+        return 0;
+
+    int panel_ccw = 0;
+    for (uint32_t i = 0; i < props->count_props; i++) {
+        drmModePropertyPtr prop = drmModeGetProperty(fd, props->props[i]);
+        if (!prop)
+            continue;
+        if (strcmp(prop->name, "panel orientation") == 0 &&
+            (prop->flags & DRM_MODE_PROP_ENUM)) {
+            uint64_t val = props->prop_values[i];
+            for (int e = 0; e < prop->count_enums; e++) {
+                if (prop->enums[e].value == val) {
+                    if (strcasecmp(prop->enums[e].name, "Right Side Up") == 0)
+                        panel_ccw = 90;
+                    else if (strcasecmp(prop->enums[e].name, "Upside Down") == 0)
+                        panel_ccw = 180;
+                    else if (strcasecmp(prop->enums[e].name, "Left Side Up") == 0)
+                        panel_ccw = 270;
+                    break;
+                }
+            }
+            drmModeFreeProperty(prop);
+            break;
+        }
+        drmModeFreeProperty(prop);
+    }
+    drmModeFreeObjectProperties(props);
+    return panel_ccw;
+}
+
+/*
+ * Locate the universal primary plane currently driving `k->crtc_id` and cache
+ * its plane_id and atomic property IDs (FB_ID, CRTC_ID, SRC_X/Y/W/H, rotation)
+ * so per-frame grabs only perform a single drmModeObjectGetProperties() call.
+ */
+static void kms_cache_primary_plane_props(struct kms_ctx *k) {
+    k->primary_plane_id = 0;
+    k->prop_fb_id = 0;
+    k->prop_crtc_id = 0;
+    k->prop_src_x = 0;
+    k->prop_src_y = 0;
+    k->prop_src_w = 0;
+    k->prop_src_h = 0;
+    k->prop_rotation = 0;
+    if (!k || k->fd < 0 || k->crtc_id == 0)
+        return;
+
+    drmModePlaneResPtr pres = drmModeGetPlaneResources(k->fd);
+    if (!pres)
+        return;
+
+    for (uint32_t i = 0; i < pres->count_planes && k->primary_plane_id == 0; i++) {
+        drmModePlanePtr pl = drmModeGetPlane(k->fd, pres->planes[i]);
+        if (!pl)
+            continue;
+        if (pl->crtc_id == k->crtc_id) {
+            drmModeObjectPropertiesPtr props =
+                drmModeObjectGetProperties(k->fd, pl->plane_id, DRM_MODE_OBJECT_PLANE);
+            if (props) {
+                int is_primary = 0;
+                uint32_t fb_prop = 0, crtc_prop = 0;
+                uint32_t sx_prop = 0, sy_prop = 0, sw_prop = 0, sh_prop = 0, rot_prop = 0;
+                for (uint32_t p = 0; p < props->count_props; p++) {
+                    drmModePropertyPtr prop = drmModeGetProperty(k->fd, props->props[p]);
+                    if (!prop)
+                        continue;
+                    if (strcmp(prop->name, "type") == 0 &&
+                        props->prop_values[p] == DRM_PLANE_TYPE_PRIMARY) {
+                        is_primary = 1;
+                    } else if (strcmp(prop->name, "FB_ID") == 0) {
+                        fb_prop = prop->prop_id;
+                    } else if (strcmp(prop->name, "CRTC_ID") == 0) {
+                        crtc_prop = prop->prop_id;
+                    } else if (strcmp(prop->name, "SRC_X") == 0) {
+                        sx_prop = prop->prop_id;
+                    } else if (strcmp(prop->name, "SRC_Y") == 0) {
+                        sy_prop = prop->prop_id;
+                    } else if (strcmp(prop->name, "SRC_W") == 0) {
+                        sw_prop = prop->prop_id;
+                    } else if (strcmp(prop->name, "SRC_H") == 0) {
+                        sh_prop = prop->prop_id;
+                    } else if (strcmp(prop->name, "rotation") == 0) {
+                        rot_prop = prop->prop_id;
+                    }
+                    drmModeFreeProperty(prop);
+                }
+                if (is_primary) {
+                    k->primary_plane_id = pl->plane_id;
+                    k->prop_fb_id = fb_prop;
+                    k->prop_crtc_id = crtc_prop;
+                    k->prop_src_x = sx_prop;
+                    k->prop_src_y = sy_prop;
+                    k->prop_src_w = sw_prop;
+                    k->prop_src_h = sh_prop;
+                    k->prop_rotation = rot_prop;
+                }
+                drmModeFreeObjectProperties(props);
+            }
+        }
+        drmModeFreePlane(pl);
+    }
+    drmModeFreePlaneResources(pres);
+}
+
+struct kms_scanout_geometry {
+    uint32_t fb_id;
+    double src_x;
+    double src_y;
+    double src_w;
+    double src_h;
+    int has_src_rect;
+    int plane_rot_ccw;
+    int reflect_x;
+    int reflect_y;
+};
+
+/*
+ * Inspect the active CRTC and its primary plane for the current framebuffer ID,
+ * source viewport sub-rectangle (atomic 16.16 SRC_X/Y/W/H or legacy CRTC x/y/w/h),
+ * and hardware plane rotation/reflection bitmask.
+ */
+static int kms_query_scanout_geometry(struct kms_ctx *k, struct kms_scanout_geometry *out) {
+    memset(out, 0, sizeof(*out));
+    if (!k || k->fd < 0 || k->crtc_id == 0)
+        return -1;
+
+    drmModeCrtcPtr crtc = drmModeGetCrtc(k->fd, k->crtc_id);
+    if (!crtc)
+        return -1;
+    int mode_valid = crtc->mode_valid;
+    if (mode_valid) {
+        out->fb_id = crtc->buffer_id;
+        if (crtc->width > 0 && crtc->height > 0) {
+            out->src_x = (double)crtc->x;
+            out->src_y = (double)crtc->y;
+            out->src_w = (double)crtc->width;
+            out->src_h = (double)crtc->height;
+            out->has_src_rect = 1;
+        }
+    }
+    drmModeFreeCrtc(crtc);
+    if (!mode_valid)
+        return -1;
+
+    if (k->primary_plane_id == 0)
+        kms_cache_primary_plane_props(k);
+
+    if (k->primary_plane_id != 0) {
+        drmModeObjectPropertiesPtr props =
+            drmModeObjectGetProperties(k->fd, k->primary_plane_id, DRM_MODE_OBJECT_PLANE);
+        if (props) {
+            uint64_t plane_crtc = k->crtc_id;
+            uint64_t plane_fb = 0;
+            uint64_t sx_fp = 0, sy_fp = 0, sw_fp = 0, sh_fp = 0;
+            uint64_t rot_mask = DRM_MODE_ROTATE_0;
+            for (uint32_t i = 0; i < props->count_props; i++) {
+                uint32_t pid = props->props[i];
+                uint64_t val = props->prop_values[i];
+                if (pid == k->prop_crtc_id && pid != 0)
+                    plane_crtc = val;
+                else if (pid == k->prop_fb_id && pid != 0)
+                    plane_fb = val;
+                else if (pid == k->prop_src_x && pid != 0)
+                    sx_fp = val;
+                else if (pid == k->prop_src_y && pid != 0)
+                    sy_fp = val;
+                else if (pid == k->prop_src_w && pid != 0)
+                    sw_fp = val;
+                else if (pid == k->prop_src_h && pid != 0)
+                    sh_fp = val;
+                else if (pid == k->prop_rotation && pid != 0)
+                    rot_mask = val;
+            }
+            drmModeFreeObjectProperties(props);
+
+            if (plane_crtc != k->crtc_id) {
+                /* Primary plane assignment changed; invalidate cache and re-probe once. */
+                kms_cache_primary_plane_props(k);
+            } else {
+                if (plane_fb != 0)
+                    out->fb_id = (uint32_t)plane_fb;
+                if (sw_fp >= 65536ULL && sh_fp >= 65536ULL) {
+                    out->src_x = (double)sx_fp / 65536.0;
+                    out->src_y = (double)sy_fp / 65536.0;
+                    out->src_w = (double)sw_fp / 65536.0;
+                    out->src_h = (double)sh_fp / 65536.0;
+                    out->has_src_rect = 1;
+                }
+                if (rot_mask & DRM_MODE_ROTATE_90)
+                    out->plane_rot_ccw = 90;
+                else if (rot_mask & DRM_MODE_ROTATE_180)
+                    out->plane_rot_ccw = 180;
+                else if (rot_mask & DRM_MODE_ROTATE_270)
+                    out->plane_rot_ccw = 270;
+                out->reflect_x = (rot_mask & DRM_MODE_REFLECT_X) ? 1 : 0;
+                out->reflect_y = (rot_mask & DRM_MODE_REFLECT_Y) ? 1 : 0;
+            }
+        }
+    }
+
+    if (out->fb_id == 0)
+        out->fb_id = kms_find_primary_plane_fb(k->fd, k->crtc_id);
+    return out->fb_id != 0 ? 0 : -1;
 }
 
 /*
@@ -435,10 +662,25 @@ void kms_close(struct kms_ctx *k) {
     }
     k->crtc_id = 0;
     k->connector_id = 0;
+    k->primary_plane_id = 0;
+    k->prop_fb_id = 0;
+    k->prop_crtc_id = 0;
+    k->prop_src_x = 0;
+    k->prop_src_y = 0;
+    k->prop_src_w = 0;
+    k->prop_src_h = 0;
+    k->prop_rotation = 0;
+    k->panel_rotation_ccw = 0;
     k->last_w = 0;
     k->last_h = 0;
     k->last_fourcc = 0;
     k->last_mod = 0;
+    k->last_rot_ccw = -1;
+    k->last_reflect = -1;
+    k->last_crop_x = 0;
+    k->last_crop_y = 0;
+    k->last_crop_w = 0;
+    k->last_crop_h = 0;
     k->consecutive_misses = 0;
     k->egl_reinit_tried = 0;
     k->card_path[0] = '\0';
@@ -491,10 +733,12 @@ int kms_open(struct kms_ctx *k, const char *policy) {
     k->fd = fd;
     k->crtc_id = outputs[picked].crtc_id;
     k->connector_id = outputs[picked].connector_id;
+    k->panel_rotation_ccw = kms_query_panel_rotation_ccw(fd, k->connector_id);
+    kms_cache_primary_plane_props(k);
     snprintf(k->card_path, sizeof(k->card_path), "%s", outputs[picked].card_path);
     snprintf(k->connector_name, sizeof(k->connector_name), "%s", outputs[picked].connector_name);
-    log_msg("KMS", "Opened DRM/KMS desktop capture on %s (crtc_id=%u, monitor=%s, policy=%s)",
-            k->card_path, k->crtc_id, k->connector_name, policy);
+    log_msg("KMS", "Opened DRM/KMS desktop capture on %s (crtc_id=%u, monitor=%s, panel_rot=%d, policy=%s)",
+            k->card_path, k->crtc_id, k->connector_name, k->panel_rotation_ccw, policy);
     return 0;
 }
 
@@ -537,17 +781,19 @@ static int kms_grab_frame_egl(struct bridge_ctx *ctx, uint64_t now) {
     if (k->fd < 0 || !ctx->egl.ready)
         return -1;
 
-    uint32_t fb_id = kms_get_crtc_fb_id(k->fd, k->crtc_id);
-    if (fb_id == 0) {
+    struct kms_scanout_geometry geom;
+    if (kms_query_scanout_geometry(k, &geom) < 0 || geom.fb_id == 0) {
         uint32_t new_crtc = kms_find_active_crtc_on_fd(k->fd);
         if (new_crtc != 0) {
             if (new_crtc != k->crtc_id) {
                 log_msg("KMS", "Active CRTC changed: %u -> %u", k->crtc_id, new_crtc);
                 k->crtc_id = new_crtc;
+                kms_cache_primary_plane_props(k);
             }
-            fb_id = kms_get_crtc_fb_id(k->fd, k->crtc_id);
+            (void)kms_query_scanout_geometry(k, &geom);
         }
     }
+    uint32_t fb_id = geom.fb_id;
     if (fb_id == 0)
         return -1;
 
@@ -635,19 +881,65 @@ static int kms_grab_frame_egl(struct bridge_ctx *ctx, uint64_t now) {
 
     int rc = -1;
     if (valid_planes > 0) {
+        struct egl_quad_transform xf = {
+            .crop_x = 0.0f,
+            .crop_y = 0.0f,
+            .crop_w = 1.0f,
+            .crop_h = 1.0f,
+            .rotation_ccw = (geom.plane_rot_ccw + k->panel_rotation_ccw) % 360,
+            .reflect_x = geom.reflect_x,
+            .reflect_y = geom.reflect_y,
+        };
+        uint32_t log_cx = 0, log_cy = 0, log_cw = fb2->width, log_ch = fb2->height;
+        if (geom.has_src_rect && geom.src_w >= 1.0 && geom.src_h >= 1.0) {
+            double sx = geom.src_x < 0.0 ? 0.0 : geom.src_x;
+            double sy = geom.src_y < 0.0 ? 0.0 : geom.src_y;
+            double ex = geom.src_x + geom.src_w;
+            double ey = geom.src_y + geom.src_h;
+            if (ex > (double)fb2->width)
+                ex = (double)fb2->width;
+            if (ey > (double)fb2->height)
+                ey = (double)fb2->height;
+            if (ex - sx >= 1.0 && ey - sy >= 1.0) {
+                xf.crop_x = (float)(sx / (double)fb2->width);
+                xf.crop_y = (float)(sy / (double)fb2->height);
+                xf.crop_w = (float)((ex - sx) / (double)fb2->width);
+                xf.crop_h = (float)((ey - sy) / (double)fb2->height);
+                log_cx = (uint32_t)(sx + 0.5);
+                log_cy = (uint32_t)(sy + 0.5);
+                log_cw = (uint32_t)((ex - sx) + 0.5);
+                log_ch = (uint32_t)((ey - sy) + 0.5);
+            }
+        }
+
+        int reflect_bits = (xf.reflect_x ? 1 : 0) | (xf.reflect_y ? 2 : 0);
         if (fb2->width != k->last_w || fb2->height != k->last_h ||
             fb2->pixel_format != k->last_fourcc ||
-            (has_mod ? fb2->modifier : 0ULL) != k->last_mod) {
+            (has_mod ? fb2->modifier : 0ULL) != k->last_mod ||
+            xf.rotation_ccw != k->last_rot_ccw ||
+            reflect_bits != k->last_reflect ||
+            log_cx != k->last_crop_x || log_cy != k->last_crop_y ||
+            log_cw != k->last_crop_w || log_ch != k->last_crop_h) {
             k->last_w = fb2->width;
             k->last_h = fb2->height;
             k->last_fourcc = fb2->pixel_format;
             k->last_mod = has_mod ? fb2->modifier : 0ULL;
-            log_msg("KMS", "Scanout FB: %ux%u fourcc=0x%x planes=%d mod=0x%" PRIx64,
-                    fb2->width, fb2->height, fb2->pixel_format, valid_planes, k->last_mod);
+            k->last_rot_ccw = xf.rotation_ccw;
+            k->last_reflect = reflect_bits;
+            k->last_crop_x = log_cx;
+            k->last_crop_y = log_cy;
+            k->last_crop_w = log_cw;
+            k->last_crop_h = log_ch;
+            log_msg("KMS",
+                    "Scanout FB: %ux%u crop=%ux%u+%u+%u rot=%d (plane=%d, panel=%d, reflect=%d,%d) fourcc=0x%x planes=%d mod=0x%" PRIx64,
+                    fb2->width, fb2->height, log_cw, log_ch, log_cx, log_cy,
+                    xf.rotation_ccw, geom.plane_rot_ccw, k->panel_rotation_ccw,
+                    xf.reflect_x, xf.reflect_y,
+                    fb2->pixel_format, valid_planes, k->last_mod);
         }
 
         EGLint egl_err = EGL_SUCCESS;
-        int draw_rc = egl_import_draw_and_readback(ctx, attrs, NULL, &egl_err);
+        int draw_rc = egl_import_draw_and_readback(ctx, attrs, &xf, &egl_err);
         if (draw_rc == -2 && !k->egl_reinit_tried && k->card_path[0] != '\0') {
             k->egl_reinit_tried = 1;
             log_msg("KMS",
@@ -655,7 +947,7 @@ static int kms_grab_frame_egl(struct bridge_ctx *ctx, uint64_t now) {
                     egl_err, k->card_path, k->card_path);
             destroy_egl(&ctx->egl);
             if (init_egl_for_drm_node(&ctx->egl, ctx->out_w, ctx->out_h, k->card_path) == 0) {
-                draw_rc = egl_import_draw_and_readback(ctx, attrs, NULL, &egl_err);
+                draw_rc = egl_import_draw_and_readback(ctx, attrs, &xf, &egl_err);
             } else {
                 destroy_egl(&ctx->egl);
                 (void)init_egl(&ctx->egl, ctx->out_w, ctx->out_h);

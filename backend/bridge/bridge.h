@@ -128,14 +128,29 @@ enum capture_source {
 /* State for silent DRM/KMS scanout framebuffer capture (/dev/dri/card*). */
 struct kms_ctx {
     int fd;
-    uint32_t crtc_id;       /* Currently tracked active CRTC */
-    uint32_t last_w;        /* Last logged scanout geometry/format for change detection */
+    uint32_t crtc_id;          /* Currently tracked active CRTC */
+    uint32_t connector_id;     /* Active DRM connector ID (0 if unknown) */
+    uint32_t primary_plane_id; /* Cached DRM primary plane ID for crtc_id */
+    uint32_t prop_fb_id;       /* Cached plane property IDs to avoid per-frame string lookups */
+    uint32_t prop_crtc_id;
+    uint32_t prop_src_x;
+    uint32_t prop_src_y;
+    uint32_t prop_src_w;
+    uint32_t prop_src_h;
+    uint32_t prop_rotation;
+    int panel_rotation_ccw;    /* Physical panel mount orientation (0/90/180/270 CCW) */
+    uint32_t last_w;           /* Last logged scanout geometry/format for change detection */
     uint32_t last_h;
     uint32_t last_fourcc;
     uint64_t last_mod;
-    uint32_t connector_id;  /* Active DRM connector ID (0 if unknown) */
-    int consecutive_misses; /* Consecutive failed grabs; triggers source re-probe at 90 */
-    int egl_reinit_tried;   /* One-shot guard for cross-GPU EGL re-init on this card */
+    int last_rot_ccw;
+    int last_reflect;
+    uint32_t last_crop_x;
+    uint32_t last_crop_y;
+    uint32_t last_crop_w;
+    uint32_t last_crop_h;
+    int consecutive_misses;    /* Consecutive failed grabs; triggers source re-probe at 90 */
+    int egl_reinit_tried;      /* One-shot guard for cross-GPU EGL re-init on this card */
     char card_path[64];
     char connector_name[64];
 };
