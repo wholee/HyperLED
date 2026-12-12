@@ -201,6 +201,12 @@ export const MAX_HEIGHT = 2160;
 /** Fallback polling cadence (ms) for QAM status (live changes are pushed via `decky.emit`). */
 export const STATUS_POLL_MS = 10000;
 
+export const KMS_MONITOR_POLICY_OPTIONS = [
+  { data: "auto", label: "Auto (Prefer External)" },
+  { data: "external", label: "External Display" },
+  { data: "internal", label: "Internal Display" },
+];
+
 export const INITIAL_DRAFT: DraftState = {
   fps: 30,
   customFps: "",
@@ -209,6 +215,7 @@ export const INITIAL_DRAFT: DraftState = {
   perProfileCaptureResolution: false,
   excludeSteamOverlay: true,
   desktopModeCapture: true,
+  kmsMonitor: "auto",
   autostartHyperhdr: false,
   autostartBridge: false,
   disableWhenUndocked: false,

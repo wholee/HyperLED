@@ -14,14 +14,15 @@ import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmModal, DialogButton, Field, Navigation, PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
 import { toaster } from "@decky/api";
 import { FaCheckCircle, FaDownload, FaExclamationCircle, FaExternalLinkAlt, FaSyncAlt } from "react-icons/fa";
-import { applyUpdate, checkForUpdates, formatLastChecked, getDesktopCaptureInfo, getStartupEffect, getUpdateStatus, restartDecky, saveStartupEffect } from "../../api";
+import { applyUpdate, checkForUpdates, formatLastChecked, getDesktopCaptureInfo, getKmsMonitors, getStartupEffect, getUpdateStatus, restartDecky, saveStartupEffect } from "../../api";
+import { HyperledDropdown } from "../common/Controls";
 import { setStatusBanner } from "../StatusBanner";
 import { CaptureResolutionField } from "../editor/CaptureControls";
 import { EffectConfigSection } from "../editor/EffectConfigSection";
-import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG } from "../../constants";
+import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG, KMS_MONITOR_POLICY_OPTIONS } from "../../constants";
 import { useAvailableEffects, usePluginConfigDraft } from "../../hooks/usePluginState";
-import { ApplyUpdateResult, EffectValue, HyperhdrForegroundEffectConfig, HyperhdrWebUiInfo, UpdateStatus } from "../../types";
-import { getErrorMessage, normalizeForegroundEffectConfig } from "../../utils/normalize";
+import { ApplyUpdateResult, DropdownOptionEntry, EffectValue, HyperhdrForegroundEffectConfig, HyperhdrWebUiInfo, UpdateStatus } from "../../types";
+import { getErrorMessage, normalizeForegroundEffectConfig, normalizeKmsMonitor } from "../../utils/normalize";
 
 /**
  * Tab content for global plugin preferences, HDR signaling/options, startup
@@ -48,6 +49,7 @@ export function SettingsTabContent({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [isRootPlugin, setIsRootPlugin] = useState(false);
+  const [kmsMonitors, setKmsMonitors] = useState<string[]>([]);
   const [updateFeedback, setUpdateFeedback] = useState<{
     text: string;
     isError: boolean;
@@ -132,7 +134,23 @@ export function SettingsTabContent({
     void getDesktopCaptureInfo()
       .then((info) => {
         if (!cancelled && fgMountedRef.current) {
-          setIsRootPlugin(Boolean(info?.is_root));
+          const root = Boolean(info?.is_root);
+          setIsRootPlugin(root);
+          if (root) {
+            void getKmsMonitors()
+              .then((monitors) => {
+                if (!cancelled && fgMountedRef.current && Array.isArray(monitors)) {
+                  setKmsMonitors(
+                    monitors
+                      .map((m) => (typeof m === "string" ? m.trim() : ""))
+                      .filter(Boolean)
+                  );
+                }
+              })
+              .catch(() => {
+                // Keep policy presets if live connector enumeration fails
+              });
+          }
         }
       })
       .catch(() => {
@@ -398,6 +416,20 @@ export function SettingsTabContent({
     gap: "6px",
   };
 
+  const selectedKmsMonitor = normalizeKmsMonitor(draft.kmsMonitor);
+  const kmsMonitorOptions: DropdownOptionEntry[] = [...KMS_MONITOR_POLICY_OPTIONS];
+  for (const conn of kmsMonitors) {
+    if (!kmsMonitorOptions.some((o) => o.data === conn)) {
+      kmsMonitorOptions.push({ data: conn, label: conn });
+    }
+  }
+  if (!kmsMonitorOptions.some((o) => o.data === selectedKmsMonitor)) {
+    kmsMonitorOptions.push({
+      data: selectedKmsMonitor,
+      label: selectedKmsMonitor,
+    });
+  }
+
   const hyperhdrAccessText = webUiInfo
     ? webUiInfo.http_port === webUiInfo.https_port
       ? `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port}`
@@ -440,16 +472,41 @@ export function SettingsTabContent({
         </PanelSectionRow>
 
         {isRootPlugin && (
-          <PanelSectionRow>
-            <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-              <ToggleField
-                label="Desktop Mode Capture"
-                description="Continue capturing when switching from Gaming Mode to Desktop Mode"
-                checked={draft.desktopModeCapture}
-                onChange={(v) => updateDraft({ desktopModeCapture: v }, true)}
-              />
-            </div>
-          </PanelSectionRow>
+          <>
+            <PanelSectionRow>
+              <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+                <ToggleField
+                  label="Desktop Mode Capture"
+                  description="Continue capturing when switching from Gaming Mode to Desktop Mode"
+                  checked={draft.desktopModeCapture}
+                  onChange={(v) => updateDraft({ desktopModeCapture: v }, true)}
+                />
+              </div>
+            </PanelSectionRow>
+
+            {draft.desktopModeCapture && (
+              <PanelSectionRow>
+                <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+                  <Field
+                    label="Desktop Mode Monitor"
+                    description="Display output captured via DRM/KMS in Desktop Mode"
+                  >
+                    <HyperledDropdown
+                      label="Desktop Mode Monitor"
+                      rgOptions={kmsMonitorOptions}
+                      selectedOption={selectedKmsMonitor}
+                      onChange={(opt) =>
+                        updateDraft(
+                          { kmsMonitor: normalizeKmsMonitor(opt.data) },
+                          true
+                        )
+                      }
+                    />
+                  </Field>
+                </div>
+              </PanelSectionRow>
+            )}
+          </>
         )}
 
         <PanelSectionRow>

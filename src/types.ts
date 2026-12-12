@@ -59,6 +59,7 @@ export interface DraftState {
   perProfileCaptureResolution: boolean;
   excludeSteamOverlay: boolean;
   desktopModeCapture: boolean;
+  kmsMonitor: string;
   autostartHyperhdr: boolean;
   autostartBridge: boolean;
   disableWhenUndocked: boolean;

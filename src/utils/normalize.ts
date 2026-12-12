@@ -61,6 +61,22 @@ export function clampInt(
 }
 
 /**
+ * Normalizes a KMS monitor selection policy (`"auto"`, `"external"`,
+ * `"internal"`, or a DRM connector name such as `"DP-1"` / `"card1:DP-1"`).
+ */
+export function normalizeKmsMonitor(raw: unknown): string {
+  const clean = typeof raw === "string" ? raw.trim().slice(0, 64) : "";
+  if (!clean || clean.toLowerCase() === "next" || /\s/.test(clean)) {
+    return INITIAL_DRAFT.kmsMonitor;
+  }
+  const lower = clean.toLowerCase();
+  if (lower === "auto" || lower === "external" || lower === "internal") {
+    return lower;
+  }
+  return clean;
+}
+
+/**
  * Validates editable `DraftState` and converts it into a backend `PluginConfig`
  * payload, returning `{ error }` if FPS or capture resolution is invalid.
  */
@@ -93,6 +109,7 @@ export function validateDraft(
       per_profile_capture_resolution: d.perProfileCaptureResolution,
       exclude_steam_overlay: d.excludeSteamOverlay,
       desktop_mode_capture: d.desktopModeCapture,
+      kms_monitor: normalizeKmsMonitor(d.kmsMonitor),
       autostart_hyperhdr: d.autostartHyperhdr,
       autostart_bridge: d.autostartBridge,
       disable_when_undocked: d.disableWhenUndocked,
@@ -133,6 +150,7 @@ export function mapConfigToDraft(cfg: PluginConfig): DraftState {
       typeof cfg.desktop_mode_capture === "boolean"
         ? cfg.desktop_mode_capture
         : true,
+    kmsMonitor: normalizeKmsMonitor(cfg.kms_monitor),
     autostartHyperhdr: Boolean(cfg.autostart_hyperhdr),
     autostartBridge: Boolean(cfg.autostart_bridge),
     disableWhenUndocked: Boolean(cfg.disable_when_undocked),
