@@ -7,7 +7,7 @@ Follow the [Manual Installation](#manual-installation-step-by-step) steps below,
 > [!IMPORTANT]
 > - Do all commands as your regular SteamOS user (`deck`). Do **not** use `sudo`.
 > - Do not move or delete the `~/hyperled/` folder after installation. The systemd services point directly to the binary files in that folder.
-> - Report issues with the bundled `HyperHDR.AppImage` to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
+> - Report issues with the bundled `HyperHDR-custom.AppImage` to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
 
 ---
 
@@ -24,23 +24,23 @@ mkdir -p ~/hyperled/userdata ~/.config/systemd/user
 ```
 
 ### 3. Download and unpack the binary files from the latest release
-Download `HyperLED.zip` from the latest release. Unpack `hyperled-bridge` and the unpatched `HyperHDR.AppImage` directly into `~/hyperled/`:
+Download `HyperLED.zip` from the latest release. Unpack `hyperled-bridge` and `HyperHDR-custom.AppImage` directly into `~/hyperled/`:
 
 ```bash
 curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED.zip" -o /tmp/HyperLED.zip
-unzip -jo /tmp/HyperLED.zip "HyperLED/bin/hyperled-bridge" "HyperLED/bin/HyperHDR.AppImage" -d ~/hyperled
+unzip -jo /tmp/HyperLED.zip "HyperLED/bin/hyperled-bridge" "HyperLED/bin/HyperHDR-custom.AppImage" -d ~/hyperled
 rm -f /tmp/HyperLED.zip
 ```
 
 > [!NOTE]
-> - `HyperLED/bin/HyperHDR.AppImage` inside `HyperLED.zip` does not include the Decky-specific patches of HyperLED. The full HyperHDR Web UI (Effects, Image Processing, LUT, and other pages) and capture backends remain available. (`HyperLED.zip` also contains `HyperLED/bin/HyperHDR-custom.AppImage` for the Decky plugin.)
-> - If you send frames to a **remote HyperHDR server**, you need only `HyperLED/bin/hyperled-bridge`. You can remove `"HyperLED/bin/HyperHDR.AppImage"` from the `unzip` command.
+> - `HyperLED/bin/HyperHDR-custom.AppImage` inside `HyperLED.zip` includes HyperLED's patches (streamlined Web UI for LED Hardware setup and a pre-bundled HDR 3D LUT). If you want the full upstream HyperHDR Web UI when running without Decky Loader, you can substitute an upstream HyperHDR AppImage or stream to a remote HyperHDR server.
+> - If you send frames to a **remote HyperHDR server**, you need only `HyperLED/bin/hyperled-bridge`. You can remove `"HyperLED/bin/HyperHDR-custom.AppImage"` from the `unzip` command.
 
 ### 4. Make the binary files executable
 Set execute permissions on the downloaded binary files:
 
 ```bash
-chmod +x ~/hyperled/hyperled-bridge ~/hyperled/HyperHDR.AppImage
+chmod +x ~/hyperled/hyperled-bridge ~/hyperled/HyperHDR-custom.AppImage
 ```
 
 ### 5. Create the `hyperhdr.service` unit file
@@ -56,7 +56,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=/home/deck/hyperled
 ExecStartPre=-/usr/bin/rm -f /tmp/hyperhdr-domain
-ExecStart=/home/deck/hyperled/HyperHDR.AppImage --userdata /home/deck/hyperled/userdata
+ExecStart=/home/deck/hyperled/HyperHDR-custom.AppImage --userdata /home/deck/hyperled/userdata
 Restart=on-failure
 RestartSec=3
 
@@ -116,9 +116,9 @@ To update to a newer release and keep your `~/hyperled/userdata/` configuration 
 ```bash
 systemctl --user stop hyperled-bridge.service hyperhdr.service
 curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED.zip" -o /tmp/HyperLED.zip
-unzip -jo /tmp/HyperLED.zip "HyperLED/bin/hyperled-bridge" "HyperLED/bin/HyperHDR.AppImage" -d ~/hyperled
+unzip -jo /tmp/HyperLED.zip "HyperLED/bin/hyperled-bridge" "HyperLED/bin/HyperHDR-custom.AppImage" -d ~/hyperled
 rm -f /tmp/HyperLED.zip
-chmod +x ~/hyperled/hyperled-bridge ~/hyperled/HyperHDR.AppImage
+chmod +x ~/hyperled/hyperled-bridge ~/hyperled/HyperHDR-custom.AppImage
 systemctl --user start hyperhdr.service hyperled-bridge.service
 ```
 
@@ -216,7 +216,7 @@ If you want to automate the manual steps above, you can use `install-hyperled-st
    - **Capture height (`-h`)** — default `72`.
    - **Capture FPS (`-f`)** — default `30`.
 2. Creates a **`hyperled/`** subfolder inside your **current working directory** (for example, `~/hyperled` if you start the script from `~`).
-3. Downloads the latest `HyperLED.zip` from GitHub Releases. It unpacks **`hyperled-bridge`** into `hyperled/`. For local setups, it also unpacks the unpatched **`HyperHDR.AppImage`** and creates `hyperled/userdata/`.
+3. Downloads the latest `HyperLED.zip` from GitHub Releases. It unpacks **`hyperled-bridge`** into `hyperled/`. For local setups, it also unpacks **`HyperHDR-custom.AppImage`** and creates `hyperled/userdata/`.
 4. Installs the systemd **user** service files in `~/.config/systemd/user/` (`hyperhdr.service` for local setups, and `hyperled-bridge.service` with your selected settings).
 5. Enables the services for **autostart** and **starts them immediately**.
 

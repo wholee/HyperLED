@@ -2,7 +2,6 @@ FROM ghcr.io/steamdeckhomebrew/holo-base:latest
 
 ARG HYPERHDR_VERSION=v22.0.0.0
 ARG CUSTOM_APPIMAGE_NAME=HyperHDR-custom.AppImage
-ARG NORMAL_APPIMAGE_NAME=HyperHDR.AppImage
 
 RUN pacman -Syu --noconfirm \
     alsa-lib \
@@ -41,7 +40,7 @@ WORKDIR /workspace/src
 RUN git clone --recursive --shallow-submodules --depth 1 --branch "${HYPERHDR_VERSION}" \
     https://github.com/awawa-dev/HyperHDR.git hyperhdr
 
-# Download and extract appimagetool once for both AppImage builds
+# Download and extract appimagetool for AppImage packaging
 RUN set -e && \
     mkdir -p /workspace/appimagetool /workspace/out && \
     cd /workspace/appimagetool && \
@@ -56,36 +55,7 @@ RUN chmod +x /workspace/stage-appdir-deps.sh
 
 WORKDIR /workspace/src/hyperhdr
 
-# 1. Build and package unpatched (normal) HyperHDR -> /workspace/out/HyperHDR.AppImage
-RUN set -e && \
-    mkdir -p build-normal && cd build-normal && \
-    cmake .. -DCMAKE_BUILD_TYPE=Release \
-             -DUSE_SHARED_LIBS=OFF \
-             -DENABLE_PIPEWIRE=ON \
-             -DENABLE_PIPEWIRE_EGL=ON \
-             -DENABLE_X11=ON \
-             -DENABLE_FRAMEBUFFER=ON \
-             -DENABLE_CEC=OFF \
-             -DENABLE_MQTT=OFF \
-             -DENABLE_SOUNDCAPLINUX=OFF \
-             -DENABLE_V4L2=ON \
-             -DUSE_SYSTEM_MQTT_LIBS=OFF \
-             -DUSE_SYSTEM_FLATBUFFERS_LIBS=OFF \
-             -DENABLE_PROTOBUF=ON \
-             -DENABLE_POWER_MANAGEMENT=ON \
-             -DENABLE_SYSTRAY=ON \
-             -DUSE_STATIC_QT_PLUGINS=OFF \
-             -DUSE_EMBEDDED_WEB_RESOURCES=ON && \
-    make -j"$(nproc)" && \
-    cd /workspace/src/hyperhdr && \
-    STAGE=/workspace/appimage-stage-normal && \
-    APPDIR="$STAGE/HyperHDR.AppDir" && \
-    mkdir -p "$APPDIR/usr/bin" && \
-    cp build-normal/bin/hyperhdr "$APPDIR/usr/bin/" && \
-    /workspace/stage-appdir-deps.sh "$APPDIR" "/workspace/out/${NORMAL_APPIMAGE_NAME}" && \
-    rm -rf "$STAGE" /workspace/src/hyperhdr/build-normal
-
-# 2. Apply HyperLED patches in alphabetical order (0000 LUT export/fallback, loopback token admin auth, live FlatBuffers HDR toggle, and streamlined Web UI)
+# Apply HyperLED patches in alphabetical order (0000 LUT export/fallback, loopback token admin auth, live FlatBuffers HDR toggle, and streamlined Web UI)
 COPY patches /workspace/patches
 RUN set -e && \
     for p in /workspace/patches/*.patch; do git apply "$p"; done

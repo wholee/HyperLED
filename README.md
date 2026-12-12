@@ -24,7 +24,7 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 ---
 
 > [!IMPORTANT]
-> Report issues with HyperLED or its bundled HyperHDR builds to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
+> Report issues with HyperLED or its bundled HyperHDR build to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
 
 > [!TIP]
 > **Prefer running without Decky Loader?** Follow the [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md) to run HyperHDR and `hyperled-bridge` as systemd user services.
@@ -60,9 +60,9 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 | :---: | :---: |
 | ![Blackbar Detection](docs/assets/screenshots/blackbar-detection.jpg)<br>*Detection mode, luminance threshold, border lock frames, timeout, and edge blur removal* | ![Effects](docs/assets/screenshots/effects.jpg)<br>*Per-profile Background Effect and solid color fallback controls* |
 
-| Settings & Capture Preferences | Patched & Normal HyperHDR Build |
-| :---: | :---: |
-| ![Settings & Capture Preferences](docs/assets/screenshots/settings-tab.jpg)<br>*Exclude Steam Overlay, Capture Resolution, and HyperHDR Build selector* | ![Patched & Normal HyperHDR Build](docs/assets/screenshots/hyperhdr-build-selector.jpg)<br>*Switch between **Integrated (Recommended)** and **Standard (Upstream)** HyperHDR builds* |
+| Settings & Capture Preferences |
+| :---: |
+| ![Settings & Capture Preferences](docs/assets/screenshots/settings-tab.jpg)<br>*Settings tab with Capture Preferences, HDR options, Startup Effect, Logging, and Updates* |
 
 | Desktop Mode Capture (Setting) | Desktop Mode Capture (Desktop) |
 | :---: | :---: |
@@ -126,12 +126,10 @@ Set **Target FPS** per profile (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–
 - **Recommended range (20–30 FPS):** Lower capture rates reduce GPU/CPU load and preserve battery life, while HyperHDR **Smoothing** still interpolates LED output at 50 Hz+.
 - **Target FPS above game framerate:** The bridge never duplicates frames—Gamescope only delivers frames as fast as the game renders (plus a 1 Hz idle keepalive). Setting Target FPS above the game framerate adds no visual benefit and only risks extra wakeups from overlay updates.
 
-### HyperHDR Builds & Standalone Mode
+### Integrated HyperHDR & Standalone Mode
 
-- **Bundled HyperHDR (Decky Plugin):** Both release zips bundle two **HyperHDR v22.0.0.0** AppImages, switchable under **Settings → Settings → HyperHDR → HyperHDR Build**:
-  - **`Integrated (Recommended)` (`bin/HyperHDR-custom.AppImage`, default):** Custom-patched headless build ([`backend/patches/`](backend/patches/), [`backend/Dockerfile`](backend/Dockerfile)) adding live loopback updates, live HDR tone mapping, bundled LUT generation, and a simplified Web UI.
-  - **`Standard (Upstream)` (`bin/HyperHDR.AppImage`, unsupported):** Unpatched upstream build with all capture backends and the full Web UI; some changes require a HyperHDR restart.
-- **Standalone & Remote Installs:** Extract `HyperLED/bin/HyperHDR.AppImage` and `HyperLED/bin/hyperled-bridge` from `HyperLED.zip` to run as systemd user services without Decky Loader, or stream FlatBuffers over TCP/IP to a remote HyperHDR server. See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md).
+- **Bundled HyperHDR (Decky Plugin):** Release zips bundle a custom-patched headless **HyperHDR v22.0.0.0** AppImage (`bin/HyperHDR-custom.AppImage`, built via [`backend/patches/`](backend/patches/) and [`backend/Dockerfile`](backend/Dockerfile)) adding live loopback settings updates, live HDR tone mapping, a pre-generated 3D LUT, and a streamlined Web UI.
+- **Standalone & Remote Installs:** Extract `HyperLED/bin/HyperHDR-custom.AppImage` and `HyperLED/bin/hyperled-bridge` from `HyperLED.zip` to run as systemd user services without Decky Loader, or stream FlatBuffers over TCP/IP to a remote HyperHDR server. See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md).
 
 ### Other Features
 
@@ -275,10 +273,10 @@ HyperLED uses the **MIT License** (and keeps the original `decky-plugin-template
 
 ### Third-Party Licenses
 
-HyperLED includes both a custom-patched build (`bin/HyperHDR-custom.AppImage`) and an unpatched build (`bin/HyperHDR.AppImage`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)).
+HyperLED includes a custom-patched build (`bin/HyperHDR-custom.AppImage`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)).
 
-- **Corresponding Source & Patches:** All modifications applied to `HyperHDR` `v22.0.0.0` are provided in [`backend/patches/`](backend/patches/), and the reproducible build recipe for both AppImages is in [`backend/Dockerfile`](backend/Dockerfile). Upstream HyperHDR also bundles third-party components listed in `3RD_PARTY_LICENSES-HyperHDR` (including `fast-hdr` under GPLv3).
-- **Packaged Licenses:** In release builds, `LICENSE-HyperHDR` and `3RD_PARTY_LICENSES-HyperHDR` are packaged in `bin/`, and each AppImage includes HyperHDR's `LICENSE` and `3RD_PARTY_LICENSES` under `usr/share/licenses/hyperhdr/` along with the license files and package manifest (`PACKAGES.txt`) for bundled SteamOS Holo/Arch shared libraries (`Qt6`, `glib2`, `systemd-libs`, etc.) under `usr/share/licenses/system/`.
+- **Corresponding Source & Patches:** All modifications applied to `HyperHDR` `v22.0.0.0` are provided in [`backend/patches/`](backend/patches/), and the reproducible build recipe for the AppImage is in [`backend/Dockerfile`](backend/Dockerfile). Upstream HyperHDR also bundles third-party components listed in `3RD_PARTY_LICENSES-HyperHDR` (including `fast-hdr` under GPLv3).
+- **Packaged Licenses:** In release builds, `LICENSE-HyperHDR` and `3RD_PARTY_LICENSES-HyperHDR` are packaged in `bin/`, and the AppImage includes HyperHDR's `LICENSE` and `3RD_PARTY_LICENSES` under `usr/share/licenses/hyperhdr/` along with the license files and package manifest (`PACKAGES.txt`) for bundled SteamOS Holo/Arch shared libraries (`Qt6`, `glib2`, `systemd-libs`, etc.) under `usr/share/licenses/system/`.
 - **Frontend Libraries:** The Decky frontend uses `@decky/api` and `@decky/ui` (LGPL-2.1), `@decky/rollup` (BSD-3-Clause), `react-icons` (MIT), and `tslib` (0BSD).
 
-Report issues with these bundled HyperHDR builds to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), not to upstream HyperHDR.
+Report issues with this bundled HyperHDR build to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), not to upstream HyperHDR.
