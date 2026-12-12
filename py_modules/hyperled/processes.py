@@ -327,7 +327,6 @@ class ProcessBridgeMixin:
         if isinstance(profile_data, dict):
             led_enabled = profile_data.get("enabled", True) is not False
             color_cfg, sm_cfg, bb_cfg, bg_cfg = self._merge_sections(profile_data)
-            hdr_val = self._effective_hdr(profile_data.get("hdr", False))
             fg_for_db = master_fg if led_enabled else {**master_fg, "enable": False}
             if led_enabled:
                 self._apply_sections_to_hyperhdr_db(
@@ -336,7 +335,7 @@ class ProcessBridgeMixin:
                     bb_cfg,
                     bg_cfg,
                     fg_for_db,
-                    hdr_val,
+                    False,
                     False,
                     False,
                 )
@@ -1157,8 +1156,8 @@ class ProcessBridgeMixin:
             return True
         return False
 
-    def _desired_bridge_hdr_mode(self, manual_hdr: bool | None = None) -> str:
-        """Return the ``hyperled-bridge`` HDR policy (``passthrough``, ``auto``, ``on``, or ``off``).
+    def _desired_bridge_hdr_mode(self, wants_hdr: bool | None = None) -> str:
+        """Return the ``hyperled-bridge`` HDR policy (``passthrough``, ``auto``, or ``off``).
 
         When HyperHDR's own 3D LUT can be toggled live, the bridge stays in
         ``passthrough`` mode (reporting ``hdr=0|1`` to the plugin while leaving
@@ -1168,16 +1167,12 @@ class ProcessBridgeMixin:
         """
         if self._can_hyperhdr_live_lut_hdr():
             return "passthrough"
-        is_manual = (
-            bool(manual_hdr)
-            if manual_hdr is not None
-            else self._is_manual_profile_hdr_active()
+        effective_wants_hdr = (
+            bool(wants_hdr)
+            if wants_hdr is not None
+            else self._desired_active_hdr_tonemapping()
         )
-        if is_manual:
-            return "on"
-        if bool(self.config.get("auto_hdr", True)):
-            return "auto"
-        return "off"
+        return "auto" if effective_wants_hdr else "off"
 
     async def set_bridge_hdr_mode(self, mode: str) -> dict:
         """Frontend/IPC RPC: set ``hyperled-bridge`` HDR mode (``passthrough``, ``auto``, ``on``, ``off``)."""

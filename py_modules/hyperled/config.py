@@ -588,21 +588,18 @@ class ConfigDockMixin:
         """
         decky.logger.debug("[HyperLED] get_config called")
         prev_show_hdr = self._is_hdr_option_enabled()
+        prev_auto_hdr = self._is_auto_hdr_enabled()
         reloaded = await asyncio.to_thread(self._refresh_config_from_disk_if_modified)
-        if reloaded and prev_show_hdr and not self._is_hdr_option_enabled():
-            if await self._can_use_hyperhdr_rpc():
-                active_id = (
-                    self._active_game_app_id
-                    if self._active_game_app_id
-                    and self._game_profile_path(self._active_game_app_id).is_file()
-                    else "default"
+        if reloaded and (
+            prev_show_hdr != self._is_hdr_option_enabled()
+            or prev_auto_hdr != self._is_auto_hdr_enabled()
+        ):
+            try:
+                await self._sync_hdr_from_bridge_signal(self._bridge_hdr_detected)
+            except Exception as e:
+                decky.logger.warning(
+                    f"[HyperLED] Failed syncing HDR after external config reload: {e}"
                 )
-                try:
-                    await self.apply_game_profile(active_id)
-                except Exception as e:
-                    decky.logger.warning(
-                        f"[HyperLED] Failed clearing HDR after show_hdr_option disabled: {e}"
-                    )
         return dict(self.config)
 
     async def set_config(self, cfg):
@@ -662,26 +659,13 @@ class ConfigDockMixin:
             decky.logger.debug("[HyperLED] Plugin shutting down, skipping runtime updates")
             return "saved"
 
-        if "show_hdr_option" in changed_fields and not self._is_hdr_option_enabled():
-            if await self._can_use_hyperhdr_rpc():
-                active_id = (
-                    self._active_game_app_id
-                    if self._active_game_app_id
-                    and self._game_profile_path(self._active_game_app_id).is_file()
-                    else "default"
-                )
-                try:
-                    await self.apply_game_profile(active_id)
-                except Exception as e:
-                    decky.logger.warning(
-                        f"[HyperLED] Failed clearing HDR after show_hdr_option disabled: {e}"
-                    )
-
-        if "auto_hdr" in changed_fields:
+        if "show_hdr_option" in changed_fields or "auto_hdr" in changed_fields:
             try:
                 await self._sync_hdr_from_bridge_signal(self._bridge_hdr_detected)
             except Exception as e:
-                decky.logger.warning(f"[HyperLED] Failed syncing HDR after auto_hdr toggle: {e}")
+                decky.logger.warning(
+                    f"[HyperLED] Failed syncing HDR after HDR config change: {e}"
+                )
 
         if "disable_when_undocked" in changed_fields:
             docked = self._is_docked()

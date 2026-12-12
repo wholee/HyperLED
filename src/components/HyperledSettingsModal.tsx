@@ -1048,8 +1048,6 @@ export function HyperledSettingsModal({
             <MasterSettingsTabContent
               customGameActive={customGameActive}
               customGameLabel={resolvedGameLabel}
-              signal={cpuUsage?.signal ?? null}
-              showHdrOption={showHdrOption}
               perProfileCaptureResolution={perProfileCaptureResolution}
               getModalWindow={getModalWindow}
             />

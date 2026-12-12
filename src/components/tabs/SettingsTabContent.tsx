@@ -493,7 +493,7 @@ export function SettingsTabContent({
           <div className="hyperled-transparent-field" style={{ width: "100%" }}>
             <ToggleField
               label="Automatic HDR detection & tone mapping"
-              description="Detect 10-bit PQ/HLG HDR from capture bridge and automatically toggle HDR-to-SDR tone mapping"
+              description="Detect 10-bit PQ/HLG HDR from capture bridge and automatically toggle HDR-to-SDR tone mapping for Global profile and games without a custom override"
               checked={draft.autoHdr}
               onChange={(v) => updateDraft({ autoHdr: v }, true)}
             />
@@ -503,8 +503,8 @@ export function SettingsTabContent({
         <PanelSectionRow>
           <div className="hyperled-transparent-field" style={{ width: "100%" }}>
             <ToggleField
-              label="Enable per profile HDR enable/disable button"
-              description="Show the manual HDR-to-SDR tone mapping toggle in Global and Custom Game profiles"
+              label="Enable per-game HDR override"
+              description="Show a manual HDR-to-SDR tone mapping toggle in Custom Game Profile to override Automatic HDR"
               checked={draft.showHdrOption}
               onChange={(v) => {
                 onShowHdrOptionChange?.(v);

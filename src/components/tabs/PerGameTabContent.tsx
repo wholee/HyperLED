@@ -93,8 +93,6 @@ export function PerGameTabContent({
   });
   const lastSavedRef = useRef<string>("");
 
-  const showHdrOptionRef = useRef(showHdrOption);
-  showHdrOptionRef.current = showHdrOption;
   const perProfileCaptureResolutionRef = useRef(perProfileCaptureResolution);
   perProfileCaptureResolutionRef.current = perProfileCaptureResolution;
 
@@ -163,7 +161,7 @@ export function PerGameTabContent({
           isEnabled,
           smoothing,
           backgroundEffect,
-          showHdrOptionRef.current ? isHdr : false,
+          isHdr,
           capWidthVal,
           capHeightVal
         );
@@ -413,7 +411,7 @@ export function PerGameTabContent({
           isEnabled,
           normSmoothing,
           normBg,
-          showHdrOptionRef.current ? isHdr : false,
+          isHdr,
           capWidthVal,
           capHeightVal
         );
@@ -750,12 +748,12 @@ export function PerGameTabContent({
                         label="HDR"
                         description={
                           isHdrSignal
-                            ? `Enable HyperHDR HDR-to-SDR tone mapping for ${displayGameLabel}.`
+                            ? `Enable HyperHDR HDR-to-SDR tone mapping for ${displayGameLabel} (overrides Automatic HDR).`
                             : signal === "SDR"
                               ? "HDR-to-SDR tone mapping is disabled while receiving an SDR signal. Switch to an HDR source to enable."
                               : "HDR-to-SDR tone mapping is disabled because no active HDR signal is detected."
                         }
-                        checked={hdr}
+                        checked={isHdrSignal ? hdr : false}
                         onChange={handleHdrToggle}
                       />
                     </div>

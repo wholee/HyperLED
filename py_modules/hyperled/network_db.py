@@ -906,15 +906,27 @@ class HyperhdrDatabaseMixin:
                         target_profile.get("blackborderdetector"),
                         target_profile.get("backgroundEffect"),
                         foreground_effect,
-                        self._effective_hdr(target_profile.get("hdr", False)),
+                        False,
                         False,
                         False,
                     )
                 res = await self._start_hyperhdr_locked()
             if res == "HyperHDR started":
                 if isinstance(target_profile, dict):
-                    await self._sync_post_start_live_rpc(
+                    wants_hdr = self._wants_hdr_tonemapping_for_profile(
+                        target_profile.get("app_id", "default"),
+                        target_profile.get("hdr", False),
+                    )
+                    live_target = dict(
                         target_profile,
+                        hdr=bool(
+                            wants_hdr
+                            and self._bridge_hdr_detected
+                            and self._can_hyperhdr_live_lut_hdr()
+                        ),
+                    )
+                    await self._sync_post_start_live_rpc(
+                        live_target,
                         foreground_effect=foreground_effect if trigger_foreground else None,
                     )
                 else:

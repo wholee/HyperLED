@@ -31,21 +31,16 @@ import { getErrorMessage, normalizeBackgroundEffectConfig, normalizeBlackborderC
 export function MasterSettingsTabContent({
   customGameActive,
   customGameLabel,
-  signal,
-  showHdrOption,
   perProfileCaptureResolution,
   getModalWindow,
 }: {
   customGameActive: boolean;
   customGameLabel: string;
-  signal: "HDR" | "SDR" | null;
-  showHdrOption: boolean;
   perProfileCaptureResolution: boolean;
   getModalWindow?: () => Window | undefined;
 }) {
   const effectOptions = useAvailableEffects();
   const [enabled, setEnabled] = useState<boolean>(true);
-  const [hdr, setHdr] = useState<boolean>(false);
   const [captureWidth, setCaptureWidth] = useState<string>(INITIAL_DRAFT.width);
   const [captureHeight, setCaptureHeight] = useState<string>(
     INITIAL_DRAFT.height
@@ -71,7 +66,6 @@ export function MasterSettingsTabContent({
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestRef = useRef({
     enabled: true,
-    hdr: false,
     captureWidth: INITIAL_DRAFT.width,
     captureHeight: INITIAL_DRAFT.height,
     color: DEFAULT_COLOR_CFG,
@@ -81,8 +75,6 @@ export function MasterSettingsTabContent({
   });
   const lastSavedRef = useRef<string>("");
 
-  const showHdrOptionRef = useRef(showHdrOption);
-  showHdrOptionRef.current = showHdrOption;
   const perProfileCaptureResolutionRef = useRef(perProfileCaptureResolution);
   perProfileCaptureResolutionRef.current = perProfileCaptureResolution;
 
@@ -101,7 +93,6 @@ export function MasterSettingsTabContent({
 
     const {
       enabled: isEnabled,
-      hdr: isHdr,
       captureWidth: rawCapW,
       captureHeight: rawCapH,
       color,
@@ -131,7 +122,7 @@ export function MasterSettingsTabContent({
     const serialized = JSON.stringify(latestRef.current);
     if (serialized === lastSavedRef.current) return;
 
-    // When the hidden per-profile HDR option is off, always persist `hdr: false`.
+    // Global profile HDR is governed by Settings -> Automatic HDR; persist `hdr: false`.
     try {
       await saveGameProfile(
         "default",
@@ -142,7 +133,7 @@ export function MasterSettingsTabContent({
         isEnabled,
         smoothing,
         backgroundEffect,
-        showHdrOptionRef.current ? isHdr : false,
+        false,
         capWidthVal,
         capHeightVal
       );
@@ -183,7 +174,6 @@ export function MasterSettingsTabContent({
       const data = await getGameProfile("default", "Global profile");
       if (!mountedRef.current) return;
       const isEnabled = data.enabled !== false;
-      const isHdr = Boolean(data.hdr);
       const capW = String(data.capture_width ?? INITIAL_DRAFT.width);
       const capH = String(data.capture_height ?? INITIAL_DRAFT.height);
       const normColor = normalizeColorConfig(data.color);
@@ -193,7 +183,6 @@ export function MasterSettingsTabContent({
 
       latestRef.current = {
         enabled: isEnabled,
-        hdr: isHdr,
         captureWidth: capW,
         captureHeight: capH,
         color: normColor,
@@ -203,7 +192,6 @@ export function MasterSettingsTabContent({
       };
       lastSavedRef.current = JSON.stringify(latestRef.current);
       setEnabled(isEnabled);
-      setHdr(isHdr);
       setCaptureWidth(capW);
       setCaptureHeight(capH);
       setColorCfg(normColor);
@@ -303,15 +291,6 @@ export function MasterSettingsTabContent({
     const nextEnabled = !offSelected;
     latestRef.current.enabled = nextEnabled;
     setEnabled(nextEnabled);
-    scheduleCommit();
-  };
-
-  const isHdrSignal = signal === "HDR";
-
-  const handleHdrToggle = (nextHdr: boolean) => {
-    if (customGameActive || !isHdrSignal) return;
-    latestRef.current.hdr = nextHdr;
-    setHdr(nextHdr);
     scheduleCommit();
   };
 
@@ -438,28 +417,6 @@ export function MasterSettingsTabContent({
         )}
         {!customGameActive && !isOff && (
           <>
-            {showHdrOption && (
-              <PanelSectionRow>
-                <div
-                  className="hyperled-transparent-field"
-                  style={{ width: "100%", opacity: isHdrSignal ? 1 : 0.55 }}
-                >
-                  <ToggleField
-                    disabled={!isHdrSignal}
-                    label="HDR"
-                    description={
-                      isHdrSignal
-                        ? "Enable HyperHDR HDR-to-SDR tone mapping for Global profile."
-                        : signal === "SDR"
-                          ? "HDR-to-SDR tone mapping is disabled while receiving an SDR signal. Switch to an HDR source to enable."
-                          : "HDR-to-SDR tone mapping is disabled because no active HDR signal is detected."
-                    }
-                    checked={hdr}
-                    onChange={handleHdrToggle}
-                  />
-                </div>
-              </PanelSectionRow>
-            )}
             <TargetFpsControl />
             {perProfileCaptureResolution && (
               <CaptureResolutionField

@@ -300,68 +300,71 @@ class ProfilesMixin:
     def _is_auto_hdr_enabled(self) -> bool:
         return bool(self.config.get("auto_hdr", True))
 
-    def _effective_hdr(self, raw_hdr) -> bool:
-        return bool(raw_hdr) and self._is_hdr_option_enabled()
+    def _resolve_active_profile_id(self) -> str:
+        """Return the active saved custom game profile ID, or ``'default'``."""
+        active_game = str(self._active_game_app_id or "").strip()
+        if (
+            active_game
+            and active_game != "default"
+            and APP_ID_SAFE_RE.match(active_game)
+            and self._game_profile_path(active_game).is_file()
+        ):
+            return active_game
+        return "default"
 
-    def _is_manual_profile_hdr_active(self) -> bool:
-        """Return True if the currently active profile explicitly forces manual HDR on."""
-        if not self._is_hdr_option_enabled():
-            return False
-        prof_id = (
-            self._active_applied_profile
-            or (self._active_game_app_id if self._active_game_app_id else "default")
-        )
-        try:
-            path = self._game_profile_path(prof_id)
-            if not path.is_file():
-                path = self._game_profile_path("default")
-            if path.is_file():
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return self._effective_hdr(data.get("hdr", False))
-        except Exception:
-            pass
-        return False
+    def _wants_hdr_tonemapping_for_profile(self, app_id: str, profile_hdr: bool) -> bool:
+        """Return True if HDR-to-SDR tone-mapping should activate when receiving an HDR signal.
+
+        Global profile (``'default'``) is governed exclusively by ``auto_hdr``.
+        Saved custom game profiles override ``auto_hdr`` when ``show_hdr_option``
+        is enabled; when ``show_hdr_option`` is disabled, ``auto_hdr`` governs
+        all profiles.
+        """
+        if str(app_id or "default") != "default" and self._is_hdr_option_enabled():
+            return bool(profile_hdr)
+        return self._is_auto_hdr_enabled()
+
+    def _desired_active_hdr_tonemapping(self) -> bool:
+        """Return True if the currently active profile wants HDR tone-mapping on HDR signals."""
+        prof_id = self._resolve_active_profile_id()
+        if prof_id != "default" and self._is_hdr_option_enabled():
+            try:
+                path = self._game_profile_path(prof_id)
+                if path.is_file():
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        return bool(data.get("hdr", self._is_auto_hdr_enabled()))
+            except Exception:
+                pass
+        return self._is_auto_hdr_enabled()
 
     async def _sync_hdr_from_bridge_signal(self, bridge_hdr: bool | None = None) -> None:
         """Synchronize HDR tone-mapping back and forth between ``hyperled-bridge`` and HyperHDR.
 
         Called whenever ``hyperled-bridge`` reports an HDR/SDR signal transition
-        or when ``auto_hdr`` is toggled:
+        or when ``auto_hdr`` / ``show_hdr_option`` changes:
         - Ensures ``hyperled-bridge`` is in the desired ``HDR`` mode
-          (``passthrough`` when HyperHDR's live 3D LUT is used, or ``auto``/``on``/``off``
+          (``passthrough`` when HyperHDR's live 3D LUT is used, or ``auto``/``off``
           GLES2 shader tone-mapping on unpatched/remote targets).
         - Toggles HyperHDR's live ``videomodehdr`` + ``HDR`` component when
           server-side LUT tone-mapping is active, falling back to bridge GLES2
-          shader tone-mapping (``HDR on``) if the remote server rejects ``videomodehdr``.
+          shader tone-mapping (``HDR auto``) if the remote server rejects ``videomodehdr``.
         """
         self._ensure_locks()
         if bridge_hdr is not None:
             self._bridge_hdr_detected = bool(bridge_hdr)
 
         async with self._profile_apply_lock:
-            active_id = (
-                self._active_applied_profile
-                or (
-                    self._active_game_app_id
-                    if self._active_game_app_id
-                    and self._game_profile_path(self._active_game_app_id).is_file()
-                    else "default"
-                )
-            )
+            active_id = self._resolve_active_profile_id()
             raw_profile = await self.get_game_profile(active_id)
             target = self._normalize_profile_dict(raw_profile)
             led_enabled = bool(target["enabled"])
-            has_live_sdr = bool(
-                self._bridge_process_alive()
-                and self.pipe_active
-                and not self._bridge_hdr_detected
+            wants_hdr = self._wants_hdr_tonemapping_for_profile(
+                target["app_id"], target["hdr"]
             )
-            manual_hdr = bool(target["hdr"] and not has_live_sdr)
-            auto_hdr = self._is_auto_hdr_enabled()
-            desired_hdr = bool(manual_hdr or (auto_hdr and self._bridge_hdr_detected))
+            desired_hdr = bool(wants_hdr and self._bridge_hdr_detected)
 
-            desired_bridge_mode = self._desired_bridge_hdr_mode(manual_hdr=manual_hdr)
+            desired_bridge_mode = self._desired_bridge_hdr_mode(wants_hdr=wants_hdr)
             if self._bridge_process_alive():
                 await self._send_bridge_ctl_socket(f"HDR {desired_bridge_mode}", timeout=2.0)
 
@@ -391,13 +394,13 @@ class ProfilesMixin:
                     self._live_applied_state["hdr"] = desired_hdr
                 decky.logger.info(
                     f"[HyperLED] Synced live HyperHDR HDR tone-mapping -> {desired_hdr} "
-                    f"(manual={manual_hdr}, auto_hdr={auto_hdr}, bridge_hdr={self._bridge_hdr_detected})"
+                    f"(profile={active_id}, wants_hdr={wants_hdr}, bridge_hdr={self._bridge_hdr_detected})"
                 )
             elif desired_hdr and self._bridge_process_alive():
                 decky.logger.info(
                     "[HyperLED] HyperHDR live videomodehdr unavailable; falling back to bridge GLES2 HDR tone-mapping"
                 )
-                await self._send_bridge_ctl_socket("HDR on", timeout=2.0)
+                await self._send_bridge_ctl_socket("HDR auto", timeout=2.0)
 
     def _sanitize_capture_resolution(
         self,
@@ -479,11 +482,16 @@ class ProfilesMixin:
 
     def _normalize_profile_dict(self, profile: dict) -> dict:
         cap_w, cap_h = self._extract_profile_capture_resolution(profile)
+        app_id_clean = str(profile.get("app_id") or "default")
         return {
-            "app_id": str(profile.get("app_id") or "default"),
+            "app_id": app_id_clean,
             "name": str(profile.get("name") or "Global profile"),
             "enabled": profile.get("enabled", True) is not False,
-            "hdr": self._effective_hdr(profile.get("hdr", False)),
+            "hdr": (
+                False
+                if app_id_clean == "default"
+                else bool(profile.get("hdr", self._is_auto_hdr_enabled()))
+            ),
             "capture_width": cap_w,
             "capture_height": cap_h,
             "color": self._sanitize_color_config(
@@ -555,24 +563,19 @@ class ProfilesMixin:
             }
 
         led_changed = prev_live is None or prev_live.get("enabled", True) is False
-        t_db_hdr = bool(target["hdr"])
-        t_live_hdr = bool(runtime_hdr) if runtime_hdr is not None else t_db_hdr
+        t_live_hdr = bool(runtime_hdr) if runtime_hdr is not None else bool(target["hdr"])
         hdr_live_changed = prev_live is None or t_live_hdr != bool(prev_live.get("hdr", False))
-        hdr_db_changed = (
-            not isinstance(prev_mem, dict)
-            or t_db_hdr != bool(prev_mem.get("db_hdr_tone_mapping", False))
+        # Local bundled HyperHDR toggles 3D LUT tone-mapping live via videomodehdr,
+        # so keep SQLite flatbufServer.hdrToneMapping=false at rest and clear any
+        # legacy true value once when runtime HDR is off.
+        hdr_db_changed = bool(
+            not t_live_hdr
+            and self._is_local_host(self.config.get("host", "127.0.0.1"))
+            and isinstance(prev_mem, dict)
+            and bool(prev_mem.get("db_hdr_tone_mapping", False))
         )
-        # Turning HDR tone mapping ON only requires a restart on unpatched
-        # HyperHDR builds that booted with hdrToneMapping=false.
-        hdr_restart_changed = bool(
-            t_db_hdr
-            and not self._can_hyperhdr_live_lut_hdr()
-            and (
-                not isinstance(prev_mem, dict)
-                or not bool(prev_mem.get("boot_hdr_tone_mapping", False))
-            )
-        )
-        hdr_changed = hdr_live_changed or hdr_db_changed or hdr_restart_changed
+        hdr_restart_changed = False
+        hdr_changed = hdr_live_changed or hdr_db_changed
 
         t_color = target["color"]
         p_color = prev_live.get("color") if isinstance(prev_live, dict) else None
@@ -796,23 +799,21 @@ class ProfilesMixin:
                 smoothing_cfg = json.loads(json.dumps(self._live_applied_state["smoothing"]))
                 bb_cfg = json.loads(json.dumps(self._live_applied_state["blackborderdetector"]))
                 bg_cfg = json.loads(json.dumps(self._live_applied_state["backgroundEffect"]))
-                hdr_enabled = bool(self._live_applied_state.get("hdr", False))
                 enabled_val = self._live_applied_state.get("enabled", True) is not False
                 fg_cfg = self._default_sections()[3]
             else:
                 rpc_sections = self._read_active_hyperhdr_sections_rpc()
                 if rpc_sections is not None:
-                    color_cfg, smoothing_cfg, bb_cfg, fg_cfg, bg_cfg, hdr_enabled = rpc_sections
+                    color_cfg, smoothing_cfg, bb_cfg, fg_cfg, bg_cfg, _ = rpc_sections
                 else:
                     color_cfg, smoothing_cfg, bb_cfg, fg_cfg, bg_cfg = self._default_sections()
-                    hdr_enabled = False
                 enabled_val = True
 
             payload = {
                 "app_id": "default",
                 "name": "Global profile",
                 "enabled": bool(enabled_val),
-                "hdr": self._effective_hdr(hdr_enabled),
+                "hdr": False,
                 "capture_width": int(self.config.get("width", DEFAULT_CONFIG["width"])),
                 "capture_height": int(self.config.get("height", DEFAULT_CONFIG["height"])),
                 "color": color_cfg,
@@ -904,15 +905,14 @@ class ProfilesMixin:
             else:
                 rpc_sections = self._read_active_hyperhdr_sections_rpc()
                 if rpc_sections is not None:
-                    color_cfg, smoothing_cfg, bb_cfg, _, bg_cfg, hdr_enabled = rpc_sections
+                    color_cfg, smoothing_cfg, bb_cfg, _, bg_cfg, _ = rpc_sections
                 else:
                     color_cfg, smoothing_cfg, bb_cfg, _, bg_cfg = self._default_sections()
-                    hdr_enabled = False
                 payload = {
                     "app_id": "default",
                     "name": "Global profile",
                     "enabled": True,
-                    "hdr": self._effective_hdr(hdr_enabled),
+                    "hdr": False,
                     "capture_width": int(self.config.get("width", DEFAULT_CONFIG["width"])),
                     "capture_height": int(self.config.get("height", DEFAULT_CONFIG["height"])),
                     "color": color_cfg,
@@ -987,7 +987,11 @@ class ProfilesMixin:
                         "name": str(data.get("name") or fallback_name or f"App {path.stem}"),
                         "exists": True,
                         "enabled": data.get("enabled", True) is not False,
-                        "hdr": self._effective_hdr(data.get("hdr", False)),
+                        "hdr": (
+                            False
+                            if path.stem == "default"
+                            else bool(data.get("hdr", self._is_auto_hdr_enabled()))
+                        ),
                         "capture_width": cap_w,
                         "capture_height": cap_h,
                         "color": color_cfg,
@@ -1008,7 +1012,7 @@ class ProfilesMixin:
                 "name": fallback_name or f"App {path.stem}",
                 "exists": False,
                 "enabled": True,
-                "hdr": self._effective_hdr(default_data.get("hdr", False)),
+                "hdr": self._is_auto_hdr_enabled(),
                 "capture_width": default_w,
                 "capture_height": default_h,
                 "color": color_cfg,
@@ -1020,16 +1024,15 @@ class ProfilesMixin:
 
         rpc_sections = await asyncio.to_thread(self._read_active_hyperhdr_sections_rpc)
         if rpc_sections is not None:
-            color_cfg, smoothing_cfg, bb_cfg, fg_cfg, bg_cfg, hdr_enabled = rpc_sections
+            color_cfg, smoothing_cfg, bb_cfg, fg_cfg, bg_cfg, _ = rpc_sections
         else:
             color_cfg, smoothing_cfg, bb_cfg, fg_cfg, bg_cfg = self._default_sections()
-            hdr_enabled = False
         return {
             "app_id": path.stem,
             "name": fallback_name or f"App {path.stem}",
             "exists": False,
             "enabled": True,
-            "hdr": self._effective_hdr(hdr_enabled),
+            "hdr": False if path.stem == "default" else self._is_auto_hdr_enabled(),
             "capture_width": cfg_w,
             "capture_height": cfg_h,
             "color": color_cfg,
@@ -1083,7 +1086,7 @@ class ProfilesMixin:
             "app_id": path.stem,
             "name": str(name).strip() or f"App {path.stem}",
             "enabled": bool(enabled),
-            "hdr": self._effective_hdr(hdr),
+            "hdr": False if path.stem == "default" else bool(hdr),
             "color": self._sanitize_color_config(color),
             "smoothing": self._sanitize_smoothing_config(smoothing),
             "blackborderdetector": self._sanitize_blackborder_config(blackborderdetector),
@@ -1318,22 +1321,16 @@ class ProfilesMixin:
             is_local = self._is_local_host(self.config.get("host", "127.0.0.1"))
 
             led_enabled = bool(target["enabled"])
-            has_live_sdr = bool(
-                self._bridge_process_alive()
-                and self.pipe_active
-                and not self._bridge_hdr_detected
+            wants_hdr = self._wants_hdr_tonemapping_for_profile(
+                target["app_id"], target["hdr"]
             )
-            hdr_enabled = bool(target["hdr"] and not has_live_sdr)
             runtime_hdr = bool(
-                hdr_enabled
-                or (
-                    self._is_auto_hdr_enabled()
-                    and self._bridge_hdr_detected
-                    and self._can_hyperhdr_live_lut_hdr()
-                )
+                wants_hdr
+                and self._bridge_hdr_detected
+                and self._can_hyperhdr_live_lut_hdr()
             )
             if self._bridge_process_alive():
-                desired_bridge_hdr = self._desired_bridge_hdr_mode(manual_hdr=hdr_enabled)
+                desired_bridge_hdr = self._desired_bridge_hdr_mode(wants_hdr=wants_hdr)
                 await self._send_bridge_ctl_socket(f"HDR {desired_bridge_hdr}", timeout=2.0)
             background_cfg = target["backgroundEffect"]
             bg_enabled = bool(background_cfg.get("enable"))
@@ -1391,7 +1388,7 @@ class ProfilesMixin:
                         target["blackborderdetector"],
                         background_cfg,
                         master_fg if fg_needed else None,
-                        hdr_enabled,
+                        False,
                         False,
                         False,
                     )
@@ -1414,10 +1411,15 @@ class ProfilesMixin:
 
             # Check differences against Global profile (for per-game transitions) and active HyperHDR state
             if clean_id != "default":
+                global_runtime_hdr = bool(
+                    self._is_auto_hdr_enabled()
+                    and self._bridge_hdr_detected
+                    and self._can_hyperhdr_live_lut_hdr()
+                )
                 vs_global_diff = self._compute_profile_diff(
                     {
                         "enabled": global_profile["enabled"],
-                        "hdr": global_profile["hdr"],
+                        "hdr": global_runtime_hdr,
                         "color": global_profile["color"],
                         "smoothing": global_profile["smoothing"],
                         "blackborderdetector": global_profile["blackborderdetector"],
@@ -1425,13 +1427,14 @@ class ProfilesMixin:
                         "bg_priority_active": bool(global_profile["backgroundEffect"].get("enable")),
                     },
                     {
-                        "boot_hdr_tone_mapping": bool(global_profile["hdr"]),
-                        "db_hdr_tone_mapping": bool(global_profile["hdr"]),
+                        "boot_hdr_tone_mapping": False,
+                        "db_hdr_tone_mapping": False,
                         "sparse_processing": bool(global_profile["color"].get("sparse_processing", False)),
                         "smoothing": global_profile["smoothing"],
                         "blackborderdetector": global_profile["blackborderdetector"],
                     },
                     target,
+                    runtime_hdr=runtime_hdr,
                 )
                 decky.logger.debug(
                     f"[HyperLED] Global vs '{clean_id}' diff: {vs_global_diff['changed_labels']}"
@@ -1489,9 +1492,7 @@ class ProfilesMixin:
                 background_cfg if (diff["bg_live_changed"] or diff["bg_db_changed"]) else None,
                 prev_live.get("backgroundEffect") if isinstance(prev_live, dict) else None,
                 effective_prev_fg if fg_needed else None,
-                (runtime_hdr if diff["hdr_live_changed"] else hdr_enabled)
-                if diff["hdr_changed"]
-                else None,
+                runtime_hdr if diff["hdr_changed"] else None,
                 prev_live.get("hdr") if isinstance(prev_live, dict) else None,
                 diff,
             )
@@ -1499,9 +1500,19 @@ class ProfilesMixin:
             setconfig_applied = bool(rpc_res.get("setconfig_applied", False))
 
             if setconfig_applied and led_enabled:
+                prev_boot_hdr = (
+                    bool(self._memory_db_state.get("boot_hdr_tone_mapping", False))
+                    if isinstance(self._memory_db_state, dict)
+                    else False
+                )
+                prev_db_hdr = (
+                    bool(self._memory_db_state.get("db_hdr_tone_mapping", False))
+                    if isinstance(self._memory_db_state, dict)
+                    else False
+                )
                 self._memory_db_state = {
-                    "boot_hdr_tone_mapping": bool(hdr_enabled),
-                    "db_hdr_tone_mapping": bool(hdr_enabled),
+                    "boot_hdr_tone_mapping": False if diff["hdr_db_changed"] else prev_boot_hdr,
+                    "db_hdr_tone_mapping": False if diff["hdr_db_changed"] else prev_db_hdr,
                     "sparse_processing": bool(target["color"].get("sparse_processing", False)),
                     "smoothing": json.loads(json.dumps(target["smoothing"])),
                     "blackborderdetector": json.loads(json.dumps(target["blackborderdetector"])),
@@ -1532,16 +1543,7 @@ class ProfilesMixin:
                     or fg_needed
                 )
                 if has_db_diff:
-                    hdr_applied_live = bool(
-                        rpc_res.get("hdr_live_ok", False)
-                        and (
-                            not hdr_enabled
-                            or (
-                                isinstance(self._memory_db_state, dict)
-                                and bool(self._memory_db_state.get("boot_hdr_tone_mapping", False))
-                            )
-                        )
-                    )
+                    hdr_applied_live = bool(rpc_res.get("hdr_live_ok", False))
                     db_res = await asyncio.to_thread(
                         self._apply_sections_to_hyperhdr_db,
                         target["color"] if diff["color_changed"] else None,
@@ -1549,13 +1551,13 @@ class ProfilesMixin:
                         target["blackborderdetector"] if diff["bb_changed"] else None,
                         background_cfg if diff["bg_db_changed"] else None,
                         master_fg if fg_needed else None,
-                        hdr_enabled if diff["hdr_db_changed"] else None,
+                        False if diff["hdr_db_changed"] else None,
                         hdr_applied_live,
                         True,
                     )
                     db_changed = bool(db_res.get("changed", False))
                     if db_res.get("ok", False) and diff["hdr_db_changed"] and isinstance(self._memory_db_state, dict):
-                        self._memory_db_state["db_hdr_tone_mapping"] = bool(hdr_enabled)
+                        self._memory_db_state["db_hdr_tone_mapping"] = False
 
             if rpc_ok:
                 self._active_applied_profile = target["app_id"]
@@ -1566,7 +1568,7 @@ class ProfilesMixin:
                     bool(led_enabled and bg_enabled),
                 )
                 decky.logger.info(
-                    f"[HyperLED] Applied HyperHDR settings for {target['app_id']} (enabled={led_enabled}, hdr={runtime_hdr}, manual_hdr={hdr_enabled}, db_changed={db_changed})"
+                    f"[HyperLED] Applied HyperHDR settings for {target['app_id']} (enabled={led_enabled}, hdr={runtime_hdr}, wants_hdr={wants_hdr}, db_changed={db_changed})"
                 )
                 await self._emit_status_update()
                 return f"Applied {state_label} settings"
@@ -1614,6 +1616,16 @@ class ProfilesMixin:
             else existing_target_name or default_target_name
         )
 
+        copied_hdr = (
+            False
+            if target_path.stem == "default"
+            else (
+                self._is_auto_hdr_enabled()
+                if source_path.stem == "default"
+                else bool(source_profile.get("hdr", self._is_auto_hdr_enabled()))
+            )
+        )
+
         await self.save_game_profile(
             target_path.stem,
             resolved_target_name,
@@ -1623,7 +1635,7 @@ class ProfilesMixin:
             source_profile.get("enabled", True) is not False,
             source_profile.get("smoothing"),
             source_profile.get("backgroundEffect"),
-            bool(source_profile.get("hdr", False)),
+            copied_hdr,
             source_profile.get("capture_width"),
             source_profile.get("capture_height"),
         )
