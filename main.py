@@ -144,6 +144,7 @@ class Plugin(
         self.settings_dir.mkdir(parents=True, exist_ok=True)
         self.games_dir = self.settings_dir / "games"
         self.games_dir.mkdir(parents=True, exist_ok=True)
+        self._chown_to_user(self.settings_dir, recursive=True)
 
         # HyperHDR runtime dir & SQLite database
         self.hyperhdr_dir = self.runtime_dir / "hyperhdr"
@@ -224,9 +225,18 @@ class Plugin(
         return raw if raw in ALLOWED_HYPERHDR_BUILDS else "custom"
 
     def _get_hyperhdr_appimage(self, build: str | None = None) -> Path:
-        """Resolve the filesystem path to the selected HyperHDR AppImage binary."""
+        """Resolve the filesystem path to the selected HyperHDR AppDir or AppImage binary.
+
+        Prefers a pre-extracted AppDir ``AppRun`` (avoiding FUSE mounts and
+        ``/tmp`` extraction overhead when packaged pre-extracted) and falls back
+        to the bundled ``.AppImage``.
+        """
         selected = (build or self._get_hyperhdr_build()).strip().lower()
         filename = HYPERHDR_APPIMAGE_FILES.get(selected, HYPERHDR_APPIMAGE_FILES["custom"])
+        stem = filename[:-9] if filename.endswith(".AppImage") else filename
+        appdir_apprun = self.plugin_dir / "bin" / stem / "AppRun"
+        if appdir_apprun.is_file():
+            return appdir_apprun
         return self.plugin_dir / "bin" / filename
 
     def _is_debug_logging_enabled(self) -> bool:
