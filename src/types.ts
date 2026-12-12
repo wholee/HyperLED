@@ -9,7 +9,7 @@
  *   so unknown or advanced HyperHDR fields survive read-modify-write round-trips.
  */
 
-export type SettingsTabKey = "master" | "per-game" | "settings";
+export type SettingsTabKey = "master" | "per-game" | "led-hardware" | "settings";
 
 export type DeviceFormFactor = "handheld" | "laptop" | "console" | "desktop";
 

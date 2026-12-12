@@ -49,6 +49,7 @@ from hyperled.constants import (
     HYPERHDR_APPIMAGE_FILENAME,
 )
 from hyperled.hyperhdr_rpc import HyperhdrRpcMixin
+from hyperled.led_setup import LedSetupMixin
 from hyperled.network_db import HyperhdrDatabaseMixin
 from hyperled.processes import ProcessBridgeMixin
 from hyperled.profiles import ProfilesMixin
@@ -58,6 +59,7 @@ from hyperled.updater import UpdaterMixin
 class Plugin(
     HyperhdrDatabaseMixin,
     HyperhdrRpcMixin,
+    LedSetupMixin,
     ProfilesMixin,
     ConfigDockMixin,
     ProcessBridgeMixin,

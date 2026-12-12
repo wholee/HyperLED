@@ -16,7 +16,7 @@
  */
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { Focusable, ModalRoot, Navigation, SideMenu } from "@decky/ui";
-import { FaCheckCircle, FaExclamationCircle, FaExclamationTriangle, FaGamepad, FaPalette, FaSlidersH } from "react-icons/fa";
+import { FaCheckCircle, FaExclamationCircle, FaExclamationTriangle, FaGamepad, FaLightbulb, FaPalette, FaSlidersH } from "react-icons/fa";
 import { getConfig, getCpuUsage, getGameProfile, getHyperhdrWebUiInfo } from "../api";
 import { useStatusBanner } from "./StatusBanner";
 import { SegmentButton } from "./common/Controls";
@@ -24,6 +24,7 @@ import { ColorMatrixOverlayContext, DropdownOverlayContext } from "./common/Over
 import { ColorMatrixOverlay, DropdownSelectOverlay } from "./overlays/Overlays";
 import { MasterSettingsTabContent } from "./tabs/MasterSettingsTabContent";
 import { PerGameTabContent } from "./tabs/PerGameTabContent";
+import { LedHardwareTabContent } from "./tabs/LedHardwareTabContent";
 import { SettingsTabContent } from "./tabs/SettingsTabContent";
 import { SEGMENT_TRACK_STYLE, TRAP_FOCUS_NAV_PROPS } from "../constants";
 import { useRunningAppInfo } from "../hooks/usePluginState";
@@ -349,11 +350,10 @@ export function HyperledSettingsModal({
     };
   }, [activeTab]);
 
-  useEffect(() => {
-    let cancelled = false;
+  const refreshWebUiInfo = useCallback(() => {
     void getHyperhdrWebUiInfo()
       .then((info) => {
-        if (!cancelled && info) {
+        if (info) {
           cachedHyperhdrWebUiInfo = info;
           setWebUiInfo(info);
         }
@@ -361,10 +361,11 @@ export function HyperledSettingsModal({
       .catch(() => {
         // Keep existing Web UI info on transient lookup error
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab]);
+  }, []);
+
+  useEffect(() => {
+    refreshWebUiInfo();
+  }, [activeTab, refreshWebUiInfo]);
 
   // Poll HyperHDR and Bridge CPU usage once per second while the modal is open,
   // using `inFlight` to prevent overlapping RPCs if a poll takes >1s.
@@ -784,6 +785,14 @@ export function HyperledSettingsModal({
               )}
             </SegmentButton>
             <SegmentButton
+              selected={activeTab === "led-hardware"}
+              dataTab="led-hardware"
+              onClick={() => setActiveTab("led-hardware")}
+            >
+              <FaLightbulb style={{ display: "block", flexShrink: 0 }} />
+              <span>LED Hardware</span>
+            </SegmentButton>
+            <SegmentButton
               selected={activeTab === "settings"}
               dataTab="settings"
               onClick={() => setActiveTab("settings")}
@@ -1015,7 +1024,7 @@ export function HyperledSettingsModal({
               }}
             >
               <FaExclamationTriangle style={{ flexShrink: 0 }} />
-              <span>Please set up your LED controller in HyperHDR.</span>
+              <span>Please configure your LED controller in the LED Hardware tab.</span>
             </div>
           )}
         </div>
@@ -1061,6 +1070,9 @@ export function HyperledSettingsModal({
               perProfileCaptureResolution={perProfileCaptureResolution}
               getModalWindow={getModalWindow}
             />
+          )}
+          {activeTab === "led-hardware" && (
+            <LedHardwareTabContent onHardwareSaved={refreshWebUiInfo} />
           )}
           {activeTab === "settings" && (
             <SettingsTabContent
