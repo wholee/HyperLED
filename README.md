@@ -33,6 +33,8 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 
 - **Self-Contained & OS-Safe:** Runs as a Decky plugin with a native C capture bridge (`hyperled-bridge`)—no GStreamer, `steamos-readonly disable`, or OS file changes.
 - **Automatic 10-bit HDR & Tone-Mapping:** Detects 10-bit PQ/HLG HDR signals across Gamescope and Desktop Mode and toggles HyperHDR's 3D LUT tone-mapping live, with optional per-game overrides.
+- **Native LED Hardware & 2D Layout Wizard:** Discover and configure WLED, Adalight/USB Serial, DDP, UDP Raw, Philips Hue, Nanoleaf, Skydimo, TPM2, and 45+ HyperHDR LED drivers, run a 2-click RGB byte-order wizard, and build your 2D screen perimeter layout with a live SVG preview right inside Gaming Mode—no external HyperHDR Web UI needed.
+- **SteamOS Desktop Mode Tray Icon & Local Web Setup:** Shows a lightweight `StatusNotifierItem` icon in the KDE Plasma system tray in Desktop Mode (toggleable in Decky Settings) that opens HyperLED's authenticated Local Web UI (`127.0.0.1:8095`) even when Decky Loader is unavailable or only accessible in Big Picture Mode.
 - **In-Game LED Controls:** Adjust color calibration, 3- / 8-channel RGB matrix, Infinite Color Engine, gamma, brightness, saturation, smoothing, blackbar detection, and effects inside Gaming Mode.
 - **Centered Calibration Modal:** Opens Settings in the center of the screen so the edges of your game stay visible while calibrating.
 - **Global & Per-Game Profiles:** Keep a baseline **Global** profile, create explicit **Custom Game Profiles** per game, or copy settings from saved profiles.
@@ -139,7 +141,7 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 ### Integrated HyperHDR & Standalone Mode
 
 - **Bundled Headless HyperHDR (Decky Plugin):** Release zips bundle a custom-patched **100% headless HyperHDR v22.0.0.0** AppImage (`bin/HyperHDR-custom.AppImage`, built against Debian 12 `bookworm` in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) and pinned via [`artifacts.lock.json`](artifacts.lock.json); see [Headless HyperHDR Build Patches](docs/hyperhdr-patches.md)) with zero LAN listeners (`WebServer` `:8090`/`:8092`, `SSDP` `:1900`, and TCP `:19400` disabled by default), ephemeral-secret loopback RPC (`127.0.0.1:19444`), a private `0700` FlatBuffers UNIX socket, live HDR 3D LUT tone mapping, and a pre-generated 3D LUT.
-- **Standalone & Remote Installs:** Prebuilt `x86_64` and `aarch64` binaries are published on [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge) and [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (and bundled inside `HyperLED.zip`) to run as systemd user services without Decky Loader or stream FlatBuffers over TCP/IP to a remote HyperHDR server. See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md) and [`hyperled-bridge` CLI Switches, Socket Protocol & Build Flags](docs/hyperled-bridge-cli-and-sockets.md).
+- **Standalone & Remote Installs:** Prebuilt `x86_64` and `aarch64` binaries are published on [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge) and [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr), with shared LED layout, wizard, and Web UI components in [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core). See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md) and [`hyperled-bridge` CLI Switches, Socket Protocol & Build Flags](docs/hyperled-bridge-cli-and-sockets.md).
 
 ### Other Features
 
@@ -167,8 +169,9 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 │             └──► Bundled Headless HyperHDR (zero LAN ports)                   │
 │                                                                               │
 │  HyperLED Python Backend (main.py)                                            │
-│     └──► Loopback JSON-RPC (127.0.0.1:19444 + HYPERLED_RPC_SECRET)            │
-│             └──► Profiles, Live HDR LUT, Calibration, Smoothing, Effects      │
+│     ├──► Loopback JSON-RPC (127.0.0.1:19444 + HYPERLED_RPC_SECRET)            │
+│     │       └──► LED Hardware Wizard, 2D Layout, Profiles, Live HDR LUT       │
+│     └──► Local Web UI (127.0.0.1:8095) + SteamOS Desktop Tray (hyperled-tray) │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -196,17 +199,20 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 
 1. Open **Quick Access Menu → HyperLED** and turn on **HyperHDR** and **Gamescope Capture**.
 2. Enable **Autostart HyperHDR** and **Autostart Gamescope Capture** to start on boot.
-3. Configure your physical LEDs in the HyperHDR Web UI (below), then tune settings in **HyperLED → Settings**.
+3. Open **HyperLED → Settings → LED Hardware** (or click the **HyperLED** system tray icon in SteamOS Desktop Mode) to configure your LED controller and 2D screen perimeter layout.
 
-### Configure Your LEDs
+### Configure Your LEDs (Gaming Mode or Desktop Mode Tray)
 
-> [!IMPORTANT]
-> **HyperLED does not configure your physical LED hardware.** While HyperHDR is set to the default `Debug / file` controller, the Settings window shows: `Please set up your LED controller in HyperHDR.`
->
-> With **HyperHDR** running, open `http://<device-ip>:8090` (or `http://127.0.0.1:8090` locally):
-> 1. Go to **LED Hardware**.
-> 2. Select your controller (e.g., WLED, Adalight, USB serial), set its IP/device, LED count, and screen layout.
-> 3. Click **Save**, then return to HyperLED in Gaming Mode.
+While HyperHDR is set to the default `Debug / file` controller, the Settings header displays: `Please configure your LED controller in the LED Hardware tab.`
+
+- **In SteamOS Gaming Mode (Gamepad):**
+  1. Open **HyperLED → Settings → LED Hardware**.
+  2. Select your **Controller Type** (e.g., WLED, Adalight/USB Serial, DDP, Philips Hue, Nanoleaf), click **Scan** to auto-discover devices (or enter the IP / serial port), and optionally run the **2-Click RGB Byte-Order Wizard**.
+  3. Set your Top, Bottom, Left, and Right LED counts, stand gap, start corner, and strip direction while checking the live **2D SVG Perimeter Preview** (use **Highlight Physical LED #1 & Direction** to confirm physical wiring).
+  4. Select **Save LED Hardware & Layout** to apply live without restarting HyperHDR.
+- **In SteamOS Desktop Mode (System Tray & Browser):**
+  - Click the **HyperLED** icon in the KDE Plasma system tray and choose **LED Hardware & Layout Setup...** (or click **Open Web Setup** under **HyperLED → Settings → Settings → Desktop Mode & Web Setup**).
+  - You can toggle **Desktop Mode Tray Icon** on or off anytime under **Settings → Desktop Mode & Web Setup** (enabled by default; also works as a standalone Desktop Mode fallback if Decky Loader is unavailable).
 
 ---
 
@@ -236,7 +242,7 @@ No. HyperLED runs as a Decky plugin (or standalone user services under `~/hyperl
 <details>
 <summary><strong>Why aren't my LEDs lighting up after installing HyperLED?</strong></summary>
 
-Confirm you configured your controller under **LED Hardware** in the HyperHDR Web UI (`http://<device-ip>:8090`), **Gamescope Capture** is on, the active profile isn't set to **Off**, and **Disable when undocked** isn't pausing services in handheld mode.
+Confirm you configured and saved your physical controller in the **LED Hardware** tab (or via the Desktop Mode system tray Web UI), **Gamescope Capture** is on, the active profile isn't set to **Off**, and **Disable when undocked** isn't pausing services in handheld mode.
 
 </details>
 
