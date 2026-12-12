@@ -511,15 +511,6 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
         XDestroyImage(img);
     x11_io_jmp_active = 0;
 
-    ctx->has_valid_frame = 1;
-    ctx->last_frame_ns = now;
-    ctx->stat_ok++;
-    if (check_flatbuf_rx(ctx) < 0 || send_all(ctx->sock, ctx->packet, ctx->packet_size) < 0) {
-        drop_flatbuf_sock(ctx);
-        return;
-    }
-    ctx->last_tx_ns = now;
-    ctx->stat_sent++;
-    log_first_tx_frame(ctx);
+    send_captured_frame(ctx, now);
     maybe_log_stats(ctx, now);
 }

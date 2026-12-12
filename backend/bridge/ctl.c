@@ -172,14 +172,17 @@ static int apply_runtime_config(struct bridge_ctx *ctx, const char *host,
         size_t out_bytes = (size_t)width * (size_t)height * 3;
         uint8_t *new_pkt = calloc(1, 88 + out_bytes);
         uint8_t *new_rgba = malloc((size_t)width * (size_t)height * 4);
-        if (!new_pkt || !new_rgba) {
+        uint8_t *new_prev = malloc(out_bytes);
+        if (!new_pkt || !new_rgba || !new_prev) {
             free(new_pkt);
             free(new_rgba);
+            free(new_prev);
             return -1;
         }
         if (ctx->egl.ready && resize_egl_fbo(&ctx->egl, width, height) < 0) {
             free(new_pkt);
             free(new_rgba);
+            free(new_prev);
             return -1;
         }
         init_flatbuf_header(new_pkt, (int32_t)width, (int32_t)height, (uint32_t)out_bytes);
@@ -200,8 +203,11 @@ static int apply_runtime_config(struct bridge_ctx *ctx, const char *host,
         }
         free(ctx->packet);
         free(ctx->rgba_tmp);
+        free(ctx->prev_rgb);
         ctx->packet = new_pkt;
         ctx->rgba_tmp = new_rgba;
+        ctx->prev_rgb = new_prev;
+        ctx->has_prev_rgb = 0;
         ctx->packet_size = 88 + out_bytes;
         ctx->out_w = (int32_t)width;
         ctx->out_h = (int32_t)height;

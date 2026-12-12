@@ -141,6 +141,36 @@ int bridge_effective_shader_tonemap(const struct bridge_ctx *ctx) {
     return 0;
 }
 
+const char *dedup_mode_str(enum dedup_mode mode) {
+    switch (mode) {
+    case DEDUP_OFF:
+        return "off";
+    case DEDUP_ON:
+        return "on";
+    case DEDUP_AUTO:
+    default:
+        return "auto";
+    }
+}
+
+int parse_dedup_mode(const char *str, enum dedup_mode *out) {
+    if (!str || !*str || !out)
+        return -1;
+    if (strcasecmp(str, "auto") == 0) {
+        *out = DEDUP_AUTO;
+        return 0;
+    }
+    if (strcasecmp(str, "off") == 0 || strcmp(str, "0") == 0 || strcasecmp(str, "false") == 0) {
+        *out = DEDUP_OFF;
+        return 0;
+    }
+    if (strcasecmp(str, "on") == 0 || strcmp(str, "1") == 0 || strcasecmp(str, "true") == 0) {
+        *out = DEDUP_ON;
+        return 0;
+    }
+    return -1;
+}
+
 
 /*
  * Test whether a Unix stream socket path has an active listener (as opposed to
@@ -268,7 +298,7 @@ static int parse_u64_range(const char *str, uint64_t min_val, uint64_t max_val, 
 
 static void print_usage(const char *prog) {
     fprintf(stderr,
-            "Usage: %s [-u unix_sock] [-i host] [-p port] [-t ms] [-T ms] [-w width] [-h height] [-f fps] [-a appid] [-D] [-N] [-m policy] [-H mode] [-s ctl_sock] [-P|-R|-S|-q] [-v]\n"
+            "Usage: %s [-u unix_sock] [-i host] [-p port] [-t ms] [-T ms] [-w width] [-h height] [-f fps] [-a appid] [-D] [-N] [-m policy] [-H mode] [-O origin] [-y prio] [-s ctl_sock] [-P|-R|-S|-q] [-v]\n"
             "  -u  FlatBuffers server UNIX socket (takes precedence over -i, env: FLATBUF_UNIX_SOCK)\n"
             "  -i  FlatBuffers server host        (default: %s, env: FLATBUF_HOST)\n"
             "  -p  FlatBuffers TCP port             (default: %d, env: FLATBUF_PORT)\n"
@@ -282,6 +312,8 @@ static void print_usage(const char *prog) {
             "  -N  Never request Wayland ScreenCast portal sharing (env: FLATBUF_PORTAL_CAPTURE=0)\n"
             "  -m  KMS monitor policy: auto|external|internal|<connector> (default: auto, env: FLATBUF_MONITOR)\n"
             "  -H  HDR handling mode: auto|passthrough|on|off (default: auto, env: FLATBUF_HDR_MODE)\n"
+            "  -O  FlatBuffers Register origin name (default: %s, env: FLATBUF_ORIGIN)\n"
+            "  -y  FlatBuffers Register priority 100..199 (default: %d, env: FLATBUF_PRIORITY)\n"
             "  -s  Control UNIX socket path, or '-' to disable (env: FLATBUF_CTL_SOCK)\n"
             "  -P  Pause active instance (keeps PipeWire stream attached)\n"
             "  -R  Resume paused instance (applies -u/-i/-p/-t/-T/-w/-h/-f/-a/-D/-N if passed)\n"
@@ -290,7 +322,8 @@ static void print_usage(const char *prog) {
             "  -v  Verbose per-frame logging        (env: FLATBUF_VERBOSE=1)\n",
             prog, DEFAULT_HOST, DEFAULT_PORT,
             DEFAULT_STARTUP_TIMEOUT_MS, DEFAULT_RUNTIME_TIMEOUT_MS,
-            DEFAULT_W, DEFAULT_H, DEFAULT_FPS, DEFAULT_APPID);
+            DEFAULT_W, DEFAULT_H, DEFAULT_FPS, DEFAULT_APPID,
+            DEFAULT_ORIGIN, DEFAULT_PRIORITY);
 }
 
 int main(int argc, char *argv[]) {
@@ -321,6 +354,16 @@ int main(int argc, char *argv[]) {
     const char *env_hdr_mode = getenv("FLATBUF_HDR_MODE");
     if (env_hdr_mode && *env_hdr_mode && parse_hdr_mode(env_hdr_mode, &hdr_mode) < 0) {
         fprintf(stderr, "Invalid FLATBUF_HDR_MODE: %s (expected passthrough|auto|on|off)\n", env_hdr_mode);
+        return 1;
+    }
+    const char *origin = getenv("FLATBUF_ORIGIN");
+    if (!origin || !*origin)
+        origin = DEFAULT_ORIGIN;
+    int priority = DEFAULT_PRIORITY;
+    enum dedup_mode dedup_mode = DEDUP_AUTO;
+    const char *env_dedup = getenv("FLATBUF_DEDUP");
+    if (env_dedup && *env_dedup && parse_dedup_mode(env_dedup, &dedup_mode) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_DEDUP: %s (expected auto|on|off|1|0)\n", env_dedup);
         return 1;
     }
     int port = DEFAULT_PORT;
@@ -369,6 +412,11 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Invalid FLATBUF_APPID: %s\n", env_val);
         return 1;
     }
+    if ((env_val = getenv("FLATBUF_PRIORITY")) &&
+        parse_int_range(env_val, 100, 199, &priority) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_PRIORITY: %s (expected 100..199)\n", env_val);
+        return 1;
+    }
     if ((env_val = getenv("FLATBUF_DESKTOP_CAPTURE")) && strcmp(env_val, "0") == 0)
         desktop_capture = 0;
     if ((env_val = getenv("FLATBUF_PORTAL_CAPTURE")) && strcmp(env_val, "0") == 0)
@@ -377,7 +425,7 @@ int main(int argc, char *argv[]) {
         verbose = 1;
 
     int opt;
-    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNm:H:s:PRSqv")) != -1) {
+    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNm:H:O:y:s:PRSqv")) != -1) {
         switch (opt) {
         case 'u':
             unix_sock = optarg;
@@ -441,6 +489,19 @@ int main(int argc, char *argv[]) {
         case 'H':
             if (parse_hdr_mode(optarg, &hdr_mode) < 0) {
                 fprintf(stderr, "Invalid HDR mode: %s (expected passthrough|auto|on|off)\n", optarg);
+                return 1;
+            }
+            break;
+        case 'O':
+            if (!*optarg || strlen(optarg) > 63) {
+                fprintf(stderr, "Invalid origin (must be 1..63 chars): %s\n", optarg);
+                return 1;
+            }
+            origin = optarg;
+            break;
+        case 'y':
+            if (parse_int_range(optarg, 100, 199, &priority) < 0) {
+                fprintf(stderr, "Invalid priority (expected 100..199): %s\n", optarg);
                 return 1;
             }
             break;
@@ -520,11 +581,14 @@ int main(int argc, char *argv[]) {
         .desktop_capture = desktop_capture,
         .portal_capture = portal_capture,
         .hdr_mode = hdr_mode,
+        .priority = priority,
+        .dedup_mode = dedup_mode,
         .verbose = verbose,
         .min_interval_ns = fps > 0 ? (1000000000ULL / (uint64_t)fps) : 0,
         .packet_size = 88 + out_bytes,
         .packet = calloc(1, 88 + out_bytes),
         .rgba_tmp = malloc((size_t)width * (size_t)height * 4),
+        .prev_rgb = malloc(out_bytes),
         .sock = -1,
         .sock_connecting = -1,
         .ctl_fd = -1,
@@ -534,13 +598,15 @@ int main(int argc, char *argv[]) {
     };
     snprintf(ctx.host, sizeof(ctx.host), "%s", host);
     snprintf(ctx.unix_sock, sizeof(ctx.unix_sock), "%s", unix_sock);
+    snprintf(ctx.origin, sizeof(ctx.origin), "%s", origin);
     snprintf(ctx.monitor_policy, sizeof(ctx.monitor_policy), "%s",
              strcasecmp(monitor_policy, "next") == 0 ? "auto" : monitor_policy);
 
-    if (!ctx.packet || !ctx.rgba_tmp) {
+    if (!ctx.packet || !ctx.rgba_tmp || !ctx.prev_rgb) {
         perror("malloc");
         free(ctx.packet);
         free(ctx.rgba_tmp);
+        free(ctx.prev_rgb);
         return 1;
     }
 
@@ -554,6 +620,7 @@ int main(int argc, char *argv[]) {
                     ctl_path);
             free(ctx.packet);
             free(ctx.rgba_tmp);
+            free(ctx.prev_rgb);
             pw_deinit();
             return 1;
         }
@@ -615,6 +682,7 @@ int main(int argc, char *argv[]) {
         ctx.stat_ok = 0;
         ctx.stat_fail = 0;
         ctx.stat_sent = 0;
+        ctx.stat_dedup = 0;
         ctx.stat_keepalive = 0;
         ctx.stat_replies = 0;
         ctx.logged_first_buf = 0;
@@ -862,6 +930,7 @@ int main(int argc, char *argv[]) {
     destroy_egl(&ctx.egl);
     free(ctx.packet);
     free(ctx.rgba_tmp);
+    free(ctx.prev_rgb);
     pw_deinit();
 
     if (ctx.ctl_client_fd >= 0) {

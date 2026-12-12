@@ -118,6 +118,89 @@ void init_flatbuf_header(uint8_t *buf, int32_t width, int32_t height, uint32_t d
 }
 
 /*
+ * Hand-rolled binary FlatBuffers encoder for HyperHDR/Hyperion's
+ * `Request -> Command_Register (4) -> Register { origin: string, priority: int }`
+ * schema (hyperion_request.fbs).
+ *
+ * Layout inside `h = buf + 4` (all little-endian, 4-byte aligned):
+ *   h+0..3   : root uoffset = 12 -> Request table @ h+12
+ *   h+4..11  : Request vtable  (vtable_sz=8, table_sz=12,
+ *                               field0 command_type @ +8, field1 command @ +4)
+ *   h+12..23 : Request table   (soffset=8 -> h+4, uoffset Register=16 -> h+32,
+ *                               command_type=4 [Command_Register], 3B pad)
+ *   h+24..31 : Register vtable (vtable_sz=8, table_sz=12,
+ *                               field0 origin @ +4, field1 priority @ +8)
+ *   h+32..43 : Register table  (soffset=8 -> h+24, uoffset origin_str=8 -> h+44,
+ *                               int32 priority)
+ *   h+44..47 : origin string length
+ *   h+48..   : origin UTF-8 bytes + NUL terminator + 0..3 alignment pad bytes
+ */
+size_t build_flatbuf_register_packet(uint8_t *buf, size_t buf_cap,
+                                     const char *origin, int32_t priority) {
+    if (!origin || !*origin)
+        origin = DEFAULT_ORIGIN;
+    size_t origin_len = strlen(origin);
+    if (origin_len > 63)
+        origin_len = 63;
+    size_t padded_str = (origin_len + 1U + 3U) & ~(size_t)3U;
+    size_t fb_len = 48U + padded_str;
+    size_t total_len = 4U + fb_len;
+    if (!buf || buf_cap < total_len)
+        return 0;
+
+    memset(buf, 0, total_len);
+    uint32_t be_len = htonl((uint32_t)fb_len);
+    memcpy(buf, &be_len, 4);
+
+    uint8_t *h = buf + 4;
+    write_le32(h + 0, 12);                       /* root table offset -> Request @ h+12 */
+
+    /* Request vtable (h+4..h+11) */
+    write_le16(h + 4, 8);
+    write_le16(h + 6, 12);
+    write_le16(h + 8, 8);                        /* field 0: command_type at +8 (h+20) */
+    write_le16(h + 10, 4);                       /* field 1: command union offset at +4 (h+16) */
+
+    /* Request table (h+12..h+23) */
+    write_le32(h + 12, 8);                       /* soffset to Request vtable (12 - 8 = 4) */
+    write_le32(h + 16, 16);                      /* uoffset to Register table (16 + 16 = 32) */
+    h[20] = 4;                                   /* command_type = Command_Register (4) */
+
+    /* Register vtable (h+24..h+31) */
+    write_le16(h + 24, 8);
+    write_le16(h + 26, 12);
+    write_le16(h + 28, 4);                       /* field 0: origin string at +4 (h+36) */
+    write_le16(h + 30, 8);                       /* field 1: priority int32 at +8 (h+40) */
+
+    /* Register table (h+32..h+43) */
+    write_le32(h + 32, 8);                       /* soffset to Register vtable (32 - 8 = 24) */
+    write_le32(h + 36, 8);                       /* uoffset to origin string (36 + 8 = 44) */
+    write_le32(h + 40, (uint32_t)priority);
+
+    /* origin string (h+44..) */
+    write_le32(h + 44, (uint32_t)origin_len);
+    memcpy(h + 48, origin, origin_len);
+
+    return total_len;
+}
+
+int send_flatbuf_register(struct bridge_ctx *ctx, int fd) {
+    if (!ctx || fd < 0)
+        return -1;
+    uint8_t reg_pkt[128];
+    const char *orig = ctx->origin[0] ? ctx->origin : DEFAULT_ORIGIN;
+    int prio = (ctx->priority >= 100 && ctx->priority <= 199) ? ctx->priority : DEFAULT_PRIORITY;
+    size_t pkt_len = build_flatbuf_register_packet(reg_pkt, sizeof(reg_pkt), orig, (int32_t)prio);
+    if (pkt_len == 0 || send_all(fd, reg_pkt, pkt_len) < 0) {
+        log_msg("CONN", "Failed sending FlatBuffers Register handshake on fd=%d", fd);
+        return -1;
+    }
+    ctx->has_prev_rgb = 0;
+    log_msg("CONN", "Registered FlatBuffers stream (origin=\"%s\", priority=%d)", orig, prio);
+    return 0;
+}
+
+/*
  * Switch a newly connected TCP socket back to blocking mode with a bounded
  * send timeout (floor 200 ms), TCP_NODELAY (avoid Nagle buffering of small
  * frames), and TCP keepalive probes.
@@ -311,6 +394,10 @@ static void start_async_tcp_attempt(struct bridge_ctx *ctx, uint64_t now) {
             configure_connected_tcp_sock(fd, ctx->runtime_connect_timeout_ms);
             log_msg("TCP", "Connected to FlatBuffers server at [%s]:%s (fd=%d)",
                     addr_buf, serv_buf, fd);
+            if (send_flatbuf_register(ctx, fd) < 0) {
+                close(fd);
+                continue;
+            }
             ctx->sock = fd;
             clear_pending_connect(ctx);
             return;
@@ -351,6 +438,11 @@ static void poll_async_tcp_connect(struct bridge_ctx *ctx, uint64_t now) {
             ctx->sock_connecting = -1;
             configure_connected_tcp_sock(fd, ctx->runtime_connect_timeout_ms);
             log_msg("TCP", "Connected to FlatBuffers server (fd=%d)", fd);
+            if (send_flatbuf_register(ctx, fd) < 0) {
+                close(fd);
+                start_async_tcp_attempt(ctx, now);
+                return;
+            }
             ctx->sock = fd;
             clear_pending_connect(ctx);
             return;
@@ -371,10 +463,15 @@ static void poll_async_tcp_connect(struct bridge_ctx *ctx, uint64_t now) {
     }
 }
 
-int connect_flatbuf_startup(const struct bridge_ctx *ctx) {
-    if (ctx->unix_sock[0] != '\0')
-        return connect_flatbuf_unix(ctx->unix_sock);
-    return connect_flatbuf_tcp_blocking(ctx->host, ctx->port, ctx->startup_connect_timeout_ms);
+int connect_flatbuf_startup(struct bridge_ctx *ctx) {
+    int fd = (ctx->unix_sock[0] != '\0')
+        ? connect_flatbuf_unix(ctx->unix_sock)
+        : connect_flatbuf_tcp_blocking(ctx->host, ctx->port, ctx->startup_connect_timeout_ms);
+    if (fd >= 0 && send_flatbuf_register(ctx, fd) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
 }
 
 /*
@@ -446,11 +543,50 @@ int send_all(int fd, const uint8_t *buf, size_t len) {
 
 void drop_flatbuf_sock(struct bridge_ctx *ctx) {
     clear_pending_connect(ctx);
+    ctx->has_prev_rgb = 0;
     if (ctx->sock >= 0) {
         log_msg("CONN", "Closing FlatBuffers server socket fd=%d", ctx->sock);
         close(ctx->sock);
         ctx->sock = -1;
     }
+}
+
+/*
+ * Transmit a newly captured RGB24 frame stored at `ctx->packet + 88`.
+ * When static-frame deduplication is active (default for TCP targets), skips
+ * transmitting frames byte-for-byte identical to the last transmitted frame
+ * unless >= 950ms has elapsed (preserving the 1 Hz server keepalive cadence).
+ */
+void send_captured_frame(struct bridge_ctx *ctx, uint64_t now) {
+    ctx->has_valid_frame = 1;
+    ctx->last_frame_ns = now;
+    ctx->stat_ok++;
+
+    size_t rgb_bytes = ctx->packet_size > 88 ? (ctx->packet_size - 88) : 0;
+    int dedup_active = (ctx->dedup_mode == DEDUP_ON) ||
+                       (ctx->dedup_mode == DEDUP_AUTO && ctx->unix_sock[0] == '\0');
+
+    if (dedup_active && rgb_bytes > 0 && ctx->has_prev_rgb && ctx->prev_rgb &&
+        ctx->last_tx_ns != 0 && (now - ctx->last_tx_ns) < 950000000ULL &&
+        memcmp(ctx->packet + 88, ctx->prev_rgb, rgb_bytes) == 0) {
+        ctx->stat_dedup++;
+        if (check_flatbuf_rx(ctx) < 0)
+            drop_flatbuf_sock(ctx);
+        return;
+    }
+
+    if (check_flatbuf_rx(ctx) < 0 || send_all(ctx->sock, ctx->packet, ctx->packet_size) < 0) {
+        drop_flatbuf_sock(ctx);
+        return;
+    }
+
+    if (ctx->prev_rgb && rgb_bytes > 0) {
+        memcpy(ctx->prev_rgb, ctx->packet + 88, rgb_bytes);
+        ctx->has_prev_rgb = 1;
+    }
+    ctx->last_tx_ns = now;
+    ctx->stat_sent++;
+    log_first_tx_frame(ctx);
 }
 
 void log_first_tx_frame(struct bridge_ctx *ctx) {
@@ -473,16 +609,17 @@ void maybe_log_stats(struct bridge_ctx *ctx, uint64_t now) {
     if (now - ctx->last_stats_ns >= 5000000000ULL) {
         log_msg("STATS", "5s summary: rx=%" PRIu64 " skipped_fps=%" PRIu64
                 " processed_ok=%" PRIu64 " fail=%" PRIu64
-                " sent=%" PRIu64 " keepalive=%" PRIu64
+                " sent=%" PRIu64 " dedup_static=%" PRIu64 " keepalive=%" PRIu64
                 " server_replies=%" PRIu64,
                 ctx->stat_rx, ctx->stat_skipped, ctx->stat_ok,
-                ctx->stat_fail, ctx->stat_sent, ctx->stat_keepalive,
+                ctx->stat_fail, ctx->stat_sent, ctx->stat_dedup, ctx->stat_keepalive,
                 ctx->stat_replies);
         ctx->stat_rx = 0;
         ctx->stat_skipped = 0;
         ctx->stat_ok = 0;
         ctx->stat_fail = 0;
         ctx->stat_sent = 0;
+        ctx->stat_dedup = 0;
         ctx->stat_keepalive = 0;
         ctx->stat_replies = 0;
         ctx->last_stats_ns = now;
@@ -510,7 +647,12 @@ void ensure_flatbuf_connected(struct bridge_ctx *ctx, uint64_t now) {
     ctx->last_reconnect_ns = now;
 
     if (ctx->unix_sock[0] != '\0') {
-        ctx->sock = connect_flatbuf_unix(ctx->unix_sock);
+        int fd = connect_flatbuf_unix(ctx->unix_sock);
+        if (fd >= 0 && send_flatbuf_register(ctx, fd) < 0) {
+            close(fd);
+            fd = -1;
+        }
+        ctx->sock = fd;
         return;
     }
 

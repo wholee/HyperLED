@@ -818,17 +818,7 @@ static void on_process(void *data) {
     }
 
     if (ok) {
-        ctx->has_valid_frame = 1;
-        ctx->last_frame_ns = now;
-        ctx->stat_ok++;
-        if (check_flatbuf_rx(ctx) < 0 || send_all(ctx->sock, ctx->packet, ctx->packet_size) < 0) {
-            drop_flatbuf_sock(ctx);
-            pw_stream_queue_buffer(ctx->stream, b);
-            return;
-        }
-        ctx->last_tx_ns = now;
-        ctx->stat_sent++;
-        log_first_tx_frame(ctx);
+        send_captured_frame(ctx, now);
     } else {
         ctx->stat_fail++;
     }

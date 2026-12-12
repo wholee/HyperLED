@@ -77,6 +77,8 @@ struct addrinfo;
 #define DEFAULT_H 72
 #define DEFAULT_FPS 30
 #define DEFAULT_APPID UINT64_C(0)
+#define DEFAULT_ORIGIN "HyperLED"
+#define DEFAULT_PRIORITY 150
 #define DEFAULT_STARTUP_TIMEOUT_MS 2000
 #define DEFAULT_RUNTIME_TIMEOUT_MS 500
 #define DEFAULT_SOCK_NAME "hyperled-bridge.sock"
@@ -157,6 +159,13 @@ enum hdr_mode {
     HDR_MODE_AUTO        = 1, /* Report hdr=0|1 and tone-map in GLES2 shader when HDR detected */
     HDR_MODE_ON          = 2, /* Force GLES2 PQ tone-mapping on and report hdr=1 */
     HDR_MODE_OFF         = 3, /* Force SDR (no shader tone-mapping) and report hdr=0 */
+};
+
+/* Static-frame deduplication policy (FLATBUF_DEDUP / SET dedup=...). */
+enum dedup_mode {
+    DEDUP_AUTO = 0, /* Deduplicate identical frames over TCP; stream every frame over UNIX */
+    DEDUP_OFF  = 1, /* Disable static-frame deduplication */
+    DEDUP_ON   = 2, /* Deduplicate identical frames on both TCP and UNIX transports */
 };
 
 /* State for silent DRM/KMS scanout framebuffer capture (/dev/dri/card*). */
@@ -281,6 +290,9 @@ struct bridge_ctx {
     uint32_t portal_token_seq;              /* Monotonic suffix for unique D-Bus request handles */
     char host[256];
     char unix_sock[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    char origin[64];                        /* FlatBuffers Register origin name (default "HyperLED") */
+    int priority;                           /* FlatBuffers Register priority channel (100..199) */
+    enum dedup_mode dedup_mode;             /* Static-frame deduplication mode */
     int port;
     int startup_connect_timeout_ms;
     int runtime_connect_timeout_ms;
@@ -310,14 +322,17 @@ struct bridge_ctx {
     uint64_t stat_ok;
     uint64_t stat_fail;
     uint64_t stat_sent;
+    uint64_t stat_dedup;
     uint64_t stat_keepalive;
     uint64_t stat_replies;
     int logged_first_buf;
     int logged_first_tx;
     int has_valid_frame;                    /* True once ctx->packet holds a real captured RGB24 frame */
+    int has_prev_rgb;                       /* True once ctx->prev_rgb holds the last transmitted frame */
     size_t packet_size;                     /* 88-byte FlatBuffers header + (out_w * out_h * 3) */
     uint8_t *packet;                        /* Reusable TX buffer; RGB24 pixels start at packet + 88 */
     uint8_t *rgba_tmp;                      /* Staging buffer for GL_RGBA glReadPixels() readback */
+    uint8_t *prev_rgb;                      /* Last sent RGB24 buffer for static-frame deduplication */
     uint32_t target_id;                     /* PipeWire registry ID of the "gamescope" node */
     int sync_seq;                           /* Initial pw_core_sync() sequence number */
     int has_format;                         /* True once on_param_changed() parsed a final format */
@@ -342,6 +357,8 @@ const char *hdr_mode_str(enum hdr_mode mode);
 int parse_hdr_mode(const char *str, enum hdr_mode *out);
 int bridge_effective_hdr_active(const struct bridge_ctx *ctx);
 int bridge_effective_shader_tonemap(const struct bridge_ctx *ctx);
+const char *dedup_mode_str(enum dedup_mode mode);
+int parse_dedup_mode(const char *str, enum dedup_mode *out);
 int unix_socket_listening(const char *path);
 int gamescope_socket_exists(void);
 int wayland_desktop_socket_exists(void);
@@ -376,10 +393,14 @@ void downscale_cpu_to_rgb24(const uint8_t *src, uint32_t src_w, uint32_t src_h,
 
 /* FlatBuffers framing, transport & keepalive (flatbuf.c) */
 void init_flatbuf_header(uint8_t *buf, int32_t width, int32_t height, uint32_t data_len);
+size_t build_flatbuf_register_packet(uint8_t *buf, size_t buf_cap,
+                                     const char *origin, int32_t priority);
+int send_flatbuf_register(struct bridge_ctx *ctx, int fd);
 void configure_connected_tcp_sock(int fd, int timeout_ms);
-int connect_flatbuf_startup(const struct bridge_ctx *ctx);
+int connect_flatbuf_startup(struct bridge_ctx *ctx);
 int check_flatbuf_rx(struct bridge_ctx *ctx);
 int send_all(int fd, const uint8_t *buf, size_t len);
+void send_captured_frame(struct bridge_ctx *ctx, uint64_t now);
 void drop_flatbuf_sock(struct bridge_ctx *ctx);
 void log_first_tx_frame(struct bridge_ctx *ctx);
 void maybe_log_stats(struct bridge_ctx *ctx, uint64_t now);
