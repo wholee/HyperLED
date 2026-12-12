@@ -32,11 +32,12 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 ## Highlights
 
 - **Self-Contained & OS-Safe:** Runs as a Decky plugin with a native C capture bridge (`hyperled-bridge`)—no GStreamer, `steamos-readonly disable`, or OS file changes.
-- **In-Game LED Controls:** Adjust color calibration, 8-channel RGB matrix, Infinite Color Engine, gamma, brightness, saturation, smoothing, blackbar detection, and effects inside Gaming Mode.
+- **Automatic 10-bit HDR & Tone-Mapping:** Detects 10-bit PQ/HLG HDR signals across Gamescope and Desktop Mode and toggles HyperHDR's 3D LUT tone-mapping live, with optional per-game overrides.
+- **In-Game LED Controls:** Adjust color calibration, 3- / 8-channel RGB matrix, Infinite Color Engine, gamma, brightness, saturation, smoothing, blackbar detection, and effects inside Gaming Mode.
 - **Centered Calibration Modal:** Opens Settings in the center of the screen so the edges of your game stay visible while calibrating.
-- **Global & Per-Game Profiles:** Keep a baseline **Global** profile, override any game with a **Custom Game Profile**, or copy settings from saved profiles.
+- **Global & Per-Game Profiles:** Keep a baseline **Global** profile, create explicit **Custom Game Profiles** per game, or copy settings from saved profiles.
 - **Exclude Steam Overlay:** Filters capture to the active game window by default so the Steam Menu and Quick Access Menu don't flash your LEDs.
-- **Desktop Mode Capture (`HyperLED-root.zip`):** Switches to zero-copy DRM/KMS capture in Desktop Mode without screen-sharing prompts, and returns to Gamescope in Gaming Mode.
+- **Desktop Mode Capture (`HyperLED-root.zip`):** Switches to zero-copy DRM/KMS capture (with multi-monitor selection and hardware rotation/cropping) in Desktop Mode without screen-sharing prompts, and returns to Gamescope in Gaming Mode.
 - **Zero-Copy Native Bridge:** Downscales frames on the GPU via PipeWire, DRM/KMS, DMA-BUF, and GLES2, streaming over a local UNIX socket or TCP/IP FlatBuffers.
 - **Broad App Compatibility:** Tested with Steam games, DeckTube, RetroArch, Dolphin, Cemu, and other Gamescope apps.
 
@@ -52,9 +53,9 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 | :---: | :---: |
 | ![Per-Game Profile](docs/assets/screenshots/per-game-profile.jpg)<br>*Custom Game Profile tab with per-game Off switch, Background Effect, and profile import/delete* | ![Load & Apply Saved Profile](docs/assets/screenshots/load-saved-profile.jpg)<br>*Searchable profile picker to copy settings from Global or any saved game* |
 
-| 8-Channel RGB Color Calibration Matrix | Smoothing |
+| 3- / 8-Channel RGB Color Calibration Matrix | Smoothing |
 | :---: | :---: |
-| ![8-Channel RGB Color Calibration Matrix](docs/assets/screenshots/color-calibration-matrix.jpg)<br>*8-channel RGB calibration matrix (`Red`, `Green`, `Blue`, `Cyan`, `Magenta`, `Yellow`, `White`, `Black`) with live auto-save* | ![Smoothing](docs/assets/screenshots/smoothing.jpg)<br>*Interpolator type, time/Hz, stiffness/damping, Anti-Flickering Filter, and Continuous Output* |
+| ![RGB Color Calibration Matrix](docs/assets/screenshots/color-calibration-matrix.jpg)<br>*Dynamic RGB calibration matrix (3-channel when Infinite Color Engine is off; 8-channel `Red`, `Green`, `Blue`, `Cyan`, `Magenta`, `Yellow`, `White`, `Black` when on) with live auto-save* | ![Smoothing](docs/assets/screenshots/smoothing.jpg)<br>*Interpolator type, time/Hz, stiffness/damping, Anti-Flickering Filter, and Continuous Output* |
 
 | Blackbar Detection | Effects |
 | :---: | :---: |
@@ -83,10 +84,10 @@ Adjust everyday HyperHDR settings directly in the plugin UI. Changes **save and 
   - **LED Area Assignment** (`imageToLedMappingType`)
   - **Sparse Processing** (samples fewer pixels to lower CPU load on high-resolution or high-FPS captures)
   - **Infinite Color Engine** (floating-point linear sRGB processing)
-  - **Colored Backlight** & **Minimum Backlight Level** (prevents sudden LED turn-on from black in dark scenes)
+  - **3- / 8-Channel RGB Calibration Matrix** (`Red`, `Green`, `Blue` when Infinite Color Engine is off; adds `Cyan`, `Magenta`, `Yellow`, `White`, `Black` when on)
+  - **Colored Backlight** & **Minimum Backlight Level (%)** (default `0%`; raises dark-scene floor to prevent sudden LED turn-on from black)
   - **Temperature** (`Disabled`, `Cold`, `Neutral`, `Warm`, `Custom` RGB multipliers)
-  - **8-Channel RGB Calibration Matrix** (`Red`, `Green`, `Blue`, `Cyan`, `Magenta`, `Yellow`, `White`, `Black`)
-  - **Scale Color**, **User Gamma**, **Brightness / Luminance**, **Saturation**, and **Limit Power Output**
+  - **Scale Color**, **User Gamma**, **Brightness / Luminance**, **Saturation**, and **Limit Power Output (%)**
 - **Smoothing**
   - Enable/disable, **Smoothing Type** (`HybridRgbInterpolator`, `HybridInterpolator`, `RgbInterpolator`, `YuvInterpolator`, and others)
   - **Smoothing Time (ms)**, **Update Frequency (Hz)**, **Smoothing Factor**, **Stiffness**, **Damping**, **Y Limit**
@@ -107,33 +108,42 @@ Decky's side Quick Access Menu covers the screen edges that ambilight samples. H
 
 ### Profiles
 
-- **Global Profile (`default`):** Active in the Steam UI and any game without a custom profile. Restored when you exit a game that uses a custom profile.
-- **Custom Game Profile:** Open **Settings → Custom Game Profile** while a game is running to override color, smoothing, blackbar detection, background effect, or turn LEDs **Off** for that game. Saved by Steam App ID and applied on launch; delete anytime to revert to Global.
+- **Global Profile (`default`):** Active in the Steam UI and any game without a custom profile. Restored automatically when you exit a game that uses a custom profile.
+- **Custom Game Profile:** Open **Settings → Custom Game Profile** while a game is running and click **Create Profile** to override color, smoothing, blackbar detection, background effect, capture resolution, HDR tone-mapping, or turn LEDs **Off** for that game. Saved by Steam App ID and applied automatically on launch; delete anytime to revert to Global.
 - **Profile Import:** Click **Load & Apply Saved Profile** in either profile tab to search by name or App ID and copy settings from Global or any saved game.
+
+### HDR Detection & Tone-Mapping
+
+Under **Settings → Settings → HDR**:
+
+- **Automatic HDR detection & tone mapping** *(default: on)*: Negotiates 10-bit PQ/HLG capture in `hyperled-bridge` (reading DRM/KMS `HDR_OUTPUT_METADATA`, PipeWire `colorTransfer`, and Gamescope XWayland HDR feedback atoms so SDR games never false-trigger HDR) and automatically toggles HyperHDR's live 3D LUT tone-mapping for **Global profile** and any game without a custom override.
+- **Enable per-game HDR override** *(default: off)*: Shows a manual **HDR** toggle inside **Custom Game Profile** (enabled while receiving an active HDR signal) so individual games can force HDR-to-SDR tone-mapping on or off independently of Automatic HDR.
 
 ### Capture Preferences
 
 Under **Settings → Settings → Capture Preferences**:
 
 - **Exclude Steam Overlay** *(default: on)*: Binds capture to the active game's Steam App ID (`SPA_FORMAT_VIDEO_gamescope_focus_appid`) so Steam menus, notifications, and the QAM don't affect LEDs. Disable to capture the full Gamescope composite (`focus_appid = 0`).
-- **Desktop Mode Capture** *(`HyperLED-root.zip` only, default: on)*: Switches to zero-copy DRM/KMS capture (with X11 fallback) when Gamescope exits for Desktop Mode, and back to Gamescope in Gaming Mode. When disabled, the bridge disconnects in Desktop Mode so HyperHDR turns off the LEDs instead of freezing on the last frame.
+- **Desktop Mode Capture** *(`HyperLED-root.zip` only, default: on)*: Switches to zero-copy DRM/KMS capture (with multi-GPU monitor selection, hardware plane rotation/reflection, CRTC viewport cropping, and X11 fallback) when Gamescope exits for Desktop Mode, and back to Gamescope in Gaming Mode. When disabled, the bridge disconnects in Desktop Mode so HyperHDR turns off the LEDs instead of freezing on the last frame.
+- **Enable per profile capture resolution** *(default: off)*: Configure capture downscale width and height separately for Global profile and individual Custom Game Profiles.
+- **Always Send Bridge Data** *(default: off)*: Keep `hyperled-bridge` streaming frames even when the active profile is set to **Off**.
 
 ### Target FPS & Resolution
 
-Set **Target FPS** per profile (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; default `30`) and capture downscale resolution (default `128×72`) under **Settings → Settings → Capture Preferences**.
+Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; default `30`) and capture downscale resolution (default `128×72`) under **Settings → Settings → Capture Preferences** (or per profile when **Enable per profile capture resolution** is on).
 
-- **Rate limiting:** `hyperled-bridge` enforces a minimum frame interval (`1 / Target FPS`) and skips excess PipeWire frames before GPU readback or FlatBuffers transfer.
+- **Rate limiting & deduplication:** `hyperled-bridge` enforces a minimum frame interval (`1 / Target FPS`), skips excess PipeWire frames before GPU readback, and deduplicates identical static frames over TCP while preserving 1 Hz keepalives.
 - **Recommended range (20–30 FPS):** Lower capture rates reduce GPU/CPU load and preserve battery life, while HyperHDR **Smoothing** still interpolates LED output at 50 Hz+.
 - **Target FPS above game framerate:** The bridge never duplicates frames—Gamescope only delivers frames as fast as the game renders (plus a 1 Hz idle keepalive). Setting Target FPS above the game framerate adds no visual benefit and only risks extra wakeups from overlay updates.
 
 ### Integrated HyperHDR & Standalone Mode
 
-- **Bundled HyperHDR (Decky Plugin):** Release zips bundle a custom-patched headless **HyperHDR v22.0.0.0** AppImage (`bin/HyperHDR-custom.AppImage`, built via [`backend/patches/`](backend/patches/) and [`backend/Dockerfile`](backend/Dockerfile)) adding live loopback settings updates, live HDR tone mapping, a pre-generated 3D LUT, and a streamlined Web UI.
-- **Standalone & Remote Installs:** Extract `HyperLED/bin/HyperHDR-custom.AppImage` and `HyperLED/bin/hyperled-bridge` from `HyperLED.zip` to run as systemd user services without Decky Loader, or stream FlatBuffers over TCP/IP to a remote HyperHDR server. See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md).
+- **Bundled HyperHDR (Decky Plugin):** Release zips bundle a custom-patched headless **HyperHDR v22.0.0.0** AppImage (`bin/HyperHDR-custom.AppImage`, built via [`backend/patches/`](backend/patches/) and [`backend/Dockerfile`](backend/Dockerfile); see [HyperHDR Build Patches](docs/hyperhdr-patches.md)) adding live loopback settings updates, live HDR tone mapping, a pre-generated 3D LUT, and a streamlined Web UI (accessible directly via **Open HyperHDR Web UI** in the Settings tab).
+- **Standalone & Remote Installs:** Extract `HyperLED/bin/HyperHDR-custom.AppImage` and `HyperLED/bin/hyperled-bridge` from `HyperLED.zip` to run as systemd user services without Decky Loader, or stream FlatBuffers over TCP/IP to a remote HyperHDR server. See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md) and [`hyperled-bridge` CLI Switches, Socket Protocol & Build Flags](docs/hyperled-bridge-cli-and-sockets.md).
 
 ### Other Features
 
-- **Live CPU Monitor:** Shows real-time and 30s average CPU usage (with active/paused indicators) for **HyperHDR** and the **Bridge** in the Settings header.
+- **Live Signal, Profile & CPU Telemetry Bar:** Displays live **`HDR` / `SDR`** signal detection, the currently active profile (with smooth marquee scrolling for long game titles), and real-time + 30s average CPU usage (with active/paused status dots) for **HyperHDR** and the **Bridge** in the Settings header.
 - **Disable When Undocked:** Stops HyperHDR and `hyperled-bridge` when no external display is connected, and restarts them when docked.
 - **Built-in Updater:** Checks GitHub Releases monthly, supports one-click updates in Settings, and prompts to restart Decky Loader after updating.
 
@@ -144,19 +154,19 @@ Set **Target FPS** per profile (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–
 ```text
 ┌─────────────────────── SteamOS (Gaming & Desktop Mode) ───────────────────────┐
 │                                                                               │
-│  Gaming Mode: Gamescope (PipeWire node — composite or focus_appid game-only)  │
+│  Gaming Mode: Gamescope (PipeWire 8/10-bit — composite or focus_appid game)   │
 │  Desktop Mode: Direct DRM/KMS scanout FB (DMA-BUF; legacy X11 fallback)       │
 │     │                                                                         │
 │     ▼                                                                         │
 │  hyperled-bridge (Native C / PipeWire + DRM/KMS + EGL / GLES2)                │
-│     │  1. Rate-limits to Target FPS                                           │
+│     │  1. Rate-limits to Target FPS & tracks HDR/SDR transfer metadata        │
 │     │  2. Zero-copy GPU downscale to 128×72 RGB24 (~27 KB/frame)              │
-│     │  3. Wraps frame in HyperHDR FlatBuffers packet                          │
+│     │  3. Sends FlatBuffers Register + Image packets (with TCP frame dedup)   │
 │     │                                                                         │
 │     └──► UNIX Socket (/tmp/hyperhdr-domain) ──► Bundled HyperHDR              │
 │                                                                               │
 │  HyperLED Python Backend (main.py)                                            │
-│     └──► JSON-RPC (127.0.0.1:19444) ──► Profiles, Calibration,                │
+│     └──► JSON-RPC (127.0.0.1:19444) ──► Profiles, Live HDR LUT, Calibration,  │
 │                                         Smoothing, Effects, On/Off            │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
