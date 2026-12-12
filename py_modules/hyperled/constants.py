@@ -40,6 +40,7 @@ DEFAULT_CONFIG = {
     "always_send_bridge_data": False,
     "show_always_send_bridge_data": False,
     "show_hdr_option": False,
+    "auto_hdr": True,
     "debug_logging": False,
     "auto_check_updates": True,
     "notify_updates": True,
@@ -78,6 +79,7 @@ BRIDGE_CONFIG_KEYS = (
     "exclude_steam_overlay",
     "desktop_mode_capture",
     "kms_monitor",
+    "auto_hdr",
 )
 
 # Built-in HyperHDR effect names used as a UI fallback when HyperHDR is stopped

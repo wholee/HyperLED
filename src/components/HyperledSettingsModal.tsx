@@ -131,6 +131,7 @@ export function HyperledSettingsModal({
   const [hasExistingGameProfile, setHasExistingGameProfile] = useState(false);
   const [profileDisplayName, setProfileDisplayName] = useState("");
   const [showHdrOption, setShowHdrOption] = useState(false);
+  const [autoHdr, setAutoHdr] = useState(true);
   const [perProfileCaptureResolution, setPerProfileCaptureResolution] =
     useState(false);
   const [showAlwaysSendBridgeData, setShowAlwaysSendBridgeData] =
@@ -195,6 +196,7 @@ export function HyperledSettingsModal({
       .then((cfg) => {
         if (!cancelled) {
           setShowHdrOption(Boolean(cfg?.show_hdr_option));
+          setAutoHdr(cfg?.auto_hdr !== false);
           setPerProfileCaptureResolution(
             Boolean(cfg?.per_profile_capture_resolution)
           );
@@ -381,6 +383,7 @@ export function HyperledSettingsModal({
       key:
         | "per_profile_capture_resolution"
         | "show_hdr_option"
+        | "auto_hdr"
         | "show_always_send_bridge_data",
       value: boolean
     ) => {
@@ -388,6 +391,8 @@ export function HyperledSettingsModal({
         setPerProfileCaptureResolution(value);
       } else if (key === "show_hdr_option") {
         setShowHdrOption(value);
+      } else if (key === "auto_hdr") {
+        setAutoHdr(value);
       } else if (key === "show_always_send_bridge_data") {
         setShowAlwaysSendBridgeData(value);
       }
@@ -963,12 +968,16 @@ export function HyperledSettingsModal({
           <AdvancedOptionsOverlay
             perProfileCaptureResolution={perProfileCaptureResolution}
             showHdrOption={showHdrOption}
+            autoHdr={autoHdr}
             showAlwaysSendBridgeData={showAlwaysSendBridgeData}
             onChangePerProfileCaptureResolution={(v) =>
               updateAdvancedOption("per_profile_capture_resolution", v)
             }
             onChangeShowHdrOption={(v) =>
               updateAdvancedOption("show_hdr_option", v)
+            }
+            onChangeAutoHdr={(v) =>
+              updateAdvancedOption("auto_hdr", v)
             }
             onChangeShowAlwaysSendBridgeData={(v) =>
               updateAdvancedOption("show_always_send_bridge_data", v)

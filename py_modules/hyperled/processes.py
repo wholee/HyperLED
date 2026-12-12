@@ -961,6 +961,8 @@ class ProcessBridgeMixin:
         if kms_monitor and kms_monitor.lower() not in ("auto", "next"):
             cfg_args.extend(["-m", kms_monitor])
 
+        cfg_args.extend(["-H", self._desired_bridge_hdr_mode()])
+
         if self.config.get("connection_type") == "socket":
             cfg_args.extend(["-u", str(self.config["socket_path"])])
         else:
@@ -1119,10 +1121,68 @@ class ProcessBridgeMixin:
         kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()
         if not kms_monitor or kms_monitor.lower() == "next" or any(ch.isspace() for ch in kms_monitor):
             kms_monitor = "auto"
+        hdr_mode = self._desired_bridge_hdr_mode()
         return (
             f"RESUME {host} {port} {w} {h} {fps} {unix_arg} "
-            f"{startup_ms} {runtime_ms} {appid} {desktop_cap} 0 {kms_monitor}"
+            f"{startup_ms} {runtime_ms} {appid} {desktop_cap} 0 {kms_monitor} {hdr_mode}"
         )
+
+    def _can_hyperhdr_live_lut_hdr(self) -> bool:
+        """Return True if the targeted HyperHDR instance supports live 3D LUT HDR toggling.
+
+        The bundled ``custom`` build includes ``0002-flatbuffers-live-hdr-toggle.patch``
+        and ``lut_lin_tables.3d.zst`` so ``videomodehdr`` activates LUT tone-mapping
+        immediately at any time. Unpatched local or remote HyperHDR instances can
+        toggle ``videomodehdr`` live only if they booted with ``hdrToneMapping=true``.
+        """
+        is_local = self._is_local_host(self.config.get("host", "127.0.0.1"))
+        if is_local and self._get_hyperhdr_build() == "custom":
+            return True
+        if isinstance(self._memory_db_state, dict) and bool(
+            self._memory_db_state.get("boot_hdr_tone_mapping", False)
+        ):
+            return True
+        return False
+
+    def _desired_bridge_hdr_mode(self, manual_hdr: bool | None = None) -> str:
+        """Return the ``hyperled-bridge`` HDR policy (``passthrough``, ``auto``, ``on``, or ``off``).
+
+        When HyperHDR's own 3D LUT can be toggled live, the bridge stays in
+        ``passthrough`` mode (reporting ``hdr=0|1`` to the plugin while leaving
+        pixels untouched so tone-mapping is never applied twice). When targeting
+        an unpatched or remote server without live LUT activation, tone-mapping
+        is delegated directly to ``hyperled-bridge``'s GLES2 shader.
+        """
+        if self._can_hyperhdr_live_lut_hdr():
+            return "passthrough"
+        is_manual = (
+            bool(manual_hdr)
+            if manual_hdr is not None
+            else self._is_manual_profile_hdr_active()
+        )
+        if is_manual:
+            return "on"
+        if bool(self.config.get("auto_hdr", True)):
+            return "auto"
+        return "off"
+
+    async def set_bridge_hdr_mode(self, mode: str) -> dict:
+        """Frontend/IPC RPC: set ``hyperled-bridge`` HDR mode (``passthrough``, ``auto``, ``on``, ``off``)."""
+        clean = str(mode or "").strip().lower()
+        if clean not in ("passthrough", "auto", "on", "off"):
+            raise ValueError("HDR mode must be one of: passthrough, auto, on, off")
+        reply = await self._send_bridge_ctl_socket(f"HDR {clean}", timeout=2.0)
+        ok = bool(reply and reply.startswith("OK"))
+        hdr_active = self._bridge_hdr_detected
+        active_mode = clean
+        if ok and reply:
+            for part in reply[2:].strip().split():
+                if part.startswith("hdr="):
+                    hdr_active = part.split("=", 1)[1].strip() == "1"
+                elif part.startswith("hdr_mode="):
+                    active_mode = part.split("=", 1)[1].strip() or clean
+        await self._emit_status_update(force=True)
+        return {"ok": ok, "hdr": hdr_active, "hdr_mode": active_mode, "reply": reply or ""}
 
     async def get_kms_monitors(self) -> list[str]:
         """Frontend RPC: list active DRM/KMS monitor connectors reported by ``hyperled-bridge``."""
@@ -1220,6 +1280,8 @@ class ProcessBridgeMixin:
                 "target": self._get_configured_bridge_target(),
                 "source": "",
                 "monitor": "",
+                "hdr": False,
+                "hdr_mode": "",
             }
             for token in line.split()[1:]:
                 if "=" not in token:
@@ -1235,12 +1297,16 @@ class ProcessBridgeMixin:
                     result["source"] = v
                 elif k == "monitor":
                     result["monitor"] = "" if v == "-" else v
+                elif k == "hdr":
+                    result["hdr"] = v == "1"
+                elif k == "hdr_mode":
+                    result["hdr_mode"] = v
             return result
         except Exception:
             return None
 
     async def get_bridge_status(self) -> dict:
-        """Frontend RPC: return bridge running/connected/paused state, active target, source, and monitor."""
+        """Frontend RPC: return bridge running/connected/paused state, active target, source, monitor, and HDR state."""
         running = await self.status_pipe()
         target = self._get_configured_bridge_target()
         if not self._bridge_process_alive():
@@ -1251,6 +1317,8 @@ class ProcessBridgeMixin:
                 "target": target,
                 "source": "",
                 "monitor": "",
+                "hdr": False,
+                "hdr_mode": "",
             }
         st = await self._query_bridge_status()
         if st is None:
@@ -1261,6 +1329,8 @@ class ProcessBridgeMixin:
                 "target": target,
                 "source": "",
                 "monitor": "",
+                "hdr": False,
+                "hdr_mode": "",
             }
         return {
             "running": bool(running),
@@ -1269,33 +1339,55 @@ class ProcessBridgeMixin:
             "target": str(st.get("target") or target),
             "source": str(st.get("source") or ""),
             "monitor": str(st.get("monitor") or ""),
+            "hdr": bool(st.get("hdr", False)),
+            "hdr_mode": str(st.get("hdr_mode") or ""),
         }
 
     async def _monitor_bridge_connectivity(self):
-        """Watchdog that auto-pauses the bridge if HyperHDR is unreachable for 3 minutes.
+        """Watchdog that syncs live HDR transitions and auto-pauses after 3 min unreachable.
 
-        Polls ``STATUS`` every 5 s. Ignores paused state and ``source=none``
-        (no active display/capture source yet). Uses ``asyncio.create_task`` to
-        schedule ``stop_pipe()`` so this watchdog can exit cleanly without
-        deadlocking if teardown awaits it.
+        Polls ``STATUS`` every 2 s. Tracks ``hdr=0|1`` transitions reported by
+        ``hyperled-bridge`` (from PipeWire colorTransfer or DRM
+        ``HDR_OUTPUT_METADATA``) to toggle HyperHDR's live HDR LUT (or bridge
+        shader fallback) automatically when ``auto_hdr`` is enabled.
         """
         self._bridge_disconnected_since = None
         last_connected: bool | None = None
         first_poll = True
         try:
             while not self._shutting_down and self.pipe_active and self._bridge_process_alive():
-                await asyncio.sleep(1.0 if first_poll else 5.0)
+                await asyncio.sleep(1.0 if first_poll else 2.0)
                 first_poll = False
                 if self._shutting_down or not self.pipe_active or not self._bridge_process_alive():
                     break
                 st = await self._query_bridge_status()
                 if st is None or st.get("paused") or st.get("source") == "none":
                     self._bridge_disconnected_since = None
+                    if self._bridge_hdr_detected:
+                        self._bridge_hdr_detected = False
+                        try:
+                            await self._sync_hdr_from_bridge_signal(False)
+                        except Exception as e:
+                            decky.logger.debug(f"[HyperLED] HDR reset on idle skipped: {e}")
                     continue
+
+                hdr_now = bool(st.get("hdr", False))
+                hdr_changed = hdr_now != self._bridge_hdr_detected
+                if hdr_changed:
+                    self._bridge_hdr_detected = hdr_now
+                    decky.logger.info(
+                        f"[HyperLED] Bridge HDR signal changed -> {'HDR' if hdr_now else 'SDR'} "
+                        f"(source={st.get('source')}, hdr_mode={st.get('hdr_mode')})"
+                    )
+                    try:
+                        await self._sync_hdr_from_bridge_signal(hdr_now)
+                    except Exception as e:
+                        decky.logger.warning(f"[HyperLED] Auto-HDR sync failed: {e}")
+
                 connected = bool(st.get("connected"))
-                if last_connected is None or connected != last_connected:
+                if last_connected is None or connected != last_connected or hdr_changed:
                     last_connected = connected
-                    await self._emit_status_update()
+                    await self._emit_status_update(force=hdr_changed)
                 if connected:
                     self._bridge_disconnected_since = None
                     continue
@@ -1489,6 +1581,7 @@ class ProcessBridgeMixin:
 
             self.pipe_proc = None
             self.pipe_active = False
+            self._bridge_hdr_detected = False
             self._active_bridge_args = None
 
             await self._finish_task(self.bridge_log_task)

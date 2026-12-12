@@ -45,6 +45,7 @@ export interface PluginConfig {
   always_send_bridge_data: boolean;
   show_always_send_bridge_data?: boolean;
   show_hdr_option?: boolean;
+  auto_hdr?: boolean;
   debug_logging: boolean;
   auto_check_updates: boolean;
   notify_updates: boolean;
@@ -229,6 +230,8 @@ export type BridgeStatus = {
   target: string;
   source?: string;
   monitor?: string;
+  hdr?: boolean;
+  hdr_mode?: string;
 };
 
 /** Combined live status snapshot pushed by the backend via `decky.emit("hyperled_status_changed")`. */

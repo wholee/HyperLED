@@ -92,6 +92,7 @@ class Plugin(
         self.bridge_watch_task = None
         self.bridge_connectivity_task = None
         self._bridge_disconnected_since: float | None = None
+        self._bridge_hdr_detected = False
         self._pipe_stopping = False
         self._pipe_lock = None
         self._game_state_lock = None

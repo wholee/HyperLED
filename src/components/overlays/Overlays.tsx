@@ -422,9 +422,11 @@ export function ColorMatrixOverlay({
 export function AdvancedOptionsOverlay({
   perProfileCaptureResolution,
   showHdrOption,
+  autoHdr,
   showAlwaysSendBridgeData,
   onChangePerProfileCaptureResolution,
   onChangeShowHdrOption,
+  onChangeAutoHdr,
   onChangeShowAlwaysSendBridgeData,
   webUiInfo,
   onCloseModal,
@@ -432,9 +434,11 @@ export function AdvancedOptionsOverlay({
 }: {
   perProfileCaptureResolution: boolean;
   showHdrOption: boolean;
+  autoHdr: boolean;
   showAlwaysSendBridgeData: boolean;
   onChangePerProfileCaptureResolution: (enabled: boolean) => void;
   onChangeShowHdrOption: (enabled: boolean) => void;
+  onChangeAutoHdr: (enabled: boolean) => void;
   onChangeShowAlwaysSendBridgeData: (enabled: boolean) => void;
   webUiInfo: HyperhdrWebUiInfo | null;
   onCloseModal?: () => void;
@@ -607,6 +611,18 @@ export function AdvancedOptionsOverlay({
               onChange={(v) => {
                 if (isGuardedAction()) return;
                 onChangePerProfileCaptureResolution(v);
+              }}
+            />
+          </div>
+
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Automatic HDR detection & tone mapping"
+              description="Detect 10-bit PQ/HLG HDR from capture bridge and automatically toggle HDR-to-SDR tone mapping"
+              checked={autoHdr}
+              onChange={(v) => {
+                if (isGuardedAction()) return;
+                onChangeAutoHdr(v);
               }}
             />
           </div>

@@ -271,25 +271,56 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                     char status_buf[640];
                     const char *mon = (ctx->active_source == CAPTURE_KMS && ctx->kms.connector_name[0])
                         ? ctx->kms.connector_name : "-";
+                    int hdr_active = bridge_effective_hdr_active(ctx);
+                    const char *hmode = hdr_mode_str(ctx->hdr_mode);
                     if (ctx->unix_sock[0] != '\0') {
                         snprintf(status_buf, sizeof(status_buf),
-                                 "OK connected=%d paused=%d target=unix:%s source=%s monitor=%s\n",
+                                 "OK connected=%d paused=%d target=unix:%s source=%s monitor=%s hdr=%d hdr_mode=%s\n",
                                  ctx->sock >= 0 ? 1 : 0,
                                  ctx->paused ? 1 : 0,
                                  ctx->unix_sock,
                                  capture_source_str(ctx->active_source),
-                                 mon);
+                                 mon,
+                                 hdr_active,
+                                 hmode);
                     } else {
                         snprintf(status_buf, sizeof(status_buf),
-                                 "OK connected=%d paused=%d target=%s:%d source=%s monitor=%s\n",
+                                 "OK connected=%d paused=%d target=%s:%d source=%s monitor=%s hdr=%d hdr_mode=%s\n",
                                  ctx->sock >= 0 ? 1 : 0,
                                  ctx->paused ? 1 : 0,
                                  ctx->host,
                                  ctx->port,
                                  capture_source_str(ctx->active_source),
-                                 mon);
+                                 mon,
+                                 hdr_active,
+                                 hmode);
                     }
                     (void)send(client, status_buf, strlen(status_buf), MSG_NOSIGNAL);
+                    close(client);
+                    continue;
+                }
+
+                if (strncasecmp(cmd, "HDR", 3) == 0 &&
+                    (cmd[3] == '\0' || cmd[3] == ' ' || cmd[3] == '\t')) {
+                    const char *arg = cmd + 3;
+                    while (*arg == ' ' || *arg == '\t')
+                        arg++;
+                    char reply_buf[160];
+                    enum hdr_mode parsed_mode = ctx->hdr_mode;
+                    if (*arg == '\0') {
+                        snprintf(reply_buf, sizeof(reply_buf), "OK hdr=%d hdr_mode=%s\n",
+                                 bridge_effective_hdr_active(ctx), hdr_mode_str(ctx->hdr_mode));
+                    } else if (parse_hdr_mode(arg, &parsed_mode) == 0) {
+                        ctx->hdr_mode = parsed_mode;
+                        log_msg("CTL", "Updated HDR mode -> %s (effective_hdr=%d)",
+                                hdr_mode_str(ctx->hdr_mode), bridge_effective_hdr_active(ctx));
+                        snprintf(reply_buf, sizeof(reply_buf), "OK hdr=%d hdr_mode=%s\n",
+                                 bridge_effective_hdr_active(ctx), hdr_mode_str(ctx->hdr_mode));
+                    } else {
+                        snprintf(reply_buf, sizeof(reply_buf),
+                                 "ERR invalid hdr mode (expected passthrough|auto|on|off)\n");
+                    }
+                    (void)send(client, reply_buf, strlen(reply_buf), MSG_NOSIGNAL);
                     close(client);
                     continue;
                 }
@@ -374,14 +405,24 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                     int new_desktop_capture = ctx->desktop_capture;
                     int new_portal_capture = ctx->portal_capture;
                     char new_monitor[64] = {0};
+                    char new_hdr_str[32] = {0};
                     int appid_changed = 0;
 
-                    int parsed = sscanf(cmd + 6, "%255s %d %d %d %d %107s %d %d %llu %d %d %63s",
+                    int parsed = sscanf(cmd + 6, "%255s %d %d %d %d %107s %d %d %llu %d %d %63s %31s",
                                         new_host, &new_port, &new_w, &new_h, &new_fps,
                                         new_unix, &new_startup_ms, &new_runtime_ms,
                                         &new_appid, &new_desktop_capture, &new_portal_capture,
-                                        new_monitor);
+                                        new_monitor, new_hdr_str);
                     if (parsed >= 5) {
+                        enum hdr_mode next_hdr_mode = ctx->hdr_mode;
+                        if (parsed >= 13 && new_hdr_str[0] != '\0' && strcmp(new_hdr_str, "-") != 0) {
+                            if (parse_hdr_mode(new_hdr_str, &next_hdr_mode) < 0) {
+                                const char err[] = "ERR invalid hdr mode\n";
+                                (void)send(client, err, sizeof(err) - 1, MSG_NOSIGNAL);
+                                close(client);
+                                continue;
+                            }
+                        }
                         const char *unix_arg = NULL;
                         if (parsed >= 6)
                             unix_arg = (strcmp(new_unix, "-") == 0) ? "" : new_unix;
@@ -395,6 +436,7 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                             close(client);
                             continue;
                         }
+                        ctx->hdr_mode = next_hdr_mode;
                         if (parsed >= 12 && new_monitor[0] != '\0' && strcmp(new_monitor, "-") != 0 &&
                             strcasecmp(new_monitor, "next") != 0 &&
                             strcmp(new_monitor, ctx->monitor_policy) != 0) {

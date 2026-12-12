@@ -89,6 +89,25 @@ struct addrinfo;
 #define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
 #endif
 
+/* SPA video format / colorimetry enum constants cannot be tested with #ifdef;
+ * gate 10-bit RGB (added in PipeWire 0.3.26) and RGBA_F16 (added in 0.3.41)
+ * via PW_CHECK_VERSION when building against libpipewire headers. */
+#ifdef PW_CHECK_VERSION
+#if PW_CHECK_VERSION(0, 3, 26)
+#define HYPERLED_PW_HAS_10BIT 1
+#else
+#define HYPERLED_PW_HAS_10BIT 0
+#endif
+#if PW_CHECK_VERSION(0, 3, 41)
+#define HYPERLED_PW_HAS_F16 1
+#else
+#define HYPERLED_PW_HAS_F16 0
+#endif
+#else
+#define HYPERLED_PW_HAS_10BIT 1
+#define HYPERLED_PW_HAS_F16 1
+#endif
+
 #ifndef EGL_PLATFORM_DEVICE_EXT
 #define EGL_PLATFORM_DEVICE_EXT 0x313F
 #endif
@@ -125,6 +144,21 @@ enum capture_source {
     CAPTURE_PORTAL,
 };
 
+/* Detected source Electro-Optical Transfer Function (EOTF). */
+enum hdr_transfer {
+    HDR_TRANSFER_SDR = 0,
+    HDR_TRANSFER_PQ  = 1, /* SMPTE ST 2084 (HDR10) */
+    HDR_TRANSFER_HLG = 2, /* ARIB STD-B67 (HLG) */
+};
+
+/* Bridge HDR processing & signaling policy (-H / HDR IPC command). */
+enum hdr_mode {
+    HDR_MODE_PASSTHROUGH = 0, /* Report hdr=0|1 in STATUS; leave pixels raw for HyperHDR LUT */
+    HDR_MODE_AUTO        = 1, /* Report hdr=0|1 and tone-map in GLES2 shader when HDR detected */
+    HDR_MODE_ON          = 2, /* Force GLES2 PQ tone-mapping on and report hdr=1 */
+    HDR_MODE_OFF         = 3, /* Force SDR (no shader tone-mapping) and report hdr=0 */
+};
+
 /* State for silent DRM/KMS scanout framebuffer capture (/dev/dri/card*). */
 struct kms_ctx {
     int fd;
@@ -138,7 +172,10 @@ struct kms_ctx {
     uint32_t prop_src_w;
     uint32_t prop_src_h;
     uint32_t prop_rotation;
+    uint32_t prop_hdr_metadata; /* Cached connector HDR_OUTPUT_METADATA property ID */
     int panel_rotation_ccw;    /* Physical panel mount orientation (0/90/180/270 CCW) */
+    enum hdr_transfer hdr_eotf;/* Latest EOTF read from connector HDR_OUTPUT_METADATA */
+    uint64_t last_hdr_check_ns;/* Rate-limits DRM HDR blob reads to 1 Hz */
     uint32_t last_w;           /* Last logged scanout geometry/format for change detection */
     uint32_t last_h;
     uint32_t last_fourcc;
@@ -204,6 +241,8 @@ struct egl_ctx {
     GLuint fbo;
     GLuint fbo_tex;
     GLuint ext_tex;
+    GLint u_tex_loc;
+    GLint u_tonemap_loc;
     PFNEGLCREATEIMAGEKHRPROC create_image;
     PFNEGLDESTROYIMAGEKHRPROC destroy_image;
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target_tex2d;
@@ -235,6 +274,9 @@ struct bridge_ctx {
     int desktop_capture;                    /* 1 = allow Desktop Mode fallback (-D disables) */
     int portal_capture;                     /* 1 = allow Wayland ScreenCast portal (-N disables) */
     char monitor_policy[64];                /* KMS monitor policy: auto|external|internal|<connector> */
+    enum hdr_mode hdr_mode;                 /* Bridge HDR handling policy (-H / HDR IPC) */
+    enum hdr_transfer detected_hdr;         /* Active source HDR EOTF (PipeWire or DRM) */
+    int pw_has_explicit_transfer;           /* 1 if PipeWire format specified a non-unknown transfer */
     int portal_declined;                    /* Suppresses repeat portal prompts after user cancels */
     uint32_t portal_token_seq;              /* Monotonic suffix for unique D-Bus request handles */
     char host[256];
@@ -296,6 +338,10 @@ uint64_t now_monotonic_ns(void);
 int should_log_err(struct bridge_ctx *ctx, uint64_t now);
 void log_msg(const char *level, const char *fmt, ...);
 const char *capture_source_str(enum capture_source src);
+const char *hdr_mode_str(enum hdr_mode mode);
+int parse_hdr_mode(const char *str, enum hdr_mode *out);
+int bridge_effective_hdr_active(const struct bridge_ctx *ctx);
+int bridge_effective_shader_tonemap(const struct bridge_ctx *ctx);
 int unix_socket_listening(const char *path);
 int gamescope_socket_exists(void);
 int wayland_desktop_socket_exists(void);
@@ -319,8 +365,11 @@ int egl_import_draw_and_readback(struct bridge_ctx *ctx, const EGLint *attrs,
                                  const struct egl_quad_transform *xf,
                                  EGLint *egl_err_out);
 uint32_t spa_format_to_drm_fourcc(enum spa_video_format fmt);
+uint32_t spa_format_bytes_per_pixel(enum spa_video_format fmt);
 int egl_supports_dmabuf_modifier(const struct egl_ctx *e, uint32_t fourcc, uint64_t mod);
 int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now);
+int process_cpu_video_buffer(struct bridge_ctx *ctx, const uint8_t *src,
+                             uint32_t src_w, uint32_t src_h, int32_t stride);
 void downscale_cpu_to_rgb24(const uint8_t *src, uint32_t src_w, uint32_t src_h,
                             int32_t stride, int is_bgr,
                             uint8_t *dst, int32_t out_w, int32_t out_h);
@@ -344,6 +393,7 @@ int kms_open(struct kms_ctx *k, const char *policy);
 int kms_list_monitors(char *buf, size_t buf_sz);
 int kms_resolve_monitor_policy(const struct kms_ctx *k, const char *cur_policy,
                                const char *req_policy, char *out, size_t out_sz);
+enum hdr_transfer kms_probe_any_hdr_transfer(void);
 int kms_probe_available(const struct bridge_ctx *ctx);
 void kms_update_timer_interval(struct bridge_ctx *ctx);
 void on_kms_frame_timer(void *data, uint64_t expirations);

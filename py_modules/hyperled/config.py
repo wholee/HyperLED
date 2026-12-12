@@ -386,6 +386,9 @@ class ConfigDockMixin:
         show_hdr_option = bool(
             cfg.get("show_hdr_option", self.config.get("show_hdr_option", False))
         )
+        auto_hdr = bool(
+            cfg.get("auto_hdr", self.config.get("auto_hdr", True))
+        )
         debug_logging = bool(
             cfg.get("debug_logging", self.config.get("debug_logging", False))
         )
@@ -463,6 +466,7 @@ class ConfigDockMixin:
             "always_send_bridge_data": always_send_bridge_data,
             "show_always_send_bridge_data": show_always_send_bridge_data,
             "show_hdr_option": show_hdr_option,
+            "auto_hdr": auto_hdr,
             "debug_logging": debug_logging,
             "auto_check_updates": auto_check_updates,
             "notify_updates": notify_updates,
@@ -496,6 +500,7 @@ class ConfigDockMixin:
                     # Backfill newly added / advanced config keys onto disk on upgrade.
                     if (
                         "show_hdr_option" not in loaded
+                        or "auto_hdr" not in loaded
                         or "show_always_send_bridge_data" not in loaded
                         or "debug_logging" not in loaded
                         or "per_profile_capture_resolution" not in loaded
@@ -718,6 +723,12 @@ class ConfigDockMixin:
                     decky.logger.warning(
                         f"[HyperLED] Failed clearing HDR after show_hdr_option disabled: {e}"
                     )
+
+        if "auto_hdr" in changed_fields:
+            try:
+                await self._sync_hdr_from_bridge_signal(self._bridge_hdr_detected)
+            except Exception as e:
+                decky.logger.warning(f"[HyperLED] Failed syncing HDR after auto_hdr toggle: {e}")
 
         if "disable_when_undocked" in changed_fields:
             docked = self._is_docked()

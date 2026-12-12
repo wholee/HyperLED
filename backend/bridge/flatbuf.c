@@ -626,5 +626,15 @@ void on_keepalive_timer(void *data, uint64_t expirations) {
         }
     }
 
+    if ((ctx->active_source == CAPTURE_GAMESCOPE || ctx->active_source == CAPTURE_PORTAL) &&
+        ctx->has_format && !ctx->pw_has_explicit_transfer) {
+        enum hdr_transfer probed = kms_probe_any_hdr_transfer();
+        if (probed != ctx->detected_hdr) {
+            ctx->detected_hdr = probed;
+            log_msg("HDR", "DRM HDR metadata fallback changed -> %s",
+                    probed == HDR_TRANSFER_PQ ? "PQ" : (probed == HDR_TRANSFER_HLG ? "HLG" : "SDR"));
+        }
+    }
+
     process_keepalive_tick(ctx, now_monotonic_ns());
 }

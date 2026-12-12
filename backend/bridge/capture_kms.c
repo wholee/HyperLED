@@ -257,6 +257,100 @@ static int kms_query_panel_rotation_ccw(int fd, uint32_t connector_id) {
 }
 
 /*
+ * Read a DRM connector's HDR_OUTPUT_METADATA blob property (Linux UAPI
+ * struct hdr_output_metadata -> hdmi_metadata_type1.eotf at byte offset 4).
+ * CTA-861-G EOTF values: 2 = SMPTE ST 2084 (PQ), 3 = ARIB STD-B67 (HLG).
+ */
+static enum hdr_transfer kms_query_connector_hdr_eotf(int fd, uint32_t connector_id,
+                                                      uint32_t *cached_prop_id) {
+    if (fd < 0 || connector_id == 0)
+        return HDR_TRANSFER_SDR;
+
+    drmModeObjectPropertiesPtr props =
+        drmModeObjectGetProperties(fd, connector_id, DRM_MODE_OBJECT_CONNECTOR);
+    if (!props)
+        return HDR_TRANSFER_SDR;
+
+    uint32_t hdr_prop_id = cached_prop_id ? *cached_prop_id : 0;
+    uint64_t blob_id = 0;
+
+    for (uint32_t i = 0; i < props->count_props; i++) {
+        if (hdr_prop_id != 0) {
+            if (props->props[i] == hdr_prop_id) {
+                blob_id = props->prop_values[i];
+                break;
+            }
+        } else {
+            drmModePropertyPtr prop = drmModeGetProperty(fd, props->props[i]);
+            if (!prop)
+                continue;
+            if (strcmp(prop->name, "HDR_OUTPUT_METADATA") == 0) {
+                hdr_prop_id = prop->prop_id;
+                if (cached_prop_id)
+                    *cached_prop_id = hdr_prop_id;
+                blob_id = props->prop_values[i];
+                drmModeFreeProperty(prop);
+                break;
+            }
+            drmModeFreeProperty(prop);
+        }
+    }
+    drmModeFreeObjectProperties(props);
+
+    if (blob_id == 0)
+        return HDR_TRANSFER_SDR;
+
+    drmModePropertyBlobPtr blob = drmModeGetPropertyBlob(fd, (uint32_t)blob_id);
+    if (!blob)
+        return HDR_TRANSFER_SDR;
+
+    enum hdr_transfer eotf_out = HDR_TRANSFER_SDR;
+    if (blob->data && blob->length >= 5) {
+        uint32_t meta_type = 0;
+        memcpy(&meta_type, blob->data, sizeof(meta_type));
+        const uint8_t *bytes = (const uint8_t *)blob->data;
+        if (meta_type == 0) {
+            if (bytes[4] == 2)
+                eotf_out = HDR_TRANSFER_PQ;
+            else if (bytes[4] == 3)
+                eotf_out = HDR_TRANSFER_HLG;
+        }
+    }
+    drmModeFreePropertyBlob(blob);
+    return eotf_out;
+}
+
+/*
+ * Lightweight unprivileged probe across connected DRM connectors to detect
+ * whether any active output has HDR10 (PQ) or HLG signaling enabled. Used as a
+ * fallback when a PipeWire producer (such as Gamescope) omits transferFunction.
+ */
+enum hdr_transfer kms_probe_any_hdr_transfer(void) {
+    enum hdr_transfer detected = HDR_TRANSFER_SDR;
+    for (int idx = 0; idx < 8 && detected == HDR_TRANSFER_SDR; idx++) {
+        char path[64];
+        snprintf(path, sizeof(path), "/dev/dri/card%d", idx);
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        drmModeResPtr res = drmModeGetResources(fd);
+        if (res) {
+            for (int c = 0; c < res->count_connectors && detected == HDR_TRANSFER_SDR; c++) {
+                drmModeConnectorPtr conn = drmModeGetConnectorCurrent(fd, res->connectors[c]);
+                if (!conn)
+                    continue;
+                if (conn->connection == DRM_MODE_CONNECTED && conn->encoder_id != 0)
+                    detected = kms_query_connector_hdr_eotf(fd, conn->connector_id, NULL);
+                drmModeFreeConnector(conn);
+            }
+            drmModeFreeResources(res);
+        }
+        close(fd);
+    }
+    return detected;
+}
+
+/*
  * Locate the universal primary plane currently driving `k->crtc_id` and cache
  * its plane_id and atomic property IDs (FB_ID, CRTC_ID, SRC_X/Y/W/H, rotation)
  * so per-frame grabs only perform a single drmModeObjectGetProperties() call.
@@ -670,7 +764,10 @@ void kms_close(struct kms_ctx *k) {
     k->prop_src_w = 0;
     k->prop_src_h = 0;
     k->prop_rotation = 0;
+    k->prop_hdr_metadata = 0;
     k->panel_rotation_ccw = 0;
+    k->hdr_eotf = HDR_TRANSFER_SDR;
+    k->last_hdr_check_ns = 0;
     k->last_w = 0;
     k->last_h = 0;
     k->last_fourcc = 0;
@@ -734,11 +831,15 @@ int kms_open(struct kms_ctx *k, const char *policy) {
     k->crtc_id = outputs[picked].crtc_id;
     k->connector_id = outputs[picked].connector_id;
     k->panel_rotation_ccw = kms_query_panel_rotation_ccw(fd, k->connector_id);
+    k->hdr_eotf = kms_query_connector_hdr_eotf(fd, k->connector_id, &k->prop_hdr_metadata);
+    k->last_hdr_check_ns = now_monotonic_ns();
     kms_cache_primary_plane_props(k);
     snprintf(k->card_path, sizeof(k->card_path), "%s", outputs[picked].card_path);
     snprintf(k->connector_name, sizeof(k->connector_name), "%s", outputs[picked].connector_name);
-    log_msg("KMS", "Opened DRM/KMS desktop capture on %s (crtc_id=%u, monitor=%s, panel_rot=%d, policy=%s)",
-            k->card_path, k->crtc_id, k->connector_name, k->panel_rotation_ccw, policy);
+    log_msg("KMS", "Opened DRM/KMS desktop capture on %s (crtc_id=%u, monitor=%s, panel_rot=%d, hdr=%s, policy=%s)",
+            k->card_path, k->crtc_id, k->connector_name, k->panel_rotation_ccw,
+            k->hdr_eotf == HDR_TRANSFER_PQ ? "PQ" : (k->hdr_eotf == HDR_TRANSFER_HLG ? "HLG" : "SDR"),
+            policy);
     return 0;
 }
 
@@ -780,6 +881,20 @@ static int kms_grab_frame_egl(struct bridge_ctx *ctx, uint64_t now) {
     struct kms_ctx *k = &ctx->kms;
     if (k->fd < 0 || !ctx->egl.ready)
         return -1;
+
+    if (k->connector_id != 0 &&
+        (k->last_hdr_check_ns == 0 || (now - k->last_hdr_check_ns) >= 1000000000ULL)) {
+        k->last_hdr_check_ns = now;
+        enum hdr_transfer eotf =
+            kms_query_connector_hdr_eotf(k->fd, k->connector_id, &k->prop_hdr_metadata);
+        if (eotf != k->hdr_eotf) {
+            k->hdr_eotf = eotf;
+            log_msg("KMS", "Connector %s HDR state changed -> %s",
+                    k->connector_name[0] ? k->connector_name : "output",
+                    eotf == HDR_TRANSFER_PQ ? "PQ" : (eotf == HDR_TRANSFER_HLG ? "HLG" : "SDR"));
+        }
+    }
+    ctx->detected_hdr = k->hdr_eotf;
 
     struct kms_scanout_geometry geom;
     if (kms_query_scanout_geometry(k, &geom) < 0 || geom.fb_id == 0) {

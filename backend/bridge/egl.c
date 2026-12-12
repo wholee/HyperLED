@@ -22,6 +22,28 @@ const char *spa_video_fmt_str(enum spa_video_format fmt) {
         return "RGBx";
     case SPA_VIDEO_FORMAT_RGBA:
         return "RGBA";
+#if HYPERLED_PW_HAS_10BIT
+    case SPA_VIDEO_FORMAT_xRGB_210LE:
+        return "xRGB_210LE";
+    case SPA_VIDEO_FORMAT_ARGB_210LE:
+        return "ARGB_210LE";
+    case SPA_VIDEO_FORMAT_xBGR_210LE:
+        return "xBGR_210LE";
+    case SPA_VIDEO_FORMAT_ABGR_210LE:
+        return "ABGR_210LE";
+    case SPA_VIDEO_FORMAT_RGBx_102LE:
+        return "RGBx_102LE";
+    case SPA_VIDEO_FORMAT_RGBA_102LE:
+        return "RGBA_102LE";
+    case SPA_VIDEO_FORMAT_BGRx_102LE:
+        return "BGRx_102LE";
+    case SPA_VIDEO_FORMAT_BGRA_102LE:
+        return "BGRA_102LE";
+#endif
+#if HYPERLED_PW_HAS_F16
+    case SPA_VIDEO_FORMAT_RGBA_F16:
+        return "RGBA_F16";
+#endif
     default:
         return "Unsupported";
     }
@@ -296,11 +318,48 @@ int init_egl_for_drm_node(struct egl_ctx *e, int32_t out_w, int32_t out_h,
         "}\n";
     const char *fs_src =
         "#extension GL_OES_EGL_image_external : require\n"
+        "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+        "precision highp float;\n"
+        "#else\n"
         "precision mediump float;\n"
+        "#endif\n"
         "varying vec2 v_uv;\n"
         "uniform samplerExternalOES u_tex;\n"
+        "uniform int u_tonemap;\n"
+        "vec3 bt2020_to_bt709(vec3 c) {\n"
+        "  mat3 m = mat3(\n"
+        "     1.6605, -0.1246, -0.0182,\n"
+        "    -0.5876,  1.1329, -0.1006,\n"
+        "    -0.0728, -0.0083,  1.1187\n"
+        "  );\n"
+        "  return max(m * c, vec3(0.0));\n"
+        "}\n"
+        "vec3 tonemap_hdr_linear(vec3 lin2020) {\n"
+        "  vec3 rgb = bt2020_to_bt709(lin2020);\n"
+        "  float peak = max(max(rgb.r, rgb.g), max(rgb.b, 1e-4));\n"
+        "  float mapped = (peak * (1.0 + peak * 0.0625)) / (1.0 + peak);\n"
+        "  rgb = clamp(rgb * (mapped / peak), 0.0, 1.0);\n"
+        "  return pow(rgb, vec3(1.0 / 2.2));\n"
+        "}\n"
         "void main() {\n"
-        "  gl_FragColor = texture2D(u_tex, v_uv);\n"
+        "  vec4 s = texture2D(u_tex, v_uv);\n"
+        "  if (u_tonemap == 1) {\n"
+        "    vec3 p = pow(max(s.rgb, vec3(0.0)), vec3(1.0 / 78.84375));\n"
+        "    vec3 num = max(p - 0.8359375, vec3(0.0));\n"
+        "    vec3 den = max(18.8515625 - 18.6875 * p, vec3(1e-5));\n"
+        "    vec3 lin = pow(num / den, vec3(1.0 / 0.1593017578125)) * (10000.0 / 203.0);\n"
+        "    gl_FragColor = vec4(tonemap_hdr_linear(lin), 1.0);\n"
+        "  } else if (u_tonemap == 2) {\n"
+        "    vec3 e = max(s.rgb, vec3(0.0));\n"
+        "    vec3 lo = (e * e) / 3.0;\n"
+        "    vec3 hi = (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0;\n"
+        "    vec3 scene = mix(lo, hi, step(vec3(0.5), e));\n"
+        "    float y = max(dot(scene, vec3(0.2627, 0.6780, 0.0593)), 1e-5);\n"
+        "    vec3 lin = scene * pow(y, 0.2) * (1000.0 / 203.0);\n"
+        "    gl_FragColor = vec4(tonemap_hdr_linear(lin), 1.0);\n"
+        "  } else {\n"
+        "    gl_FragColor = s;\n"
+        "  }\n"
         "}\n";
 
     GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src);
@@ -328,6 +387,13 @@ int init_egl_for_drm_node(struct egl_ctx *e, int32_t out_w, int32_t out_h,
         log_msg("EGL", "Shader program link failed");
         return -1;
     }
+    e->u_tex_loc = glGetUniformLocation(e->prog, "u_tex");
+    e->u_tonemap_loc = glGetUniformLocation(e->prog, "u_tonemap");
+    glUseProgram(e->prog);
+    if (e->u_tex_loc >= 0)
+        glUniform1i(e->u_tex_loc, 0);
+    if (e->u_tonemap_loc >= 0)
+        glUniform1i(e->u_tonemap_loc, 0);
 
     glGenTextures(1, &e->ext_tex);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, e->ext_tex);
@@ -376,9 +442,55 @@ uint32_t spa_format_to_drm_fourcc(enum spa_video_format fmt) {
         return DRM_FORMAT_XBGR8888;
     case SPA_VIDEO_FORMAT_RGBA:
         return DRM_FORMAT_ABGR8888;
+#if HYPERLED_PW_HAS_10BIT
+#ifdef DRM_FORMAT_XRGB2101010
+    case SPA_VIDEO_FORMAT_xRGB_210LE:
+        return DRM_FORMAT_XRGB2101010;
+#endif
+#ifdef DRM_FORMAT_ARGB2101010
+    case SPA_VIDEO_FORMAT_ARGB_210LE:
+        return DRM_FORMAT_ARGB2101010;
+#endif
+#ifdef DRM_FORMAT_XBGR2101010
+    case SPA_VIDEO_FORMAT_xBGR_210LE:
+        return DRM_FORMAT_XBGR2101010;
+#endif
+#ifdef DRM_FORMAT_ABGR2101010
+    case SPA_VIDEO_FORMAT_ABGR_210LE:
+        return DRM_FORMAT_ABGR2101010;
+#endif
+#ifdef DRM_FORMAT_RGBX1010102
+    case SPA_VIDEO_FORMAT_RGBx_102LE:
+        return DRM_FORMAT_RGBX1010102;
+#endif
+#ifdef DRM_FORMAT_RGBA1010102
+    case SPA_VIDEO_FORMAT_RGBA_102LE:
+        return DRM_FORMAT_RGBA1010102;
+#endif
+#ifdef DRM_FORMAT_BGRX1010102
+    case SPA_VIDEO_FORMAT_BGRx_102LE:
+        return DRM_FORMAT_BGRX1010102;
+#endif
+#ifdef DRM_FORMAT_BGRA1010102
+    case SPA_VIDEO_FORMAT_BGRA_102LE:
+        return DRM_FORMAT_BGRA1010102;
+#endif
+#endif /* HYPERLED_PW_HAS_10BIT */
+#if HYPERLED_PW_HAS_F16 && defined(DRM_FORMAT_ABGR16161616F)
+    case SPA_VIDEO_FORMAT_RGBA_F16:
+        return DRM_FORMAT_ABGR16161616F;
+#endif
     default:
         return DRM_FORMAT_INVALID;
     }
+}
+
+uint32_t spa_format_bytes_per_pixel(enum spa_video_format fmt) {
+#if HYPERLED_PW_HAS_F16
+    if (fmt == SPA_VIDEO_FORMAT_RGBA_F16)
+        return 8U;
+#endif
+    return spa_format_to_drm_fourcc(fmt) != DRM_FORMAT_INVALID ? 4U : 0U;
 }
 
 /*
@@ -500,6 +612,8 @@ int egl_import_draw_and_readback(struct bridge_ctx *ctx, const EGLint *attrs,
     glBindFramebuffer(GL_FRAMEBUFFER, ctx->egl.fbo);
     glViewport(0, 0, ctx->out_w, ctx->out_h);
     glUseProgram(ctx->egl.prog);
+    if (ctx->egl.u_tonemap_loc >= 0)
+        glUniform1i(ctx->egl.u_tonemap_loc, bridge_effective_shader_tonemap(ctx));
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, ctx->egl.ext_tex);
@@ -612,9 +726,12 @@ int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now
             break;
         if (n + 11 >= (int)(sizeof(attrs) / sizeof(attrs[0])))
             break;
+        int32_t bpp = (int32_t)spa_format_bytes_per_pixel(ctx->format.format);
+        if (bpp <= 0)
+            bpp = 4;
         int32_t stride = d->chunk->stride > 0
                              ? d->chunk->stride
-                             : (int32_t)(ctx->format.size.width * 4);
+                             : (int32_t)(ctx->format.size.width * (uint32_t)bpp);
         attrs[n++] = fd_attrs[i];
         attrs[n++] = (EGLint)d->fd;
         attrs[n++] = off_attrs[i];
@@ -696,5 +813,74 @@ void downscale_cpu_to_rgb24(const uint8_t *src, uint32_t src_w, uint32_t src_h,
             }
         }
     }
+}
+
+/*
+ * Downscale a 32bpp 8-bit or 10-bit PipeWire CPU buffer (MemFd/MemPtr) to RGB24.
+ * Supports BGRx/BGRA, RGBx/RGBA, 2-10-10-10 LE (xRGB_210LE/ARGB_210LE/xBGR_210LE/
+ * ABGR_210LE), and 10-10-10-2 LE (RGBx_102LE/RGBA_102LE/BGRx_102LE/BGRA_102LE).
+ */
+int process_cpu_video_buffer(struct bridge_ctx *ctx, const uint8_t *src,
+                             uint32_t src_w, uint32_t src_h, int32_t stride) {
+    uint8_t *dst = ctx->packet + 88;
+    int32_t out_w = ctx->out_w;
+    int32_t out_h = ctx->out_h;
+    enum spa_video_format fmt = ctx->format.format;
+
+    if (fmt == SPA_VIDEO_FORMAT_BGRx || fmt == SPA_VIDEO_FORMAT_BGRA) {
+        downscale_cpu_to_rgb24(src, src_w, src_h, stride, 1, dst, out_w, out_h);
+        return 0;
+    }
+    if (fmt == SPA_VIDEO_FORMAT_RGBx || fmt == SPA_VIDEO_FORMAT_RGBA) {
+        downscale_cpu_to_rgb24(src, src_w, src_h, stride, 0, dst, out_w, out_h);
+        return 0;
+    }
+
+    int mode_10 = 0; /* 1=xRGB_210, 2=xBGR_210, 3=RGBx_102, 4=BGRx_102 */
+#if HYPERLED_PW_HAS_10BIT
+    if (fmt == SPA_VIDEO_FORMAT_xRGB_210LE || fmt == SPA_VIDEO_FORMAT_ARGB_210LE)
+        mode_10 = 1;
+    else if (fmt == SPA_VIDEO_FORMAT_xBGR_210LE || fmt == SPA_VIDEO_FORMAT_ABGR_210LE)
+        mode_10 = 2;
+    else if (fmt == SPA_VIDEO_FORMAT_RGBx_102LE || fmt == SPA_VIDEO_FORMAT_RGBA_102LE)
+        mode_10 = 3;
+    else if (fmt == SPA_VIDEO_FORMAT_BGRx_102LE || fmt == SPA_VIDEO_FORMAT_BGRA_102LE)
+        mode_10 = 4;
+#endif
+
+    if (mode_10 == 0)
+        return -1;
+
+    for (int32_t y = 0; y < out_h; y++) {
+        uint32_t sy = ((uint32_t)y * src_h) / (uint32_t)out_h;
+        const uint8_t *row = src + (size_t)sy * (size_t)stride;
+        for (int32_t x = 0; x < out_w; x++) {
+            uint32_t sx = ((uint32_t)x * src_w) / (uint32_t)out_w;
+            uint32_t w32 = 0;
+            memcpy(&w32, row + (size_t)sx * 4, sizeof(w32));
+            if (mode_10 == 1) {
+                /* [31:30]=X/A, [29:20]=R, [19:10]=G, [9:0]=B */
+                *dst++ = (uint8_t)((w32 >> 22) & 0xffU);
+                *dst++ = (uint8_t)((w32 >> 12) & 0xffU);
+                *dst++ = (uint8_t)((w32 >> 2) & 0xffU);
+            } else if (mode_10 == 2) {
+                /* [31:30]=X/A, [29:20]=B, [19:10]=G, [9:0]=R */
+                *dst++ = (uint8_t)((w32 >> 2) & 0xffU);
+                *dst++ = (uint8_t)((w32 >> 12) & 0xffU);
+                *dst++ = (uint8_t)((w32 >> 22) & 0xffU);
+            } else if (mode_10 == 3) {
+                /* [31:22]=R, [21:12]=G, [11:2]=B, [1:0]=X/A */
+                *dst++ = (uint8_t)((w32 >> 24) & 0xffU);
+                *dst++ = (uint8_t)((w32 >> 14) & 0xffU);
+                *dst++ = (uint8_t)((w32 >> 4) & 0xffU);
+            } else {
+                /* [31:22]=B, [21:12]=G, [11:2]=R, [1:0]=X/A */
+                *dst++ = (uint8_t)((w32 >> 4) & 0xffU);
+                *dst++ = (uint8_t)((w32 >> 14) & 0xffU);
+                *dst++ = (uint8_t)((w32 >> 24) & 0xffU);
+            }
+        }
+    }
+    return 0;
 }
 

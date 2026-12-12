@@ -240,11 +240,26 @@ static int parse_video_base(const struct spa_pod *param, struct spa_video_info_r
     const struct spa_pod_prop *p_size = spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_size);
     const struct spa_pod_prop *p_fps = spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_framerate);
     const struct spa_pod_prop *p_mod = spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_modifier);
+    const struct spa_pod_prop *p_tf = spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_transferFunction);
+    const struct spa_pod_prop *p_cp = spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_colorPrimaries);
 
-    if (p_fmt)
-        (void)extract_pod_id(&p_fmt->value, &parsed.format);
+    if (p_fmt) {
+        uint32_t id_val = 0;
+        if (extract_pod_id(&p_fmt->value, &id_val) == 0)
+            parsed.format = (enum spa_video_format)id_val;
+    }
     if (p_size)
         (void)extract_pod_rect(&p_size->value, &parsed.size);
+    if (p_tf) {
+        uint32_t id_val = 0;
+        if (extract_pod_id(&p_tf->value, &id_val) == 0)
+            parsed.transfer_function = (enum spa_video_transfer_function)id_val;
+    }
+    if (p_cp) {
+        uint32_t id_val = 0;
+        if (extract_pod_id(&p_cp->value, &id_val) == 0)
+            parsed.color_primaries = (enum spa_video_color_primaries)id_val;
+    }
     if (!p_fps || extract_pod_frac(&p_fps->value, &parsed.framerate) < 0 || parsed.framerate.denom == 0) {
         parsed.framerate.num = 0;
         parsed.framerate.denom = 1;
@@ -318,27 +333,69 @@ static int gather_egl_modifiers(const struct egl_ctx *e, uint32_t fourcc,
     return (int)count;
 }
 
+static int append_egl_modifiers_for_fourcc(const struct egl_ctx *e, uint32_t fourcc,
+                                           int64_t *out_mods, size_t count, size_t max_mods) {
+    if (!e || !e->ready || count >= max_mods)
+        return (int)count;
+    int64_t tmp[64];
+    int n = gather_egl_modifiers(e, fourcc, tmp, 64);
+    for (int i = 0; i < n && count < max_mods; i++) {
+        int dup = 0;
+        for (size_t j = 0; j < count; j++) {
+            if (out_mods[j] == tmp[i]) {
+                dup = 1;
+                break;
+            }
+        }
+        if (!dup)
+            out_mods[count++] = tmp[i];
+    }
+    return (int)count;
+}
+
 /*
- * Build an SPA_PARAM_EnumFormat pod advertising supported 32bpp raw video
- * formats, resolution/framerate ranges, optional DRM modifiers (for DMA-BUF
- * negotiation), and Gamescope's custom focus_appid property when > 0.
+ * Build an SPA_PARAM_EnumFormat pod advertising supported 8-bit, 10-bit, and
+ * (for DMA-BUF) FP16 raw video formats, resolution/framerate ranges, optional
+ * DRM modifiers, and Gamescope's custom focus_appid property when > 0.
  */
 static const struct spa_pod *build_format_pod(struct spa_pod_builder *b, int fps,
                                               int with_modifier, uint64_t focus_appid,
                                               const struct egl_ctx *egl) {
     uint32_t target_fps = fps > 0 ? (uint32_t)fps : 60U;
     struct spa_pod_frame f;
+    struct spa_pod_frame fmt_cf;
     spa_pod_builder_push_object(b, &f, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
     spa_pod_builder_add(
         b,
         SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
         SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5,
-            SPA_VIDEO_FORMAT_BGRx,
-            SPA_VIDEO_FORMAT_BGRx,
-            SPA_VIDEO_FORMAT_BGRA,
-            SPA_VIDEO_FORMAT_RGBx,
-            SPA_VIDEO_FORMAT_RGBA),
+        0);
+
+    spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_format, 0);
+    spa_pod_builder_push_choice(b, &fmt_cf, SPA_CHOICE_Enum, 0);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_BGRx); /* preferred default */
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_BGRx);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_BGRA);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_RGBx);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_RGBA);
+#if HYPERLED_PW_HAS_10BIT
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_xBGR_210LE);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_ABGR_210LE);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_xRGB_210LE);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_ARGB_210LE);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_BGRx_102LE);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_BGRA_102LE);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_RGBx_102LE);
+    spa_pod_builder_id(b, SPA_VIDEO_FORMAT_RGBA_102LE);
+#endif
+#if HYPERLED_PW_HAS_F16 && defined(DRM_FORMAT_ABGR16161616F)
+    if (with_modifier)
+        spa_pod_builder_id(b, SPA_VIDEO_FORMAT_RGBA_F16);
+#endif
+    spa_pod_builder_pop(b, &fmt_cf);
+
+    spa_pod_builder_add(
+        b,
         SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(
             &SPA_RECTANGLE(1280, 800),
             &SPA_RECTANGLE(1, 1),
@@ -352,6 +409,12 @@ static const struct spa_pod *build_format_pod(struct spa_pod_builder *b, int fps
     if (with_modifier) {
         int64_t mods[64];
         int n_mods = gather_egl_modifiers(egl, DRM_FORMAT_XRGB8888, mods, 64);
+#ifdef DRM_FORMAT_XBGR2101010
+        n_mods = append_egl_modifiers_for_fourcc(egl, DRM_FORMAT_XBGR2101010, mods, (size_t)n_mods, 64);
+#endif
+#ifdef DRM_FORMAT_XRGB2101010
+        n_mods = append_egl_modifiers_for_fourcc(egl, DRM_FORMAT_XRGB2101010, mods, (size_t)n_mods, 64);
+#endif
         if (n_mods > 0) {
             struct spa_pod_frame cf;
             spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY);
@@ -400,6 +463,14 @@ static const struct spa_pod *build_fixated_format_pod(struct spa_pod_builder *b,
         0);
     spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY);
     spa_pod_builder_long(b, modifier);
+    if (fmt->transfer_function != 0) {
+        spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_transferFunction, 0);
+        spa_pod_builder_id(b, (uint32_t)fmt->transfer_function);
+    }
+    if (fmt->color_primaries != 0) {
+        spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_colorPrimaries, 0);
+        spa_pod_builder_id(b, (uint32_t)fmt->color_primaries);
+    }
 
     if (focus_appid > 0) {
         spa_pod_builder_prop(
@@ -433,6 +504,8 @@ static void on_param_changed(void *data, uint32_t id, const struct spa_pod *para
     if (!param) {
         ctx->has_format = 0;
         ctx->fixating_mod = 0;
+        ctx->pw_has_explicit_transfer = 0;
+        ctx->detected_hdr = HDR_TRANSFER_SDR;
         memset(&ctx->format, 0, sizeof(ctx->format));
         update_effective_min_interval(ctx, 0);
         return;
@@ -577,12 +650,36 @@ static void on_param_changed(void *data, uint32_t id, const struct spa_pod *para
     ctx->has_format = 1;
     ctx->logged_first_buf = 0;
 
+    enum hdr_transfer new_hdr = HDR_TRANSFER_SDR;
+    ctx->pw_has_explicit_transfer = 0;
+    if (ctx->format.transfer_function == SPA_VIDEO_TRANSFER_SMPTE2084) {
+        new_hdr = HDR_TRANSFER_PQ;
+        ctx->pw_has_explicit_transfer = 1;
+    } else if (ctx->format.transfer_function == SPA_VIDEO_TRANSFER_ARIB_STD_B67) {
+        new_hdr = HDR_TRANSFER_HLG;
+        ctx->pw_has_explicit_transfer = 1;
+    }
+    if (!ctx->pw_has_explicit_transfer) {
+        if (ctx->format.transfer_function != 0) {
+            ctx->pw_has_explicit_transfer = 1;
+            new_hdr = HDR_TRANSFER_SDR;
+        } else {
+            /* Producer omitted colorTransfer; probe DRM HDR_OUTPUT_METADATA fallback. */
+            new_hdr = kms_probe_any_hdr_transfer();
+        }
+    }
+    ctx->detected_hdr = new_hdr;
+
     update_effective_min_interval(ctx, 1);
 
-    log_msg("PW", "Format negotiated: %s (%u) %ux%u @ %u/%u fps, modifier=0x%" PRIx64 " (flags=0x%x), focus_appid=%" PRIu64 " (%s), buf_mask=0x%x",
+    const char *hdr_label = (new_hdr == HDR_TRANSFER_PQ)  ? "PQ" :
+                            (new_hdr == HDR_TRANSFER_HLG) ? "HLG" : "SDR";
+    log_msg("PW", "Format negotiated: %s (%u) %ux%u @ %u/%u fps, hdr=%s (tf=%u, cp=%u, mode=%s), modifier=0x%" PRIx64 " (flags=0x%x), focus_appid=%" PRIu64 " (%s), buf_mask=0x%x",
             spa_video_fmt_str(ctx->format.format), ctx->format.format,
             ctx->format.size.width, ctx->format.size.height,
             ctx->format.framerate.num, ctx->format.framerate.denom,
+            hdr_label, ctx->format.transfer_function, ctx->format.color_primaries,
+            hdr_mode_str(ctx->hdr_mode),
             (uint64_t)ctx->format.modifier, ctx->format.flags,
             negotiated_appid, negotiated_appid == 0 ? "composite" : "game-only",
             data_types);
@@ -680,17 +777,18 @@ static void on_process(void *data) {
             ok = 1;
     } else if (d->data && d->chunk && d->chunk->size > 0) {
         uint32_t fourcc = spa_format_to_drm_fourcc(ctx->format.format);
+        uint32_t bpp = spa_format_bytes_per_pixel(ctx->format.format);
         uint32_t src_w = ctx->format.size.width;
         uint32_t src_h = ctx->format.size.height;
         int32_t stride = d->chunk->stride > 0
                              ? d->chunk->stride
-                             : (d->chunk->stride == 0 ? (int32_t)(src_w * 4) : -1);
-        uint64_t min_row_bytes = (uint64_t)src_w * 4ULL;
+                             : (d->chunk->stride == 0 && bpp > 0 ? (int32_t)(src_w * bpp) : -1);
+        uint64_t min_row_bytes = (uint64_t)src_w * (uint64_t)(bpp > 0 ? bpp : 4U);
         uint64_t needed_bytes = (uint64_t)d->chunk->offset +
-                                (uint64_t)(src_h - 1) * (uint64_t)stride +
+                                (uint64_t)(src_h - 1) * (uint64_t)(stride > 0 ? stride : 0) +
                                 min_row_bytes;
 
-        if (fourcc == DRM_FORMAT_INVALID) {
+        if (fourcc == DRM_FORMAT_INVALID || bpp != 4U) {
             if (should_log_err(ctx, now)) {
                 log_msg("FRAME", "Unsupported CPU buffer format %u (%s)",
                         ctx->format.format, spa_video_fmt_str(ctx->format.format));
@@ -705,11 +803,11 @@ static void on_process(void *data) {
             }
         } else {
             const uint8_t *src = (const uint8_t *)d->data + d->chunk->offset;
-            int is_bgr = (ctx->format.format == SPA_VIDEO_FORMAT_BGRx ||
-                          ctx->format.format == SPA_VIDEO_FORMAT_BGRA);
-            downscale_cpu_to_rgb24(src, src_w, src_h, stride, is_bgr,
-                                   ctx->packet + 88, ctx->out_w, ctx->out_h);
-            ok = 1;
+            if (process_cpu_video_buffer(ctx, src, src_w, src_h, stride) == 0)
+                ok = 1;
+            else if (should_log_err(ctx, now))
+                log_msg("FRAME", "Unsupported CPU pixel unpack for format %u (%s)",
+                        ctx->format.format, spa_video_fmt_str(ctx->format.format));
         }
     } else {
         if (should_log_err(ctx, now)) {

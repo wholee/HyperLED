@@ -81,6 +81,66 @@ const char *capture_source_str(enum capture_source src) {
     }
 }
 
+const char *hdr_mode_str(enum hdr_mode mode) {
+    switch (mode) {
+    case HDR_MODE_PASSTHROUGH:
+        return "passthrough";
+    case HDR_MODE_ON:
+        return "on";
+    case HDR_MODE_OFF:
+        return "off";
+    case HDR_MODE_AUTO:
+    default:
+        return "auto";
+    }
+}
+
+int parse_hdr_mode(const char *str, enum hdr_mode *out) {
+    if (!str || !*str || !out)
+        return -1;
+    if (strcasecmp(str, "passthrough") == 0 || strcasecmp(str, "pass") == 0) {
+        *out = HDR_MODE_PASSTHROUGH;
+        return 0;
+    }
+    if (strcasecmp(str, "auto") == 0) {
+        *out = HDR_MODE_AUTO;
+        return 0;
+    }
+    if (strcasecmp(str, "on") == 0 || strcasecmp(str, "tonemap") == 0 || strcmp(str, "1") == 0) {
+        *out = HDR_MODE_ON;
+        return 0;
+    }
+    if (strcasecmp(str, "off") == 0 || strcmp(str, "0") == 0) {
+        *out = HDR_MODE_OFF;
+        return 0;
+    }
+    return -1;
+}
+
+int bridge_effective_hdr_active(const struct bridge_ctx *ctx) {
+    if (!ctx || ctx->active_source == CAPTURE_NONE)
+        return 0;
+    if (ctx->hdr_mode == HDR_MODE_ON)
+        return 1;
+    if (ctx->hdr_mode == HDR_MODE_OFF)
+        return 0;
+    return ctx->detected_hdr != HDR_TRANSFER_SDR ? 1 : 0;
+}
+
+int bridge_effective_shader_tonemap(const struct bridge_ctx *ctx) {
+    if (!ctx)
+        return 0;
+    if (ctx->hdr_mode == HDR_MODE_ON)
+        return ctx->detected_hdr == HDR_TRANSFER_HLG ? 2 : 1;
+    if (ctx->hdr_mode == HDR_MODE_AUTO) {
+        if (ctx->detected_hdr == HDR_TRANSFER_PQ)
+            return 1;
+        if (ctx->detected_hdr == HDR_TRANSFER_HLG)
+            return 2;
+    }
+    return 0;
+}
+
 
 /*
  * Test whether a Unix stream socket path has an active listener (as opposed to
@@ -208,7 +268,7 @@ static int parse_u64_range(const char *str, uint64_t min_val, uint64_t max_val, 
 
 static void print_usage(const char *prog) {
     fprintf(stderr,
-            "Usage: %s [-u unix_sock] [-i host] [-p port] [-t ms] [-T ms] [-w width] [-h height] [-f fps] [-a appid] [-D] [-N] [-m policy] [-s ctl_sock] [-P|-R|-S|-q] [-v]\n"
+            "Usage: %s [-u unix_sock] [-i host] [-p port] [-t ms] [-T ms] [-w width] [-h height] [-f fps] [-a appid] [-D] [-N] [-m policy] [-H mode] [-s ctl_sock] [-P|-R|-S|-q] [-v]\n"
             "  -u  FlatBuffers server UNIX socket (takes precedence over -i, env: FLATBUF_UNIX_SOCK)\n"
             "  -i  FlatBuffers server host        (default: %s, env: FLATBUF_HOST)\n"
             "  -p  FlatBuffers TCP port             (default: %d, env: FLATBUF_PORT)\n"
@@ -221,6 +281,7 @@ static void print_usage(const char *prog) {
             "  -D  Disable Desktop Mode capture   (env: FLATBUF_DESKTOP_CAPTURE=0)\n"
             "  -N  Never request Wayland ScreenCast portal sharing (env: FLATBUF_PORTAL_CAPTURE=0)\n"
             "  -m  KMS monitor policy: auto|external|internal|<connector> (default: auto, env: FLATBUF_MONITOR)\n"
+            "  -H  HDR handling mode: auto|passthrough|on|off (default: auto, env: FLATBUF_HDR_MODE)\n"
             "  -s  Control UNIX socket path, or '-' to disable (env: FLATBUF_CTL_SOCK)\n"
             "  -P  Pause active instance (keeps PipeWire stream attached)\n"
             "  -R  Resume paused instance (applies -u/-i/-p/-t/-T/-w/-h/-f/-a/-D/-N if passed)\n"
@@ -256,6 +317,12 @@ int main(int argc, char *argv[]) {
     const char *monitor_policy = getenv("FLATBUF_MONITOR");
     if (!monitor_policy || !*monitor_policy || strcasecmp(monitor_policy, "next") == 0)
         monitor_policy = "auto";
+    enum hdr_mode hdr_mode = HDR_MODE_AUTO;
+    const char *env_hdr_mode = getenv("FLATBUF_HDR_MODE");
+    if (env_hdr_mode && *env_hdr_mode && parse_hdr_mode(env_hdr_mode, &hdr_mode) < 0) {
+        fprintf(stderr, "Invalid FLATBUF_HDR_MODE: %s (expected passthrough|auto|on|off)\n", env_hdr_mode);
+        return 1;
+    }
     int port = DEFAULT_PORT;
     int startup_timeout_ms = DEFAULT_STARTUP_TIMEOUT_MS;
     int runtime_timeout_ms = DEFAULT_RUNTIME_TIMEOUT_MS;
@@ -310,7 +377,7 @@ int main(int argc, char *argv[]) {
         verbose = 1;
 
     int opt;
-    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNm:s:PRSqv")) != -1) {
+    while ((opt = getopt(argc, argv, "u:i:p:t:T:w:h:f:a:DNm:H:s:PRSqv")) != -1) {
         switch (opt) {
         case 'u':
             unix_sock = optarg;
@@ -371,6 +438,12 @@ int main(int argc, char *argv[]) {
         case 'm':
             monitor_policy = optarg;
             break;
+        case 'H':
+            if (parse_hdr_mode(optarg, &hdr_mode) < 0) {
+                fprintf(stderr, "Invalid HDR mode: %s (expected passthrough|auto|on|off)\n", optarg);
+                return 1;
+            }
+            break;
         case 's':
             ctl_override = optarg;
             break;
@@ -421,13 +494,14 @@ int main(int argc, char *argv[]) {
         } else if (mode == CTL_STATUS) {
             rc = send_ctl_command(ctl_path, "STATUS\n", NULL);
         } else if (mode == CTL_RESUME) {
-            char resume_cmd[768];
-            snprintf(resume_cmd, sizeof(resume_cmd), "RESUME %s %d %d %d %d %s %d %d %" PRIu64 " %d %d %s\n",
+            char resume_cmd[800];
+            snprintf(resume_cmd, sizeof(resume_cmd), "RESUME %s %d %d %d %d %s %d %d %" PRIu64 " %d %d %s %s\n",
                      host, port, width, height, fps,
                      unix_sock[0] ? unix_sock : "-",
                      startup_timeout_ms, runtime_timeout_ms, focus_appid,
                      desktop_capture, portal_capture,
-                     (monitor_policy && *monitor_policy) ? monitor_policy : "auto");
+                     (monitor_policy && *monitor_policy) ? monitor_policy : "auto",
+                     hdr_mode_str(hdr_mode));
             rc = send_ctl_command(ctl_path, resume_cmd, "Bridge resumed");
         }
         pw_deinit();
@@ -445,6 +519,7 @@ int main(int argc, char *argv[]) {
         .focus_appid = focus_appid,
         .desktop_capture = desktop_capture,
         .portal_capture = portal_capture,
+        .hdr_mode = hdr_mode,
         .verbose = verbose,
         .min_interval_ns = fps > 0 ? (1000000000ULL / (uint64_t)fps) : 0,
         .packet_size = 88 + out_bytes,
@@ -529,6 +604,8 @@ int main(int argc, char *argv[]) {
         ctx.drain_sync_done = 0;
         ctx.active_source = CAPTURE_NONE;
         ctx.pending_source = CAPTURE_NONE;
+        ctx.detected_hdr = HDR_TRANSFER_SDR;
+        ctx.pw_has_explicit_transfer = 0;
         ctx.next_frame_ns = 0;
         ctx.last_stats_ns = 0;
         ctx.last_err_ns = 0;
@@ -638,6 +715,7 @@ int main(int argc, char *argv[]) {
                 }
 
                 ctx.kms_timer = pw_loop_add_timer(pw_loop, on_kms_frame_timer, &ctx);
+                ctx.detected_hdr = ctx.kms.hdr_eotf;
                 if (ctx.kms_timer) {
                     kms_update_timer_interval(&ctx);
                     pw_main_loop_run(ctx.loop);
