@@ -34,8 +34,11 @@ jobs:
           test -f main.py
           test -f backend/Dockerfile
           test -f backend/entrypoint.sh
-          test -f backend/bridge/bridge.h
-          test -f backend/bridge/main.c
+          test -f artifacts.lock.json
+          test -f backend/artifacts.lock.json
+          test -f backend/fetch_locked_artifacts.py
+          test -f scripts/fetch-binaries.sh
+          cmp -s artifacts.lock.json backend/artifacts.lock.json
 
           plugin_name="$(jq -r '.name' plugin.json)"
           pkg_version="$(jq -r '.version' package.json)"
@@ -230,8 +233,12 @@ jobs:
             > **Why does `HyperLED-root.zip` request root?**
             > Root is used **only** to apply the `cap_sys_admin+ep` capability to `hyperled-bridge` ([`py_modules/hyperled/capabilities.py`](https://github.com/wholee/HyperLED/blob/${{ env.RELEASE_REF }}/py_modules/hyperled/capabilities.py)) so it can read the display framebuffer in Desktop Mode without screen-sharing dialogs. Both HyperHDR and `hyperled-bridge` immediately drop privileges and run as the desktop user.
 
-            ### Upstream HyperHDR Source & Licenses
-            Bundled `bin/HyperHDR-custom.AppImage` is built from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) using [`backend/Dockerfile`](https://github.com/wholee/HyperLED/blob/${{ env.RELEASE_REF }}/backend/Dockerfile) and [`backend/patches/`](https://github.com/wholee/HyperLED/tree/${{ env.RELEASE_REF }}/backend/patches). License texts for HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled SteamOS Holo/Arch shared libraries are included inside each release zip (`bin/` and `usr/share/licenses/` inside the AppImage).
+            ### Upstream HyperHDR & Bridge Source & Licenses
+            Bundled `bin/HyperHDR-custom.AppImage` and `bin/hyperled-bridge` are pinned with SHA-256 verification via [`artifacts.lock.json`](https://github.com/wholee/HyperLED/blob/${{ env.RELEASE_REF }}/artifacts.lock.json):
+            - **Headless HyperHDR (`bin/HyperHDR-custom.AppImage`)** — Built against a portable Debian 12 (`bookworm`, `glibc 2.36`) baseline from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr).
+            - **Native Capture Bridge (`bin/hyperled-bridge`)** — Built against Debian 12 (`bookworm`, `glibc 2.36`) in [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge).
+
+            License texts for HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled Debian 12 shared libraries are included inside each release zip (`bin/` and `usr/share/licenses/` inside the AppImage).
 
             Report issues with this bundled HyperHDR build to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
           generate_release_notes: true
