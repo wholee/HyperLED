@@ -405,6 +405,21 @@ export function SettingsTabContent({
 
   return (
     <div style={{ paddingTop: "2px" }}>
+      <PanelSection>
+        <PanelSectionRow>
+          <div
+            style={{
+              fontSize: "12px",
+              opacity: 0.85,
+              lineHeight: 1.45,
+              overflowWrap: "break-word",
+            }}
+          >
+            HyperHDR settings save and apply automatically 2 seconds after any change.
+          </div>
+        </PanelSectionRow>
+      </PanelSection>
+
       <PanelSection title="Capture Preferences">
         <PanelSectionRow>
           <div className="hyperled-transparent-field" style={{ width: "100%" }}>

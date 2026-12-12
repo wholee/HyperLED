@@ -691,16 +691,6 @@ export function HyperledSettingsModal({
                 <span>Please set up your LED controller in HyperHDR.</span>
               </div>
             )}
-
-            <div
-              style={{
-                fontSize: "10px",
-                opacity: 0.72,
-                lineHeight: 1.3,
-              }}
-            >
-              HyperHDR settings save and apply automatically 2 seconds after any change.
-            </div>
           </div>
 
           <Focusable style={SEGMENT_TRACK_STYLE}>
@@ -753,53 +743,25 @@ export function HyperledSettingsModal({
               gap: "6px 12px",
             }}
           >
-            <div
+            <span
               style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "12px",
+                fontSize: "10px",
+                fontWeight: 700,
+                letterSpacing: "0.06em",
+                lineHeight: 1.2,
+                textTransform: "uppercase",
+                color:
+                  cpuUsage?.signal === "HDR"
+                    ? "#74c0fc"
+                    : cpuUsage?.signal === "SDR"
+                      ? "#dce3ea"
+                      : "rgba(255, 255, 255, 0.35)",
+                whiteSpace: "nowrap",
                 flexShrink: 0,
               }}
             >
-              <span
-                style={{
-                  fontSize: "10px",
-                  fontWeight: 700,
-                  letterSpacing: "0.06em",
-                  lineHeight: 1.2,
-                  textTransform: "uppercase",
-                  color:
-                    cpuUsage?.signal === "HDR"
-                      ? "#74c0fc"
-                      : cpuUsage?.signal === "SDR"
-                        ? "#dce3ea"
-                        : "rgba(255, 255, 255, 0.35)",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {cpuUsage?.signal ?? "HDR/SDR"}
-              </span>
-              <span
-                style={{
-                  width: "1px",
-                  height: "11px",
-                  backgroundColor: "rgba(255, 255, 255, 0.12)",
-                  flexShrink: 0,
-                }}
-              />
-              <span
-                style={{
-                  fontSize: "9.5px",
-                  fontWeight: 700,
-                  letterSpacing: "0.06em",
-                  textTransform: "uppercase",
-                  color: "rgba(255, 255, 255, 0.45)",
-                  flexShrink: 0,
-                }}
-              >
-                CPU
-              </span>
-            </div>
+              {cpuUsage?.signal ?? "HDR/SDR"}
+            </span>
             <div
               style={{
                 display: "flex",
@@ -810,6 +772,19 @@ export function HyperledSettingsModal({
                 justifyContent: "flex-end",
               }}
             >
+              <span
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  lineHeight: 1.2,
+                  textTransform: "uppercase",
+                  color: "rgba(255, 255, 255, 0.45)",
+                  flexShrink: 0,
+                }}
+              >
+                CPU
+              </span>
               <CpuProcessItem label="HyperHDR" stat={cpuUsage?.hyperhdr} />
               <span
                 style={{
