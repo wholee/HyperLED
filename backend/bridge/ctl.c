@@ -676,7 +676,8 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                     continue;
                 }
 
-                if (strncasecmp(cmd, "PAUSE", 5) == 0) {
+                if (strncasecmp(cmd, "PAUSE", 5) == 0 &&
+                    (cmd[5] == '\0' || cmd[5] == ' ' || cmd[5] == '\t')) {
                     if (!ctx->paused) {
                         log_msg("CTL", "Pausing capture (keeping PipeWire stream attached)");
                         ctx->paused = 1;
@@ -688,7 +689,11 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                     continue;
                 }
 
-                if (strncasecmp(cmd, "RESUME", 6) == 0) {
+                if (strncasecmp(cmd, "RESUME", 6) == 0 &&
+                    (cmd[6] == '\0' || cmd[6] == ' ' || cmd[6] == '\t')) {
+                    const char *res_arg = cmd + 6;
+                    while (*res_arg == ' ' || *res_arg == '\t')
+                        res_arg++;
                     char prev_host[sizeof(ctx->host)];
                     char prev_unix[sizeof(ctx->unix_sock)];
                     int prev_port = ctx->port;
@@ -711,11 +716,20 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                     char new_hdr_str[32] = {0};
                     int appid_changed = 0;
 
-                    int parsed = sscanf(cmd + 6, "%255s %d %d %d %d %107s %d %d %llu %d %d %63s %31s",
+                    int parsed = 0;
+                    if (*res_arg != '\0') {
+                        parsed = sscanf(res_arg, "%255s %d %d %d %d %107s %d %d %llu %d %d %63s %31s",
                                         new_host, &new_port, &new_w, &new_h, &new_fps,
                                         new_unix, &new_startup_ms, &new_runtime_ms,
                                         &new_appid, &new_desktop_capture, &new_portal_capture,
                                         new_monitor, new_hdr_str);
+                        if (parsed < 5) {
+                            const char err[] = "ERR invalid RESUME arguments\n";
+                            (void)send(client, err, sizeof(err) - 1, MSG_NOSIGNAL);
+                            close(client);
+                            continue;
+                        }
+                    }
                     if (parsed >= 5) {
                         enum hdr_mode next_hdr_mode = ctx->hdr_mode;
                         if (parsed >= 13 && new_hdr_str[0] != '\0' && strcmp(new_hdr_str, "-") != 0) {
@@ -798,14 +812,6 @@ void sleep_interruptible(struct bridge_ctx *ctx, int timeout_ms) {
         return;
 
     uint64_t deadline_ns = now_monotonic_ns() + (uint64_t)timeout_ms * 1000000ULL;
-    /*
-     * Main supervisory loop: each iteration establishes a fresh PipeWire main
-     * loop and core connection, runs the discovery phase (waiting for Gamescope
-     * or a Desktop Mode backend), executes the selected capture backend until
-     * it exits or is preempted, tears down PipeWire resources cleanly, and
-     * sleeps briefly (20ms on explicit switch/reconnect, 150ms after a healthy
-     * session, 2000ms on idle/error) before re-probing.
-     */
     while (running) {
         uint64_t now = now_monotonic_ns();
         if (now >= deadline_ns)

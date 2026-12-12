@@ -121,6 +121,7 @@ class Plugin(
         self._restarting_for_db = False
         self._last_applied_fg: dict | None = None
         self._last_emitted_status: dict | None = None
+        self._force_debug = False
 
         self._active_game_app_id = ""
         self._active_applied_profile = ""
@@ -231,7 +232,7 @@ class Plugin(
         return self.plugin_dir / "bin" / filename
 
     def _is_debug_logging_enabled(self) -> bool:
-        return bool(self.config.get("debug_logging", False))
+        return bool(self._force_debug or self.config.get("debug_logging", False))
 
     def _apply_log_level(self) -> None:
         """Synchronize Decky's logger and all attached handlers with ``debug_logging``."""

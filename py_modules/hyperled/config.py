@@ -229,6 +229,11 @@ class ConfigDockMixin:
 
             except asyncio.CancelledError:
                 break
+            except FileNotFoundError:
+                decky.logger.warning(
+                    "[HyperLED] udevadm not found; DRM hotplug dock monitoring disabled"
+                )
+                break
             except Exception as e:
                 decky.logger.error(f"[HyperLED] DRM udev monitor error: {e}")
             finally:

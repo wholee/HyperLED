@@ -215,7 +215,7 @@ class ProcessBridgeMixin:
         ``hyperled-bridge`` may still be running. HyperHDR is matched either by
         the AppImage wrapper filename or by the FUSE-mounted ``/tmp/.mount_*``
         inner binary running with this plugin's ``--userdata`` directory.
-        One-shot bridge CLI control invocations (``-P``, ``-R``, ``-q``) are
+        One-shot bridge CLI control invocations (``-P``, ``-R``, ``-S``, ``-q``) are
         excluded so we only attach to the resident bridge daemon.
         """
         decky.logger.debug("[HyperLED] Checking existing processes")
@@ -256,7 +256,7 @@ class ProcessBridgeMixin:
                 if (
                     not self.pipe_proc
                     and exe_name == self.bridge.name
-                    and not any(flag in cmdline[1:] for flag in ("-P", "-R", "-q"))
+                    and not any(flag in cmdline[1:] for flag in ("-P", "-R", "-S", "-q"))
                 ):
                     decky.logger.info(
                         f"[HyperLED] Attached to existing bridge PID {proc.pid}"
@@ -1381,10 +1381,25 @@ class ProcessBridgeMixin:
                 "hdr_mode": "",
                 "verbose": False,
             }
+        is_paused = bool(st.get("paused", not running))
+        is_active = not is_paused
+        if (
+            (self._pipe_lock is None or not self._pipe_lock.locked())
+            and not self._shutting_down
+            and self.pipe_active != is_active
+        ):
+            self.pipe_active = is_active
+            if is_active and (
+                self.bridge_connectivity_task is None
+                or self.bridge_connectivity_task.done()
+            ):
+                self.bridge_connectivity_task = asyncio.create_task(
+                    self._monitor_bridge_connectivity()
+                )
         return {
-            "running": bool(running),
+            "running": bool(is_active),
             "connected": bool(st.get("connected", False)),
-            "paused": bool(st.get("paused", not running)),
+            "paused": is_paused,
             "target": str(st.get("target") or target),
             "source": str(st.get("source") or ""),
             "monitor": str(st.get("monitor") or ""),
@@ -1415,7 +1430,23 @@ class ProcessBridgeMixin:
                 if self._shutting_down or not self.pipe_active or not self._bridge_process_alive():
                     break
                 st = await self._query_bridge_status()
-                if st is None or st.get("paused") or st.get("source") == "none":
+                if st is not None and st.get("paused"):
+                    self._bridge_disconnected_since = None
+                    if self._bridge_hdr_detected:
+                        self._bridge_hdr_detected = False
+                        try:
+                            await self._sync_hdr_from_bridge_signal(False)
+                        except Exception as e:
+                            decky.logger.debug(f"[HyperLED] HDR reset on pause skipped: {e}")
+                    if (
+                        (self._pipe_lock is None or not self._pipe_lock.locked())
+                        and not self._shutting_down
+                    ):
+                        self.pipe_active = False
+                        await self._emit_status_update()
+                        break
+                    continue
+                if st is None or st.get("source") == "none":
                     self._bridge_disconnected_since = None
                     if self._bridge_hdr_detected:
                         self._bridge_hdr_detected = False
