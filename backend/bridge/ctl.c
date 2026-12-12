@@ -291,21 +291,21 @@ static void finish_live_config_update(struct bridge_ctx *ctx,
     kms_update_timer_interval(ctx);
     x11_update_timer_interval(ctx);
 
-    if ((appid_changed && ctx->active_source == CAPTURE_GAMESCOPE && ctx->stream) ||
+    if ((appid_changed && ctx->active_source == CAPTURE_GAMESCOPE && bridge_has_active_pw_stream(ctx)) ||
         (!ctx->desktop_capture &&
          (ctx->active_source == CAPTURE_KMS ||
           ctx->active_source == CAPTURE_X11 ||
           ctx->active_source == CAPTURE_PORTAL)) ||
         (!ctx->portal_capture && ctx->active_source == CAPTURE_PORTAL)) {
         ctx->reconnect_stream = 1;
-        if (ctx->loop && !ctx->draining_stream)
-            pw_main_loop_quit(ctx->loop);
+        if (!ctx->draining_stream)
+            bridge_request_loop_exit(ctx);
         if (quit_loop_out)
             *quit_loop_out = 1;
         return;
     }
 
-    if (!ctx->paused && ctx->sock < 0 && ctx->loop && ctx->active_source != CAPTURE_NONE)
+    if (!ctx->paused && ctx->sock < 0 && ctx->active_source != CAPTURE_NONE)
         ensure_flatbuf_connected(ctx, now_monotonic_ns());
 }
 
@@ -346,8 +346,7 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                         close(ctx->ctl_client_fd);
                     ctx->ctl_client_fd = client;
                     running = 0;
-                    if (ctx->loop)
-                        pw_main_loop_quit(ctx->loop);
+                    bridge_request_loop_exit(ctx);
                     return;
                 }
 
@@ -645,6 +644,8 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                     char reply_buf[160];
                     if (*arg == '\0') {
                         snprintf(reply_buf, sizeof(reply_buf), "ERR missing monitor\n");
+                    } else if (strlen(arg) >= sizeof(ctx->monitor_policy)) {
+                        snprintf(reply_buf, sizeof(reply_buf), "ERR monitor name too long\n");
                     } else if (ctx->active_source == CAPTURE_KMS) {
                         if (kms_open(&ctx->kms, arg) == 0) {
                             if (strcasecmp(arg, "next") == 0)
@@ -652,7 +653,7 @@ void accept_ctl_command(struct bridge_ctx *ctx) {
                                          "%s", ctx->kms.connector_name);
                             else
                                 snprintf(ctx->monitor_policy, sizeof(ctx->monitor_policy),
-                                         "%s", arg);
+                                         "%.*s", (int)(sizeof(ctx->monitor_policy) - 1), arg);
                             snprintf(reply_buf, sizeof(reply_buf), "OK monitor=%s\n",
                                      ctx->kms.connector_name);
                         } else {

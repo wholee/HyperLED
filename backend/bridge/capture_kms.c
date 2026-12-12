@@ -5,8 +5,17 @@
 #define _GNU_SOURCE
 #include "bridge.h"
 
+#include <stdio.h>
+#include <strings.h>
+
+#if HYPERLED_ENABLE_KMS
+
 #include <dirent.h>
+#if defined(__has_include) && __has_include(<drm_fourcc.h>)
 #include <drm_fourcc.h>
+#else
+#include <drm/drm_fourcc.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -855,6 +864,7 @@ int kms_probe_available(const struct bridge_ctx *ctx) {
 }
 
 void kms_update_timer_interval(struct bridge_ctx *ctx) {
+#if HYPERLED_ENABLE_PIPEWIRE
     if (!ctx || !ctx->kms_timer || !ctx->loop)
         return;
     struct pw_loop *pw_loop = pw_main_loop_get_loop(ctx->loop);
@@ -869,6 +879,9 @@ void kms_update_timer_interval(struct bridge_ctx *ctx) {
         .tv_nsec = (long)(ns % 1000000000ULL),
     };
     pw_loop_update_timer(pw_loop, ctx->kms_timer, &ts, &ts, false);
+#else
+    (void)ctx;
+#endif
 }
 
 /*
@@ -1090,26 +1103,20 @@ static int kms_grab_frame_egl(struct bridge_ctx *ctx, uint64_t now) {
 }
 
 /*
- * Periodic PipeWire timer callback driving DRM/KMS capture at ctx->fps.
- * After 90 consecutive failed grabs (e.g. display slept or compositor switched),
- * quits the inner loop so main() can re-probe capture sources.
+ * Execute a single DRM/KMS frame grab + FlatBuffers send iteration.
+ * Returns 0 to continue capturing, or -1 if the device closed or hit 90
+ * consecutive missed grabs (signaling the supervisory loop to re-probe).
  */
-void on_kms_frame_timer(void *data, uint64_t expirations) {
-    (void)expirations;
-    struct bridge_ctx *ctx = data;
-    if (!running || ctx->kms.fd < 0) {
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
-        return;
-    }
-
+int kms_grab_and_send_tick(struct bridge_ctx *ctx) {
+    if (!running || ctx->kms.fd < 0)
+        return -1;
     if (ctx->paused)
-        return;
+        return 0;
 
     uint64_t now = now_monotonic_ns();
     ensure_flatbuf_connected(ctx, now);
     if (ctx->sock < 0)
-        return;
+        return 0;
 
     ctx->stat_rx++;
     if (kms_grab_frame_egl(ctx, now) < 0) {
@@ -1117,15 +1124,81 @@ void on_kms_frame_timer(void *data, uint64_t expirations) {
         ctx->kms.consecutive_misses++;
         if (ctx->kms.consecutive_misses >= 90) {
             log_msg("KMS", "No active KMS scanout framebuffer; re-probing capture sources...");
-            if (ctx->loop)
-                pw_main_loop_quit(ctx->loop);
-            return;
+            return -1;
         }
         maybe_log_stats(ctx, now);
-        return;
+        return 0;
     }
 
     ctx->kms.consecutive_misses = 0;
     send_captured_frame(ctx, now);
     maybe_log_stats(ctx, now);
+    return 0;
 }
+
+/*
+ * Periodic PipeWire timer callback driving DRM/KMS capture at ctx->fps.
+ */
+void on_kms_frame_timer(void *data, uint64_t expirations) {
+    (void)expirations;
+    struct bridge_ctx *ctx = data;
+    if (kms_grab_and_send_tick(ctx) < 0)
+        bridge_request_loop_exit(ctx);
+}
+
+#else /* !HYPERLED_ENABLE_KMS */
+
+void kms_close(struct kms_ctx *k) {
+    if (k)
+        k->fd = -1;
+}
+
+int kms_open(struct kms_ctx *k, const char *policy) {
+    (void)k;
+    (void)policy;
+    return -1;
+}
+
+int kms_list_monitors(char *buf, size_t buf_sz) {
+    if (buf && buf_sz > 0)
+        buf[0] = '\0';
+    return 0;
+}
+
+int kms_resolve_monitor_policy(const struct kms_ctx *k, const char *cur_policy,
+                               const char *req_policy, char *out, size_t out_sz) {
+    (void)k;
+    (void)cur_policy;
+    if (!req_policy || !*req_policy || !out || out_sz == 0)
+        return -1;
+    if (strcasecmp(req_policy, "next") != 0) {
+        snprintf(out, out_sz, "%s", req_policy);
+        return 0;
+    }
+    return -1;
+}
+
+enum hdr_transfer kms_probe_any_hdr_transfer(void) {
+    return HDR_TRANSFER_SDR;
+}
+
+int kms_probe_available(const struct bridge_ctx *ctx) {
+    (void)ctx;
+    return 0;
+}
+
+void kms_update_timer_interval(struct bridge_ctx *ctx) {
+    (void)ctx;
+}
+
+int kms_grab_and_send_tick(struct bridge_ctx *ctx) {
+    (void)ctx;
+    return -1;
+}
+
+void on_kms_frame_timer(void *data, uint64_t expirations) {
+    (void)expirations;
+    bridge_request_loop_exit((struct bridge_ctx *)data);
+}
+
+#endif /* HYPERLED_ENABLE_KMS */

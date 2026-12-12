@@ -5,13 +5,19 @@
 #define _GNU_SOURCE
 #include "bridge.h"
 
+#if defined(__has_include) && __has_include(<drm_fourcc.h>)
 #include <drm_fourcc.h>
+#else
+#include <drm/drm_fourcc.h>
+#endif
+#include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#if HYPERLED_ENABLE_PIPEWIRE
 const char *spa_video_fmt_str(enum spa_video_format fmt) {
     switch (fmt) {
     case SPA_VIDEO_FORMAT_BGRx:
@@ -48,6 +54,7 @@ const char *spa_video_fmt_str(enum spa_video_format fmt) {
         return "Unsupported";
     }
 }
+#endif /* HYPERLED_ENABLE_PIPEWIRE */
 
 static GLuint compile_shader(GLenum type, const char *src) {
     GLuint s = glCreateShader(type);
@@ -105,7 +112,7 @@ void destroy_egl(struct egl_ctx *e) {
 }
 
 /*
- * Compare two /dev/dri/* node paths (e.g. /dev/dri/card1 vs /dev/dri/renderD129)
+ * Compare two /dev/dri/ node paths (e.g. /dev/dri/card1 vs /dev/dri/renderD129)
  * by exact match or by resolving their underlying /sys/class/drm/<node>/device
  * PCI/platform device symlink.
  */
@@ -427,6 +434,7 @@ int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h) {
     return init_egl_for_drm_node(e, out_w, out_h, NULL);
 }
 
+#if HYPERLED_ENABLE_PIPEWIRE
 /*
  * Translate SPA pixel formats (named in memory byte order: B,G,R,x) to DRM
  * FourCC codes (named in little-endian 32-bit word order: MSB..LSB, so
@@ -492,6 +500,7 @@ uint32_t spa_format_bytes_per_pixel(enum spa_video_format fmt) {
 #endif
     return spa_format_to_drm_fourcc(fmt) != DRM_FORMAT_INVALID ? 4U : 0U;
 }
+#endif /* HYPERLED_ENABLE_PIPEWIRE */
 
 /*
  * Check whether the EGL driver advertises support for importing `fourcc` with
@@ -647,6 +656,7 @@ int egl_import_draw_and_readback(struct bridge_ctx *ctx, const EGLint *attrs,
     return 0;
 }
 
+#if HYPERLED_ENABLE_PIPEWIRE
 /*
  * Import a PipeWire DMA-BUF spa_buffer into EGL, downscale it on the GPU via
  * the external OES texture shader into the small RGBA FBO, read it back with
@@ -789,6 +799,7 @@ int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now
 
     return 0;
 }
+#endif /* HYPERLED_ENABLE_PIPEWIRE */
 
 /*
  * Nearest-neighbor CPU downscaler for 32bpp MemFd/MemPtr and X11 fallback
@@ -816,6 +827,7 @@ void downscale_cpu_to_rgb24(const uint8_t *src, uint32_t src_w, uint32_t src_h,
     }
 }
 
+#if HYPERLED_ENABLE_PIPEWIRE
 /*
  * Downscale a 32bpp 8-bit or 10-bit PipeWire CPU buffer (MemFd/MemPtr) to RGB24.
  * Supports BGRx/BGRA, RGBx/RGBA, 2-10-10-10 LE (xRGB_210LE/ARGB_210LE/xBGR_210LE/
@@ -887,4 +899,5 @@ int process_cpu_video_buffer(struct bridge_ctx *ctx, const uint8_t *src,
     ctx->render_path = RENDER_PATH_CPU;
     return 0;
 }
+#endif /* HYPERLED_ENABLE_PIPEWIRE */
 

@@ -779,19 +779,20 @@ void on_keepalive_timer(void *data, uint64_t expirations) {
     (void)expirations;
     struct bridge_ctx *ctx = data;
     if (!running) {
-        pw_main_loop_quit(ctx->loop);
+        bridge_request_loop_exit(ctx);
         return;
     }
 
+#if HYPERLED_ENABLE_PORTAL
     if (ctx->active_source == CAPTURE_PORTAL) {
         if (gamescope_socket_exists()) {
             log_msg("PW", "Gamescope detected while in Wayland portal capture; switching back to Gamescope...");
-            pw_main_loop_quit(ctx->loop);
+            bridge_request_loop_exit(ctx);
             return;
         }
         if (!wayland_desktop_socket_exists()) {
             log_msg("PORTAL", "Wayland desktop compositor exited; closing portal capture...");
-            pw_main_loop_quit(ctx->loop);
+            bridge_request_loop_exit(ctx);
             return;
         }
         if (ctx->portal.bus) {
@@ -799,12 +800,14 @@ void on_keepalive_timer(void *data, uint64_t expirations) {
             }
             if (sd_bus_is_open(ctx->portal.bus) <= 0) {
                 log_msg("PORTAL", "Portal D-Bus connection closed; stopping portal capture...");
-                pw_main_loop_quit(ctx->loop);
+                bridge_request_loop_exit(ctx);
                 return;
             }
         }
     }
+#endif
 
+#if HYPERLED_ENABLE_PIPEWIRE
     if ((ctx->active_source == CAPTURE_GAMESCOPE || ctx->active_source == CAPTURE_PORTAL) &&
         ctx->has_format && !ctx->pw_has_explicit_transfer) {
         enum hdr_transfer probed = kms_probe_any_hdr_transfer();
@@ -814,6 +817,7 @@ void on_keepalive_timer(void *data, uint64_t expirations) {
                     probed == HDR_TRANSFER_PQ ? "PQ" : (probed == HDR_TRANSFER_HLG ? "HLG" : "SDR"));
         }
     }
+#endif
 
     process_keepalive_tick(ctx, now_monotonic_ns());
 }

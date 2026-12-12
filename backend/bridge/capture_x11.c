@@ -5,9 +5,12 @@
 #define _GNU_SOURCE
 #include "bridge.h"
 
+#if HYPERLED_ENABLE_X11
+
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <poll.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -387,6 +390,7 @@ static void downscale_ximage_to_rgb24(XImage *img, uint8_t *dst, int32_t out_w, 
 }
 
 void x11_update_timer_interval(struct bridge_ctx *ctx) {
+#if HYPERLED_ENABLE_PIPEWIRE
     if (!ctx || !ctx->x11_timer || !ctx->loop)
         return;
     struct pw_loop *pw_loop = pw_main_loop_get_loop(ctx->loop);
@@ -401,25 +405,17 @@ void x11_update_timer_interval(struct bridge_ctx *ctx) {
         .tv_nsec = (long)(ns % 1000000000ULL),
     };
     pw_loop_update_timer(pw_loop, ctx->x11_timer, &ts, &ts, false);
+#else
+    (void)ctx;
+#endif
 }
 
-/*
- * Periodic PipeWire timer callback driving X11 root-window capture at ctx->fps.
- * Polls the X11 socket for HUP/ERR before entering Xlib, wraps all X11 calls
- * in sigsetjmp() for disconnect recovery, and dynamically resizes the MIT-SHM
- * buffer if the desktop resolution changes.
- */
-void on_x11_frame_timer(void *data, uint64_t expirations) {
-    (void)expirations;
-    struct bridge_ctx *ctx = data;
-    if (!running || !ctx->x11.dpy || ctx->x11.io_broken) {
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
-        return;
-    }
+int x11_grab_and_send_tick(struct bridge_ctx *ctx) {
+    if (!running || !ctx->x11.dpy || ctx->x11.io_broken)
+        return -1;
 
     if (ctx->paused)
-        return;
+        return 0;
 
     struct pollfd xpfd = {
         .fd = ConnectionNumber(ctx->x11.dpy),
@@ -428,15 +424,13 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
     if (poll(&xpfd, 1, 0) > 0 && (xpfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
         log_msg("X11", "X11 display connection closed");
         ctx->x11.io_broken = 1;
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
-        return;
+        return -1;
     }
 
     uint64_t now = now_monotonic_ns();
     ensure_flatbuf_connected(ctx, now);
     if (ctx->sock < 0)
-        return;
+        return 0;
 
     ctx->stat_rx++;
 
@@ -444,9 +438,7 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
         x11_io_jmp_active = 0;
         ctx->x11.io_broken = 1;
         log_msg("X11", "X11 server disconnected during capture");
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
-        return;
+        return -1;
     }
 
     x11_io_jmp_active = 1;
@@ -463,7 +455,7 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
         x11_io_jmp_active = 0;
         ctx->stat_fail++;
         maybe_log_stats(ctx, now);
-        return;
+        return 0;
     }
 
     if (wa.width != ctx->x11.width || wa.height != ctx->x11.height) {
@@ -503,7 +495,7 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
         if (should_log_err(ctx, now))
             log_msg("X11", "Failed to grab X11 root window image (%dx%d)", wa.width, wa.height);
         maybe_log_stats(ctx, now);
-        return;
+        return 0;
     }
 
     downscale_ximage_to_rgb24(img, ctx->packet + 88, ctx->out_w, ctx->out_h);
@@ -514,4 +506,46 @@ void on_x11_frame_timer(void *data, uint64_t expirations) {
 
     send_captured_frame(ctx, now);
     maybe_log_stats(ctx, now);
+    return 0;
 }
+
+/*
+ * Periodic PipeWire timer callback driving X11 root-window capture at ctx->fps.
+ */
+void on_x11_frame_timer(void *data, uint64_t expirations) {
+    (void)expirations;
+    struct bridge_ctx *ctx = data;
+    if (x11_grab_and_send_tick(ctx) < 0)
+        bridge_request_loop_exit(ctx);
+}
+
+#else /* !HYPERLED_ENABLE_X11 */
+
+int x11_probe_available(void) {
+    return 0;
+}
+
+void x11_close(struct x11_ctx *x) {
+    (void)x;
+}
+
+int x11_open(struct x11_ctx *x) {
+    (void)x;
+    return -1;
+}
+
+void x11_update_timer_interval(struct bridge_ctx *ctx) {
+    (void)ctx;
+}
+
+int x11_grab_and_send_tick(struct bridge_ctx *ctx) {
+    (void)ctx;
+    return -1;
+}
+
+void on_x11_frame_timer(void *data, uint64_t expirations) {
+    (void)expirations;
+    bridge_request_loop_exit((struct bridge_ctx *)data);
+}
+
+#endif /* HYPERLED_ENABLE_X11 */

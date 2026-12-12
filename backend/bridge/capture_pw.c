@@ -5,7 +5,13 @@
 #define _GNU_SOURCE
 #include "bridge.h"
 
+#if HYPERLED_ENABLE_PIPEWIRE
+
+#if defined(__has_include) && __has_include(<drm_fourcc.h>)
 #include <drm_fourcc.h>
+#else
+#include <drm/drm_fourcc.h>
+#endif
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -970,3 +976,13 @@ void run_pipewire_stream(struct bridge_ctx *ctx, struct pw_loop *pw_loop,
 
     quiesce_and_disconnect_stream(ctx, pw_loop);
 }
+
+#else /* !HYPERLED_ENABLE_PIPEWIRE */
+
+void update_effective_min_interval(struct bridge_ctx *ctx, int log_clamp) {
+    (void)log_clamp;
+    ctx->min_interval_ns = ctx->fps > 0 ? (1000000000ULL / (uint64_t)ctx->fps) : 0;
+    ctx->next_frame_ns = 0;
+}
+
+#endif /* HYPERLED_ENABLE_PIPEWIRE */

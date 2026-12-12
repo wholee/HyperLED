@@ -53,21 +53,49 @@
 #define HYPERLED_BRIDGE_H
 
 #include <signal.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/un.h>
+
+#ifndef HYPERLED_ENABLE_PIPEWIRE
+#define HYPERLED_ENABLE_PIPEWIRE 1
+#endif
+
+#ifndef HYPERLED_ENABLE_PORTAL
+#define HYPERLED_ENABLE_PORTAL HYPERLED_ENABLE_PIPEWIRE
+#endif
+#if !HYPERLED_ENABLE_PIPEWIRE && HYPERLED_ENABLE_PORTAL
+#undef HYPERLED_ENABLE_PORTAL
+#define HYPERLED_ENABLE_PORTAL 0
+#endif
+
+#ifndef HYPERLED_ENABLE_X11
+#define HYPERLED_ENABLE_X11 1
+#endif
+
+#ifndef HYPERLED_ENABLE_KMS
+#define HYPERLED_ENABLE_KMS 1
+#endif
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 
+#if HYPERLED_ENABLE_X11
 #include <X11/Xlib.h>
 #include <X11/extensions/XShm.h>
-#include <systemd/sd-bus.h>
+#endif
 
+#if HYPERLED_ENABLE_PORTAL
+#include <systemd/sd-bus.h>
+#endif
+
+#if HYPERLED_ENABLE_PIPEWIRE
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
+#endif
 
 struct addrinfo;
 
@@ -210,6 +238,7 @@ struct kms_ctx {
 
 /* State for X11 root-window capture (MIT-SHM fast path + XGetImage fallback). */
 struct x11_ctx {
+#if HYPERLED_ENABLE_X11
     Display *dpy;
     int screen;
     Window root;
@@ -221,12 +250,17 @@ struct x11_ctx {
     int shm_attached;       /* Non-zero once XShmAttach succeeded on the X server */
     int io_broken;          /* Set if X11 IO error / disconnect occurred (skip Xlib calls) */
     char display_name[64];
+#else
+    int unused;
+#endif
 };
 
 /* State for an active xdg-desktop-portal ScreenCast D-Bus session. */
 struct portal_ctx {
+#if HYPERLED_ENABLE_PORTAL
     sd_bus *bus;
     char session_handle[256]; /* D-Bus object path closed on teardown */
+#endif
     uint32_t node_id;         /* PipeWire video node ID returned by ScreenCast.Start */
     int pw_fd;                /* PipeWire remote FD from OpenPipeWireRemote (-1 once handed off) */
 };
@@ -270,6 +304,7 @@ struct egl_ctx {
 
 /* Central daemon context shared across PipeWire, timers, EGL, and IPC callbacks. */
 struct bridge_ctx {
+#if HYPERLED_ENABLE_PIPEWIRE
     struct pw_main_loop *loop;
     struct pw_core *core;
     struct pw_registry *registry;
@@ -278,13 +313,16 @@ struct bridge_ctx {
     struct spa_hook registry_listener;
     struct spa_hook stream_listener;
     struct spa_video_info_raw format;
+#endif
     struct egl_ctx egl;
     struct kms_ctx kms;
     struct x11_ctx x11;
     struct portal_ctx portal;
+#if HYPERLED_ENABLE_PIPEWIRE
     struct spa_source *kms_timer;           /* Periodic grab timer during CAPTURE_KMS */
     struct spa_source *x11_timer;           /* Periodic grab timer during CAPTURE_X11 */
     struct spa_source *desktop_probe_timer; /* Probes KMS/X11/Portal while Gamescope is absent */
+#endif
     enum capture_source active_source;
     enum capture_source pending_source;     /* Chosen by on_desktop_probe_timer to start after discovery */
     int desktop_capture;                    /* 1 = allow Desktop Mode fallback (-D disables) */
@@ -373,6 +411,8 @@ int parse_dedup_mode(const char *str, enum dedup_mode *out);
 const char *render_path_str(enum render_path path);
 int parse_int_range(const char *str, int min_val, int max_val, int *out);
 int parse_u64_range(const char *str, uint64_t min_val, uint64_t max_val, uint64_t *out);
+void bridge_request_loop_exit(struct bridge_ctx *ctx);
+int bridge_has_active_pw_stream(const struct bridge_ctx *ctx);
 int unix_socket_listening(const char *path);
 int gamescope_socket_exists(void);
 int wayland_desktop_socket_exists(void);
@@ -386,7 +426,6 @@ void on_ctl_io(void *data, int fd, uint32_t mask);
 void sleep_interruptible(struct bridge_ctx *ctx, int timeout_ms);
 
 /* EGL/GLES2 DMA-BUF & CPU downscaling (egl.c) */
-const char *spa_video_fmt_str(enum spa_video_format fmt);
 int init_egl(struct egl_ctx *e, int32_t out_w, int32_t out_h);
 int init_egl_for_drm_node(struct egl_ctx *e, int32_t out_w, int32_t out_h,
                           const char *drm_node_path);
@@ -395,15 +434,18 @@ int resize_egl_fbo(struct egl_ctx *e, int32_t out_w, int32_t out_h);
 int egl_import_draw_and_readback(struct bridge_ctx *ctx, const EGLint *attrs,
                                  const struct egl_quad_transform *xf,
                                  EGLint *egl_err_out);
-uint32_t spa_format_to_drm_fourcc(enum spa_video_format fmt);
-uint32_t spa_format_bytes_per_pixel(enum spa_video_format fmt);
 int egl_supports_dmabuf_modifier(const struct egl_ctx *e, uint32_t fourcc, uint64_t mod);
-int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now);
-int process_cpu_video_buffer(struct bridge_ctx *ctx, const uint8_t *src,
-                             uint32_t src_w, uint32_t src_h, int32_t stride);
 void downscale_cpu_to_rgb24(const uint8_t *src, uint32_t src_w, uint32_t src_h,
                             int32_t stride, int is_bgr,
                             uint8_t *dst, int32_t out_w, int32_t out_h);
+#if HYPERLED_ENABLE_PIPEWIRE
+const char *spa_video_fmt_str(enum spa_video_format fmt);
+uint32_t spa_format_to_drm_fourcc(enum spa_video_format fmt);
+uint32_t spa_format_bytes_per_pixel(enum spa_video_format fmt);
+int process_dmabuf(struct bridge_ctx *ctx, struct spa_buffer *sbuf, uint64_t now);
+int process_cpu_video_buffer(struct bridge_ctx *ctx, const uint8_t *src,
+                             uint32_t src_w, uint32_t src_h, int32_t stride);
+#endif
 
 /* FlatBuffers framing, transport & keepalive (flatbuf.c) */
 void init_flatbuf_header(uint8_t *buf, int32_t width, int32_t height, uint32_t data_len);
@@ -432,6 +474,7 @@ int kms_resolve_monitor_policy(const struct kms_ctx *k, const char *cur_policy,
 enum hdr_transfer kms_probe_any_hdr_transfer(void);
 int kms_probe_available(const struct bridge_ctx *ctx);
 void kms_update_timer_interval(struct bridge_ctx *ctx);
+int kms_grab_and_send_tick(struct bridge_ctx *ctx);
 void on_kms_frame_timer(void *data, uint64_t expirations);
 
 /* X11 capture backend (capture_x11.c) */
@@ -439,6 +482,7 @@ int x11_probe_available(void);
 void x11_close(struct x11_ctx *x);
 int x11_open(struct x11_ctx *x);
 void x11_update_timer_interval(struct bridge_ctx *ctx);
+int x11_grab_and_send_tick(struct bridge_ctx *ctx);
 void on_x11_frame_timer(void *data, uint64_t expirations);
 
 /* Wayland xdg-desktop-portal ScreenCast backend (capture_portal.c) */
@@ -447,10 +491,12 @@ int portal_probe_available(void);
 int portal_start_session(struct bridge_ctx *ctx);
 
 /* PipeWire registry, core & stream backend (capture_pw.c) */
+void update_effective_min_interval(struct bridge_ctx *ctx, int log_clamp);
+#if HYPERLED_ENABLE_PIPEWIRE
 extern const struct pw_registry_events registry_events;
 extern const struct pw_core_events core_events;
-void update_effective_min_interval(struct bridge_ctx *ctx, int log_clamp);
 void run_pipewire_stream(struct bridge_ctx *ctx, struct pw_loop *pw_loop,
                          uint32_t node_id, uint64_t appid);
+#endif
 
 #endif /* HYPERLED_BRIDGE_H */

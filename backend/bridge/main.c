@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,13 +59,47 @@ void log_msg(const char *level, const char *fmt, ...) {
 }
 
 
+void bridge_request_loop_exit(struct bridge_ctx *ctx) {
+#if HYPERLED_ENABLE_PIPEWIRE
+    if (ctx && ctx->loop)
+        pw_main_loop_quit(ctx->loop);
+#else
+    (void)ctx;
+#endif
+}
+
+int bridge_has_active_pw_stream(const struct bridge_ctx *ctx) {
+#if HYPERLED_ENABLE_PIPEWIRE
+    return ctx && ctx->stream != NULL;
+#else
+    (void)ctx;
+    return 0;
+#endif
+}
+
+static void bridge_pw_init(int *argc, char ***argv) {
+#if HYPERLED_ENABLE_PIPEWIRE
+    pw_init(argc, argv);
+#else
+    (void)argc;
+    (void)argv;
+#endif
+}
+
+static void bridge_pw_deinit(void) {
+#if HYPERLED_ENABLE_PIPEWIRE
+    pw_deinit();
+#endif
+}
+
+#if HYPERLED_ENABLE_PIPEWIRE
 static void on_pw_signal(void *data, int signal_number) {
     struct bridge_ctx *ctx = data;
     log_msg("INIT", "Received signal %d; stopping gracefully...", signal_number);
     running = 0;
-    if (ctx->loop)
-        pw_main_loop_quit(ctx->loop);
+    bridge_request_loop_exit(ctx);
 }
+#endif
 
 const char *capture_source_str(enum capture_source src) {
     switch (src) {
@@ -243,6 +278,7 @@ int wayland_desktop_socket_exists(void) {
 }
 
 
+#if HYPERLED_ENABLE_PIPEWIRE
 /*
  * Fired periodically while waiting for the "gamescope" PipeWire node.
  * Probes Desktop Mode backends in priority order:
@@ -262,27 +298,151 @@ static void on_desktop_probe_timer(void *data, uint64_t expirations) {
     if (kms_probe_available(ctx)) {
         log_msg("INIT", "Desktop Mode (DRM/KMS) detected while 'gamescope' is absent; switching to silent KMS capture");
         ctx->pending_source = CAPTURE_KMS;
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
+        bridge_request_loop_exit(ctx);
         return;
     }
 
     if (x11_probe_available()) {
         log_msg("INIT", "Desktop Mode (X11) detected while 'gamescope' is absent; switching to X11 capture");
         ctx->pending_source = CAPTURE_X11;
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
+        bridge_request_loop_exit(ctx);
         return;
     }
 
     if (ctx->portal_capture && !ctx->portal_declined && portal_probe_available()) {
         log_msg("INIT", "Desktop Mode (Wayland) detected while 'gamescope' is absent; switching to ScreenCast portal");
         ctx->pending_source = CAPTURE_PORTAL;
-        if (ctx->loop)
-            pw_main_loop_quit(ctx->loop);
+        bridge_request_loop_exit(ctx);
         return;
     }
 }
+#else /* !HYPERLED_ENABLE_PIPEWIRE */
+/*
+ * Standalone poll()-driven supervisory loop used when PipeWire is disabled at
+ * compile time (-DHYPERLED_ENABLE_PIPEWIRE=0, e.g. KMS-only appliance builds).
+ * Multiplexes control-socket IPC, periodic KMS/X11 frame grabs, and 1 Hz
+ * FlatBuffers keepalives with zero PipeWire or libsystemd dependency.
+ */
+static void run_poll_capture_loop(struct bridge_ctx *ctx) {
+    while (running) {
+        ctx->reconnect_stream = 0;
+        ctx->active_source = CAPTURE_NONE;
+        ctx->pending_source = CAPTURE_NONE;
+        ctx->detected_hdr = HDR_TRANSFER_SDR;
+        ctx->render_path = RENDER_PATH_NONE;
+        ctx->next_frame_ns = 0;
+        ctx->last_stats_ns = 0;
+        ctx->last_err_ns = 0;
+        ctx->last_reconnect_ns = 0;
+        ctx->stat_rx = 0;
+        ctx->stat_skipped = 0;
+        ctx->stat_ok = 0;
+        ctx->stat_fail = 0;
+        ctx->stat_sent = 0;
+        ctx->stat_dedup = 0;
+        ctx->stat_keepalive = 0;
+        ctx->stat_replies = 0;
+        ctx->logged_first_buf = 0;
+        ctx->logged_first_tx = 0;
+        if (ctx->capture_inactive_since_ns == 0)
+            ctx->capture_inactive_since_ns = now_monotonic_ns();
+
+        if (ctx->paused) {
+            drop_flatbuf_sock(ctx);
+            sleep_interruptible(ctx, 500);
+            continue;
+        }
+
+        if (ctx->desktop_capture) {
+            if (ctx->egl.ready && kms_open(&ctx->kms, ctx->monitor_policy) == 0) {
+                ctx->active_source = CAPTURE_KMS;
+                ctx->detected_hdr = ctx->kms.hdr_eotf;
+            } else if (x11_open(&ctx->x11) == 0) {
+                ctx->active_source = CAPTURE_X11;
+            }
+        }
+
+        if (ctx->active_source == CAPTURE_NONE) {
+            process_keepalive_tick(ctx, now_monotonic_ns());
+            log_msg("INIT", "No active KMS/X11 capture source found; retrying in 2s...");
+            sleep_interruptible(ctx, 2000);
+            continue;
+        }
+
+        ctx->capture_inactive_since_ns = 0;
+        if (!ctx->paused && ctx->sock < 0) {
+            ctx->sock = connect_flatbuf_startup(ctx);
+            if (ctx->sock >= 0)
+                ctx->last_tx_ns = 0;
+        }
+
+        uint64_t now = now_monotonic_ns();
+        uint64_t next_grab_ns = now;
+        uint64_t next_ka_ns = now + 1000000000ULL;
+
+        while (running && !ctx->reconnect_stream) {
+            int eff_fps = ctx->fps > 0 ? ctx->fps : 60;
+            uint64_t grab_iv_ns = 1000000000ULL / (uint64_t)eff_fps;
+            if (grab_iv_ns < 1000000ULL)
+                grab_iv_ns = 1000000ULL;
+
+            now = now_monotonic_ns();
+            if (!ctx->paused && now >= next_grab_ns) {
+                int tick_rc = (ctx->active_source == CAPTURE_KMS)
+                    ? kms_grab_and_send_tick(ctx)
+                    : x11_grab_and_send_tick(ctx);
+                if (tick_rc < 0)
+                    break;
+                if (now > next_grab_ns + grab_iv_ns)
+                    next_grab_ns = now + grab_iv_ns;
+                else
+                    next_grab_ns += grab_iv_ns;
+            }
+
+            now = now_monotonic_ns();
+            if (now >= next_ka_ns) {
+                process_keepalive_tick(ctx, now);
+                next_ka_ns = now + 1000000000ULL;
+            }
+
+            now = now_monotonic_ns();
+            uint64_t target_ns = ctx->paused ? next_ka_ns :
+                (next_grab_ns < next_ka_ns ? next_grab_ns : next_ka_ns);
+            int wait_ms = 0;
+            if (target_ns > now) {
+                uint64_t diff_ms = (target_ns - now + 999999ULL) / 1000000ULL;
+                wait_ms = diff_ms > 250 ? 250 : (int)diff_ms;
+            }
+
+            struct pollfd pfd = { .fd = ctx->ctl_fd, .events = POLLIN };
+            int nfds = ctx->ctl_fd >= 0 ? 1 : 0;
+            int prc = poll(nfds ? &pfd : NULL, (nfds_t)nfds, wait_ms);
+            if (prc > 0 && (pfd.revents & POLLIN)) {
+                int was_paused = ctx->paused;
+                int prev_fps = ctx->fps;
+                accept_ctl_command(ctx);
+                if ((was_paused && !ctx->paused) || ctx->fps != prev_fps)
+                    next_grab_ns = now_monotonic_ns();
+            }
+        }
+
+        int had_frames = (ctx->stat_ok > 0);
+        int reconnect_now = ctx->reconnect_stream;
+        kms_close(&ctx->kms);
+        x11_close(&ctx->x11);
+        ctx->active_source = CAPTURE_NONE;
+        ctx->capture_inactive_since_ns = now_monotonic_ns();
+
+        if (!running || ctx->paused)
+            drop_flatbuf_sock(ctx);
+        else if (ctx->sock >= 0)
+            process_keepalive_tick(ctx, now_monotonic_ns());
+
+        if (running)
+            sleep_interruptible(ctx, reconnect_now ? 20 : (had_frames ? 150 : 2000));
+    }
+}
+#endif /* HYPERLED_ENABLE_PIPEWIRE */
 
 int parse_int_range(const char *str, int min_val, int max_val, int *out) {
     if (!str || !*str)
@@ -340,7 +500,7 @@ static void print_usage(const char *prog) {
 
 int main(int argc, char *argv[]) {
     setvbuf(stderr, NULL, _IONBF, 0);
-    pw_init(&argc, &argv);
+    bridge_pw_init(&argc, &argv);
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -584,7 +744,7 @@ int main(int argc, char *argv[]) {
     if (mode != CTL_RUN) {
         if (ctl_disabled) {
             fprintf(stderr, "Cannot send control command when control socket is disabled (-s -)\n");
-            pw_deinit();
+            bridge_pw_deinit();
             return 1;
         }
         int rc = 1;
@@ -651,7 +811,7 @@ int main(int argc, char *argv[]) {
                                             " verbose=%d", verbose);
                 if (pos + 2 >= sizeof(set_cmd)) {
                     fprintf(stderr, "SET command too long\n");
-                    pw_deinit();
+                    bridge_pw_deinit();
                     return 1;
                 }
                 set_cmd[pos++] = '\n';
@@ -659,7 +819,7 @@ int main(int argc, char *argv[]) {
                 rc = send_ctl_command(ctl_path, set_cmd, "Bridge resumed");
             }
         }
-        pw_deinit();
+        bridge_pw_deinit();
         return rc;
     }
 
@@ -715,7 +875,7 @@ int main(int argc, char *argv[]) {
             free(ctx.packet);
             free(ctx.rgba_tmp);
             free(ctx.prev_rgb);
-            pw_deinit();
+            bridge_pw_deinit();
             return 1;
         }
         ctx.ctl_fd = ctl_rc;
@@ -742,9 +902,10 @@ int main(int argc, char *argv[]) {
 
     if (init_egl(&ctx.egl, ctx.out_w, ctx.out_h) < 0) {
         destroy_egl(&ctx.egl);
-        log_msg("EGL", "EGL unavailable; falling back to MemFd/MemPtr buffers only");
+        log_msg("EGL", "EGL unavailable; falling back to CPU buffers only");
     }
 
+#if HYPERLED_ENABLE_PIPEWIRE
     /*
      * Main supervisory loop: each iteration establishes a fresh PipeWire main
      * loop and core connection, runs the discovery phase (waiting for Gamescope
@@ -1016,6 +1177,9 @@ int main(int argc, char *argv[]) {
             sleep_interruptible(&ctx, delay_ms);
         }
     }
+#else
+    run_poll_capture_loop(&ctx);
+#endif
 
     log_msg("INIT", "Shutting down");
     portal_close_session(&ctx.portal);
@@ -1026,7 +1190,7 @@ int main(int argc, char *argv[]) {
     free(ctx.packet);
     free(ctx.rgba_tmp);
     free(ctx.prev_rgb);
-    pw_deinit();
+    bridge_pw_deinit();
 
     if (ctx.ctl_client_fd >= 0) {
         const char ok[] = "OK\n";

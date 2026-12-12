@@ -133,11 +133,9 @@ RUN set -e && \
     /workspace/stage-appdir-deps.sh "$APPDIR" "/workspace/out/${CUSTOM_APPIMAGE_NAME}" && \
     rm -rf "$STAGE" /workspace/appimagetool /workspace/src/hyperhdr /workspace/patches /workspace/stage-appdir-deps.sh
     
-# Build PipeWire/EGL + Desktop (X11 / Wayland portal) frame-grabber into /workspace/out
+# Build PipeWire/EGL + Desktop (DRM/KMS, X11, Wayland portal) frame-grabber into /workspace/out
 COPY bridge /workspace/src/bridge
-RUN gcc -O2 -Wall -Wextra /workspace/src/bridge/*.c \
-    -o /workspace/out/hyperled-bridge \
-    $(pkg-config --cflags --libs libpipewire-0.3 libdrm egl glesv2 wayland-client x11 xext libsystemd)
+RUN make -C /workspace/src/bridge OUT=/workspace/out/hyperled-bridge
 
 WORKDIR /workspace/out
 COPY entrypoint.sh /backend/entrypoint.sh
