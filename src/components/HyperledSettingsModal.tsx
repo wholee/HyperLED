@@ -7,7 +7,7 @@
  *
  * Responsibilities:
  * - Coordinates the three tabs (`Global profile`, `Custom Game Profile`, `Settings`).
- * - Syncs plugin-level feature flags, HyperHDR build mode, and Web UI info.
+ * - Syncs plugin-level feature flags and Web UI info.
  * - Polls live HyperHDR & Bridge CPU telemetry every second.
  * - Tracks whether the currently running game has a saved custom profile so the
  *   header badge, tab label, and Global-profile edit lock stay in sync.
@@ -27,7 +27,7 @@ import { PerGameTabContent } from "./tabs/PerGameTabContent";
 import { SettingsTabContent } from "./tabs/SettingsTabContent";
 import { SEGMENT_TRACK_STYLE, TRAP_FOCUS_NAV_PROPS } from "../constants";
 import { useRunningAppInfo } from "../hooks/usePluginState";
-import { ColorMatrixOverlayRequest, CpuUsageSnapshot, DropdownOverlayRequest, HyperhdrBuild, HyperhdrWebUiInfo, ProcessCpuStat, SettingsTabKey } from "../types";
+import { ColorMatrixOverlayRequest, CpuUsageSnapshot, DropdownOverlayRequest, HyperhdrWebUiInfo, ProcessCpuStat, SettingsTabKey } from "../types";
 import { ModalMenuStoreLike, closeAllSideMenus, ensureBottomFocusVisible } from "../utils/steamUi";
 
 // Module-level cache prevents the HyperHDR Web UI URL line in the header from
@@ -132,7 +132,6 @@ export function HyperledSettingsModal({
   const [showHdrOption, setShowHdrOption] = useState(false);
   const [perProfileCaptureResolution, setPerProfileCaptureResolution] =
     useState(false);
-  const [hyperhdrBuild, setHyperhdrBuild] = useState<HyperhdrBuild>("custom");
   const [dropdownPopup, setDropdownPopup] =
     useState<DropdownOverlayRequest | null>(null);
   const [colorMatrixPopup, setColorMatrixPopup] =
@@ -172,8 +171,8 @@ export function HyperledSettingsModal({
     }
   }, [activeTab]);
 
-  // Re-sync profile option flags and HyperHDR build mode whenever switching tabs
-  // so changes made in Settings reflect immediately.
+  // Re-sync profile option flags whenever switching tabs so changes made in
+  // Settings reflect immediately.
   useEffect(() => {
     let cancelled = false;
     void getConfig()
@@ -182,9 +181,6 @@ export function HyperledSettingsModal({
           setShowHdrOption(Boolean(cfg?.show_hdr_option));
           setPerProfileCaptureResolution(
             Boolean(cfg?.per_profile_capture_resolution)
-          );
-          setHyperhdrBuild(
-            cfg?.hyperhdr_build === "normal" ? "normal" : "custom"
           );
         }
       })
@@ -830,7 +826,6 @@ export function HyperledSettingsModal({
               signal={cpuUsage?.signal ?? null}
               showHdrOption={showHdrOption}
               perProfileCaptureResolution={perProfileCaptureResolution}
-              showAutorestartNote={hyperhdrBuild === "normal"}
               getModalWindow={getModalWindow}
             />
           )}
@@ -841,7 +836,6 @@ export function HyperledSettingsModal({
               signal={cpuUsage?.signal ?? null}
               showHdrOption={showHdrOption}
               perProfileCaptureResolution={perProfileCaptureResolution}
-              showAutorestartNote={hyperhdrBuild === "normal"}
               getModalWindow={getModalWindow}
             />
           )}
@@ -851,7 +845,6 @@ export function HyperledSettingsModal({
               webUiInfo={webUiInfo}
               onPerProfileCaptureResolutionChange={setPerProfileCaptureResolution}
               onShowHdrOptionChange={setShowHdrOption}
-              onHyperhdrBuildChange={setHyperhdrBuild}
               getModalWindow={getModalWindow}
             />
           )}

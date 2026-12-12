@@ -44,10 +44,9 @@ from hyperled.capabilities import (
 )
 from hyperled.config import ConfigDockMixin
 from hyperled.constants import (
-    ALLOWED_HYPERHDR_BUILDS,
     DEFAULT_CONFIG,
     DEFAULT_JSONSERVER_PORT,
-    HYPERHDR_APPIMAGE_FILES,
+    HYPERHDR_APPIMAGE_FILENAME,
 )
 from hyperled.hyperhdr_rpc import HyperhdrRpcMixin
 from hyperled.network_db import HyperhdrDatabaseMixin
@@ -174,18 +173,15 @@ class Plugin(
         # filesystem copies may not preserve +x bits or Linux file capabilities.
         self.bridge = self.plugin_dir / "bin/hyperled-bridge"
 
-        for build_key, filename in HYPERHDR_APPIMAGE_FILES.items():
-            candidate = self.plugin_dir / "bin" / filename
-            if candidate.exists():
-                try:
-                    os.chmod(candidate, 0o755)
-                except OSError:
-                    pass
-                decky.logger.debug(f"[HyperLED] AppImage ({build_key}) ready: {candidate}")
-
-        selected_appimage = self._get_hyperhdr_appimage()
-        if not selected_appimage.exists():
-            decky.logger.error(f"[HyperLED] Selected AppImage not found at {selected_appimage}")
+        appimage = self._get_hyperhdr_appimage()
+        if appimage.exists():
+            try:
+                os.chmod(appimage, 0o755)
+            except OSError:
+                pass
+            decky.logger.debug(f"[HyperLED] AppImage ready: {appimage}")
+        else:
+            decky.logger.error(f"[HyperLED] Bundled AppImage not found at {appimage}")
 
         if not self.bridge.exists():
             decky.logger.error(f"[HyperLED] Bridge not found at {self.bridge}")
@@ -220,20 +216,14 @@ class Plugin(
         """Grant ``cap_sys_admin+ep`` to ``hyperled-bridge`` when running as root."""
         ensure_bridge_kms_capability(self.bridge)
 
-    def _get_hyperhdr_build(self) -> str:
-        """Return the validated HyperHDR AppImage build variant (``custom`` or ``normal``)."""
-        raw = str(self.config.get("hyperhdr_build", "custom") or "custom").strip().lower()
-        return raw if raw in ALLOWED_HYPERHDR_BUILDS else "custom"
-
-    def _get_hyperhdr_appimage(self, build: str | None = None) -> Path:
-        """Resolve the filesystem path to the selected HyperHDR AppDir or AppImage binary.
+    def _get_hyperhdr_appimage(self) -> Path:
+        """Resolve the filesystem path to the bundled HyperHDR AppDir or AppImage binary.
 
         Prefers a pre-extracted AppDir ``AppRun`` (avoiding FUSE mounts and
         ``/tmp`` extraction overhead when packaged pre-extracted) and falls back
         to the bundled ``.AppImage``.
         """
-        selected = (build or self._get_hyperhdr_build()).strip().lower()
-        filename = HYPERHDR_APPIMAGE_FILES.get(selected, HYPERHDR_APPIMAGE_FILES["custom"])
+        filename = HYPERHDR_APPIMAGE_FILENAME
         stem = filename[:-9] if filename.endswith(".AppImage") else filename
         appdir_apprun = self.plugin_dir / "bin" / stem / "AppRun"
         if appdir_apprun.is_file():
@@ -342,10 +332,9 @@ class Plugin(
             f"[HyperLED] Plugin started (version={plugin_version}, decky={decky_version}, "
             f"user={effective_user}, decky_user={decky_user})"
         )
-        build = self._get_hyperhdr_build()
-        appimage = self._get_hyperhdr_appimage(build)
+        appimage = self._get_hyperhdr_appimage()
         decky.logger.info(
-            f"[HyperLED] HyperHDR build in use: {build} ({appimage.name})"
+            f"[HyperLED] HyperHDR binary in use: {appimage.name}"
         )
         decky.logger.debug(f"[HyperLED] Plugin dir: {self.plugin_dir}")
         decky.logger.debug(f"[HyperLED] Settings dir: {self.settings_dir}")

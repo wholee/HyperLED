@@ -93,7 +93,6 @@ export function validateDraft(
       per_profile_capture_resolution: d.perProfileCaptureResolution,
       exclude_steam_overlay: d.excludeSteamOverlay,
       desktop_mode_capture: d.desktopModeCapture,
-      hyperhdr_build: d.hyperhdrBuild,
       autostart_hyperhdr: d.autostartHyperhdr,
       autostart_bridge: d.autostartBridge,
       disable_when_undocked: d.disableWhenUndocked,
@@ -134,7 +133,6 @@ export function mapConfigToDraft(cfg: PluginConfig): DraftState {
       typeof cfg.desktop_mode_capture === "boolean"
         ? cfg.desktop_mode_capture
         : true,
-    hyperhdrBuild: cfg.hyperhdr_build === "normal" ? "normal" : "custom",
     autostartHyperhdr: Boolean(cfg.autostart_hyperhdr),
     autostartBridge: Boolean(cfg.autostart_bridge),
     disableWhenUndocked: Boolean(cfg.disable_when_undocked),

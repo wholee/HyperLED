@@ -5,8 +5,6 @@
  * - **Capture Preferences**: Steam overlay exclusion, root-only Desktop Mode
  *   capture, Always Send Bridge Data, and global Capture Resolution (hidden
  *   here when per-profile capture resolution is enabled).
- * - **HyperHDR Build**: Switches between the integrated custom HyperHDR build
- *   (live settings updates) and the upstream normal build.
  * - **Startup Effect**: Global HyperHDR foreground boot animation, saved with
  *   its own 2-second debounce and unmount flush.
  * - **Logging & Updates**: Debug logging toggle and GitHub release updater with
@@ -18,31 +16,28 @@ import { toaster } from "@decky/api";
 import { FaCheckCircle, FaDownload, FaExclamationCircle, FaExternalLinkAlt, FaSyncAlt } from "react-icons/fa";
 import { applyUpdate, checkForUpdates, formatLastChecked, getDesktopCaptureInfo, getStartupEffect, getUpdateStatus, restartDecky, saveStartupEffect } from "../../api";
 import { setStatusBanner } from "../StatusBanner";
-import { HyperledDropdown } from "../common/Controls";
 import { CaptureResolutionField } from "../editor/CaptureControls";
 import { EffectConfigSection } from "../editor/EffectConfigSection";
-import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG, HYPERHDR_BUILD_OPTIONS } from "../../constants";
+import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG } from "../../constants";
 import { useAvailableEffects, usePluginConfigDraft } from "../../hooks/usePluginState";
-import { ApplyUpdateResult, EffectValue, HyperhdrBuild, HyperhdrForegroundEffectConfig, HyperhdrWebUiInfo, UpdateStatus } from "../../types";
+import { ApplyUpdateResult, EffectValue, HyperhdrForegroundEffectConfig, HyperhdrWebUiInfo, UpdateStatus } from "../../types";
 import { getErrorMessage, normalizeForegroundEffectConfig } from "../../utils/normalize";
 
 /**
- * Tab content for global plugin preferences, HDR signaling/options, HyperHDR
- * build selection, startup effect configuration, Web UI shortcut, and updates.
+ * Tab content for global plugin preferences, HDR signaling/options, startup
+ * effect configuration, Web UI shortcut, and updates.
  */
 export function SettingsTabContent({
   onCloseModal,
   webUiInfo,
   onPerProfileCaptureResolutionChange,
   onShowHdrOptionChange,
-  onHyperhdrBuildChange,
   getModalWindow,
 }: {
   onCloseModal?: () => void;
   webUiInfo: HyperhdrWebUiInfo | null;
   onPerProfileCaptureResolutionChange?: (enabled: boolean) => void;
   onShowHdrOptionChange?: (enabled: boolean) => void;
-  onHyperhdrBuildChange?: (build: HyperhdrBuild) => void;
   getModalWindow?: () => Window | undefined;
 }) {
   const { draft, draftRef, updateDraft, commitDraft } = usePluginConfigDraft();
@@ -506,55 +501,6 @@ export function SettingsTabContent({
             />
           </div>
         </PanelSectionRow>
-      </PanelSection>
-
-      <PanelSection title="HyperHDR">
-        <PanelSectionRow>
-          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-            <Field
-              label="HyperHDR Build"
-              description={
-                draft.hyperhdrBuild === "normal"
-                  ? "Standard upstream HyperHDR with full Web UI. Lacks live settings updates."
-                  : "Integrated HyperHDR build with live settings updates and streamlined Web UI."
-              }
-            >
-              <HyperledDropdown
-                label="HyperHDR Build"
-                rgOptions={HYPERHDR_BUILD_OPTIONS}
-                selectedOption={draft.hyperhdrBuild}
-                onChange={(opt) => {
-                  const nextBuild: HyperhdrBuild =
-                    opt.data === "normal" ? "normal" : "custom";
-                  onHyperhdrBuildChange?.(nextBuild);
-                  updateDraft({ hyperhdrBuild: nextBuild }, true);
-                }}
-              />
-            </Field>
-          </div>
-        </PanelSectionRow>
-
-        {draft.hyperhdrBuild === "normal" && (
-          <PanelSectionRow>
-            <div
-              style={{
-                padding: "8px 10px",
-                borderRadius: "6px",
-                fontSize: "12px",
-                lineHeight: 1.4,
-                backgroundColor: "rgba(255, 193, 7, 0.14)",
-                border: "1px solid rgba(255, 193, 7, 0.4)",
-                color: "#ffe082",
-                width: "100%",
-                boxSizing: "border-box",
-              }}
-            >
-              Note: The Standard (Upstream) HyperHDR build is provided as-is and
-              is not officially supported by HyperLED. Settings that require an automatic
-              HyperHDR restart to apply are noted in their descriptions.
-            </div>
-          </PanelSectionRow>
-        )}
       </PanelSection>
 
       <EffectConfigSection

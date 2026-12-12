@@ -34,7 +34,7 @@ from .constants import (
     BRIDGE_ERROR_LOG_RE,
     CPU_AVG_WINDOW_S,
     CPU_SAMPLE_INTERVAL_S,
-    HYPERHDR_APPIMAGE_FILES,
+    HYPERHDR_APPIMAGE_FILENAME,
     HYPERHDR_ERROR_LOG_RE,
     HYPERHDR_WARN_LOG_RE,
 )
@@ -237,7 +237,7 @@ class ProcessBridgeMixin:
                 )
 
                 if not self.hyperhdr_proc and (
-                    exe_name in HYPERHDR_APPIMAGE_FILES.values()
+                    exe_name == HYPERHDR_APPIMAGE_FILENAME
                     or (
                         exe_name == "hyperhdr"
                         and (
@@ -247,7 +247,7 @@ class ProcessBridgeMixin:
                         )
                     )
                 ):
-                    if has_matching_userdata or exe_name in HYPERHDR_APPIMAGE_FILES.values():
+                    if has_matching_userdata or exe_name == HYPERHDR_APPIMAGE_FILENAME:
                         decky.logger.info(
                             f"[HyperLED] Attached to existing process PID {proc.pid}"
                         )
@@ -517,8 +517,7 @@ class ProcessBridgeMixin:
         if await self.status_running():
             return "HyperHDR already running"
 
-        build = self._get_hyperhdr_build()
-        appimage = self._get_hyperhdr_appimage(build)
+        appimage = self._get_hyperhdr_appimage()
         if not appimage.exists():
             raise FileNotFoundError(f"HyperHDR AppImage not found at {appimage}")
         try:
@@ -624,7 +623,7 @@ class ProcessBridgeMixin:
             self._memory_db_state = boot_mem_state
 
             decky.logger.info(
-                f"[HyperLED] Started HyperHDR ({build}, {appimage.name}) PID {proc.pid}"
+                f"[HyperLED] Started HyperHDR ({appimage.name}) PID {proc.pid}"
             )
             await self._emit_status_update()
             return "HyperHDR started"
@@ -1145,13 +1144,12 @@ class ProcessBridgeMixin:
     def _can_hyperhdr_live_lut_hdr(self) -> bool:
         """Return True if the targeted HyperHDR instance supports live 3D LUT HDR toggling.
 
-        The bundled ``custom`` build includes ``0002-flatbuffers-live-hdr-toggle.patch``
+        The bundled HyperHDR build includes ``0002-flatbuffers-live-hdr-toggle.patch``
         and ``lut_lin_tables.3d.zst`` so ``videomodehdr`` activates LUT tone-mapping
-        immediately at any time. Unpatched local or remote HyperHDR instances can
-        toggle ``videomodehdr`` live only if they booted with ``hdrToneMapping=true``.
+        immediately at any time. Remote HyperHDR instances can toggle
+        ``videomodehdr`` live only if they booted with ``hdrToneMapping=true``.
         """
-        is_local = self._is_local_host(self.config.get("host", "127.0.0.1"))
-        if is_local and self._get_hyperhdr_build() == "custom":
+        if self._is_local_host(self.config.get("host", "127.0.0.1")):
             return True
         if isinstance(self._memory_db_state, dict) and bool(
             self._memory_db_state.get("boot_hdr_tone_mapping", False)

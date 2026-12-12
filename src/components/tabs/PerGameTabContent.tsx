@@ -22,7 +22,7 @@ import { CaptureResolutionField, TargetFpsControl } from "../editor/CaptureContr
 import { EffectConfigSection } from "../editor/EffectConfigSection";
 import { HyperhdrVisualSettingsEditor } from "../editor/HyperhdrVisualSettingsEditor";
 import { LoadGameProfileModal, LoadSavedProfileRow } from "../overlays/LoadGameProfileModal";
-import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_BACKGROUND_EFFECT_CFG, DEFAULT_BLACKBORDER_CFG, DEFAULT_COLOR_CFG, DEFAULT_SMOOTHING_CFG, INITIAL_DRAFT, MAX_HEIGHT, MAX_WIDTH, withAutorestartNote } from "../../constants";
+import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_BACKGROUND_EFFECT_CFG, DEFAULT_BLACKBORDER_CFG, DEFAULT_COLOR_CFG, DEFAULT_SMOOTHING_CFG, INITIAL_DRAFT, MAX_HEIGHT, MAX_WIDTH } from "../../constants";
 import { useAvailableEffects } from "../../hooks/usePluginState";
 import { EffectValue, GameProfileSummary, HyperhdrBackgroundEffectConfig, HyperhdrBlackborderConfig, HyperhdrColorConfig, HyperhdrSmoothingConfig } from "../../types";
 import { getErrorMessage, normalizeBackgroundEffectConfig, normalizeBlackborderConfig, normalizeColorConfig, normalizeSmoothingConfig, parseIntInRange } from "../../utils/normalize";
@@ -37,7 +37,6 @@ export function PerGameTabContent({
   signal,
   showHdrOption,
   perProfileCaptureResolution,
-  showAutorestartNote,
   getModalWindow,
 }: {
   runningApp: { appId: string; appName: string };
@@ -45,7 +44,6 @@ export function PerGameTabContent({
   signal: "HDR" | "SDR" | null;
   showHdrOption: boolean;
   perProfileCaptureResolution: boolean;
-  showAutorestartNote: boolean;
   getModalWindow?: () => Window | undefined;
 }) {
   const effectOptions = useAvailableEffects();
@@ -752,10 +750,7 @@ export function PerGameTabContent({
                         label="HDR"
                         description={
                           isHdrSignal
-                            ? withAutorestartNote(
-                                `Enable HyperHDR HDR-to-SDR tone mapping for ${displayGameLabel}.`,
-                                showAutorestartNote
-                              )
+                            ? `Enable HyperHDR HDR-to-SDR tone mapping for ${displayGameLabel}.`
                             : signal === "SDR"
                               ? "HDR-to-SDR tone mapping is disabled while receiving an SDR signal. Switch to an HDR source to enable."
                               : "HDR-to-SDR tone mapping is disabled because no active HDR signal is detected."
@@ -799,7 +794,6 @@ export function PerGameTabContent({
             color={colorCfg}
             smoothing={smoothingCfg}
             blackborder={blackborderCfg}
-            showAutorestartNote={showAutorestartNote}
             onChangeColor={handleColorChange}
             onChangeSmoothing={handleSmoothingChange}
             onChangeBlackborder={handleBlackborderChange}

@@ -19,7 +19,7 @@ import { EffectConfigSection } from "../editor/EffectConfigSection";
 import { LoadSavedProfileRow } from "../overlays/LoadGameProfileModal";
 import { HyperhdrVisualSettingsEditor } from "../editor/HyperhdrVisualSettingsEditor";
 import { LoadGameProfileModal } from "../overlays/LoadGameProfileModal";
-import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_BACKGROUND_EFFECT_CFG, DEFAULT_BLACKBORDER_CFG, DEFAULT_COLOR_CFG, DEFAULT_SMOOTHING_CFG, INITIAL_DRAFT, MAX_HEIGHT, MAX_WIDTH, withAutorestartNote } from "../../constants";
+import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_BACKGROUND_EFFECT_CFG, DEFAULT_BLACKBORDER_CFG, DEFAULT_COLOR_CFG, DEFAULT_SMOOTHING_CFG, INITIAL_DRAFT, MAX_HEIGHT, MAX_WIDTH } from "../../constants";
 import { useAvailableEffects } from "../../hooks/usePluginState";
 import { EffectValue, GameProfileSummary, HyperhdrBackgroundEffectConfig, HyperhdrBlackborderConfig, HyperhdrColorConfig, HyperhdrSmoothingConfig } from "../../types";
 import { getErrorMessage, normalizeBackgroundEffectConfig, normalizeBlackborderConfig, normalizeColorConfig, normalizeSmoothingConfig, parseIntInRange } from "../../utils/normalize";
@@ -34,7 +34,6 @@ export function MasterSettingsTabContent({
   signal,
   showHdrOption,
   perProfileCaptureResolution,
-  showAutorestartNote,
   getModalWindow,
 }: {
   customGameActive: boolean;
@@ -42,7 +41,6 @@ export function MasterSettingsTabContent({
   signal: "HDR" | "SDR" | null;
   showHdrOption: boolean;
   perProfileCaptureResolution: boolean;
-  showAutorestartNote: boolean;
   getModalWindow?: () => Window | undefined;
 }) {
   const effectOptions = useAvailableEffects();
@@ -451,10 +449,7 @@ export function MasterSettingsTabContent({
                     label="HDR"
                     description={
                       isHdrSignal
-                        ? withAutorestartNote(
-                            "Enable HyperHDR HDR-to-SDR tone mapping for Global profile.",
-                            showAutorestartNote
-                          )
+                        ? "Enable HyperHDR HDR-to-SDR tone mapping for Global profile."
                         : signal === "SDR"
                           ? "HDR-to-SDR tone mapping is disabled while receiving an SDR signal. Switch to an HDR source to enable."
                           : "HDR-to-SDR tone mapping is disabled because no active HDR signal is detected."
@@ -496,7 +491,6 @@ export function MasterSettingsTabContent({
             color={colorCfg}
             smoothing={smoothingCfg}
             blackborder={blackborderCfg}
-            showAutorestartNote={showAutorestartNote}
             onChangeColor={handleColorChange}
             onChangeSmoothing={handleSmoothingChange}
             onChangeBlackborder={handleBlackborderChange}

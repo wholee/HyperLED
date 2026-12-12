@@ -32,8 +32,6 @@ DEFAULT_CONFIG = {
     "desktop_mode_capture": True,
     # KMS monitor selection policy: "auto", "external", "internal", or a connector name (e.g. "DP-1").
     "kms_monitor": "auto",
-    # Selects which bundled AppImage to launch (see HYPERHDR_APPIMAGE_FILES).
-    "hyperhdr_build": "custom",
     "autostart_hyperhdr": False,
     "autostart_bridge": False,
     "disable_when_undocked": False,
@@ -230,15 +228,10 @@ TOKEN_REQUEST_TIMEOUT_S = 65.0
 # Hard cap on buffered unread bytes per JSON-RPC response to guard against OOM.
 MAX_RPC_BUFFER_BYTES = 1_048_576
 
-# Allowed enum values for HyperHDR configuration sanitization and build choice.
+# Allowed enum values for HyperHDR configuration sanitization.
 ALLOWED_TEMP_SETTINGS = {"disabled", "cold", "neutral", "warm", "custom"}
-# Bundled AppImage filenames under bin/: "custom" is the HyperLED-patched build
-# (e.g. extra smoothing/HDR features), "normal" is upstream HyperHDR.
-HYPERHDR_APPIMAGE_FILES = {
-    "custom": "HyperHDR-custom.AppImage",
-    "normal": "HyperHDR.AppImage",
-}
-ALLOWED_HYPERHDR_BUILDS = set(HYPERHDR_APPIMAGE_FILES.keys())
+# Bundled HyperLED-patched HyperHDR AppImage filename under bin/.
+HYPERHDR_APPIMAGE_FILENAME = "HyperHDR-custom.AppImage"
 ALLOWED_MAPPING_TYPES = {"advanced", "unicolor_mean"}
 ALLOWED_BLACKBORDER_MODES = {"default", "classic", "osd", "letterbox"}
 ALLOWED_SMOOTHING_TYPES = {

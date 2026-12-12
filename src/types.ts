@@ -19,9 +19,6 @@ export type SmoothingInterpolatorType =
   | "HybridRgbInterpolator"
   | "ExponentialInterpolator";
 
-/** `"custom"` selects the integrated HyperLED fork; `"normal"` selects upstream HyperHDR. */
-export type HyperhdrBuild = "custom" | "normal";
-
 /** Persisted plugin settings payload exchanged with `get_config` / `set_config`. */
 export interface PluginConfig {
   connection_type?: "tcp" | "socket";
@@ -38,7 +35,6 @@ export interface PluginConfig {
   exclude_steam_overlay: boolean;
   desktop_mode_capture?: boolean;
   kms_monitor?: string;
-  hyperhdr_build?: HyperhdrBuild;
   autostart_hyperhdr: boolean;
   autostart_bridge: boolean;
   disable_when_undocked: boolean;
@@ -63,7 +59,6 @@ export interface DraftState {
   perProfileCaptureResolution: boolean;
   excludeSteamOverlay: boolean;
   desktopModeCapture: boolean;
-  hyperhdrBuild: HyperhdrBuild;
   autostartHyperhdr: boolean;
   autostartBridge: boolean;
   disableWhenUndocked: boolean;
