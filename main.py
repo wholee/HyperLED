@@ -36,7 +36,11 @@ _PY_MODULES_DIR = Path(__file__).resolve().parent / "py_modules"
 if _PY_MODULES_DIR.is_dir() and str(_PY_MODULES_DIR) not in sys.path:
     sys.path.insert(0, str(_PY_MODULES_DIR))
 
-import decky
+try:
+    import decky
+except ImportError:
+    from hyperled import decky_shim as decky  # type: ignore
+    sys.modules["decky"] = decky
 
 from hyperled.capabilities import (
     ensure_bridge_kms_capability,
@@ -54,6 +58,7 @@ from hyperled.network_db import HyperhdrDatabaseMixin
 from hyperled.processes import ProcessBridgeMixin
 from hyperled.profiles import ProfilesMixin
 from hyperled.updater import UpdaterMixin
+from hyperled.web_tray import WebTrayMixin
 
 
 class Plugin(
@@ -64,6 +69,7 @@ class Plugin(
     ConfigDockMixin,
     ProcessBridgeMixin,
     UpdaterMixin,
+    WebTrayMixin,
 ):
     """Decky Loader plugin class composing all HyperLED functional mixins.
 
@@ -170,6 +176,8 @@ class Plugin(
         # Ensure bundled binaries are executable; Decky zip extraction or
         # filesystem copies may not preserve +x bits or Linux file capabilities.
         self.bridge = self.plugin_dir / "bin/hyperled-bridge"
+        self.tray = self.plugin_dir / "bin/hyperled-tray"
+        self._init_web_tray_state()
 
         appimage = self._get_hyperhdr_appimage()
         if appimage.exists():
@@ -187,6 +195,12 @@ class Plugin(
             os.chmod(self.bridge, 0o755)
             self._ensure_bridge_kms_capability()
             decky.logger.debug("[HyperLED] Bridge ready")
+
+        if self.tray.exists():
+            try:
+                os.chmod(self.tray, 0o755)
+            except OSError:
+                pass
 
     def _is_root_plugin(self) -> bool:
         """Return True if Decky Loader is running this plugin with root privileges."""
@@ -263,6 +277,7 @@ class Plugin(
             self._profile_apply_lock = asyncio.Lock()
         if self._update_lock is None:
             self._update_lock = asyncio.Lock()
+        self._ensure_web_tray_locks()
 
     def _reset_hyperhdr_runtime_state(self) -> None:
         """Invalidate cached live and DB-baseline HyperHDR state snapshots."""
@@ -290,6 +305,7 @@ class Plugin(
             if not force and payload == self._last_emitted_status:
                 return
             self._last_emitted_status = payload
+            self._broadcast_web_sse_status(payload)
             await decky.emit("hyperled_status_changed", payload)
         except Exception as e:
             decky.logger.debug(f"[HyperLED] Failed emitting status update: {e}")
@@ -438,6 +454,7 @@ class Plugin(
                 "[HyperLED] No internal panel detected; skipping DRM dock hotplug monitor"
             )
         self._cpu_monitor_task = asyncio.create_task(self._cpu_monitor_loop())
+        await self._start_web_and_tray_services()
         self._handle_startup_update_boot()
         self._update_startup_task = asyncio.create_task(self._startup_update_check_loop())
         await self._emit_status_update(force=True)
@@ -480,6 +497,8 @@ class Plugin(
             await self._finish_task(self._cpu_monitor_task, timeout=1.0)
             self._cpu_monitor_task = None
 
+        await self._stop_web_and_tray_services()
+
         results = await asyncio.gather(
             self.quit_pipe(),
             self.stop_hyperhdr(),
@@ -488,4 +507,66 @@ class Plugin(
         for label, result in zip(("bridge", "HyperHDR"), results):
             if isinstance(result, Exception):
                 decky.logger.error(f"[HyperLED] Error stopping {label} during unload: {result}")
+
+
+def _is_existing_backend_active() -> bool:
+    """Return True if a Decky-managed HyperLED tray IPC socket is already listening."""
+    import socket as _sock
+
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    candidates = []
+    if xdg:
+        candidates.append(Path(xdg) / "hyperled" / "tray.sock")
+    candidates.append(Path(f"/run/user/{os.getuid()}/hyperled/tray.sock"))
+    candidates.append(Path(f"/tmp/hyperled-{os.getuid()}/tray.sock"))
+
+    for cand in candidates:
+        if not cand.exists():
+            continue
+        s = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
+        s.settimeout(0.8)
+        try:
+            s.connect(str(cand))
+            s.sendall(b"STATUS\n")
+            reply = s.recv(128).decode("utf-8", errors="replace")
+            if reply.startswith("OK"):
+                return True
+        except OSError:
+            pass
+        finally:
+            s.close()
+    return False
+
+
+async def _run_standalone_desktop() -> int:
+    """Run HyperLED in standalone Desktop Mode when Decky Loader is unavailable."""
+    import signal as _sig
+
+    if _is_existing_backend_active():
+        return 0
+
+    plugin = Plugin()
+    if not plugin.config.get("desktop_tray_icon", True):
+        return 0
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig_num in (_sig.SIGINT, _sig.SIGTERM):
+        try:
+            loop.add_signal_handler(sig_num, stop_event.set)
+        except NotImplementedError:
+            pass
+
+    await plugin._main()
+    try:
+        await stop_event.wait()
+    finally:
+        await plugin._unload()
+    return 0
+
+
+if __name__ == "__main__":
+    if "--standalone-desktop" in sys.argv[1:] or "--standalone" in sys.argv[1:]:
+        sys.exit(asyncio.run(_run_standalone_desktop()))
+
 

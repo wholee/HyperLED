@@ -31,6 +31,7 @@ def main() -> int:
     b = lock["bridge"]
     b_base = f"https://github.com/{b['repo']}/releases/download/{b['version']}"
     b_arch = b["artifacts"][arch]["full"]
+    b_tray = b["artifacts"][arch]["tray"]
 
     items = [
         (
@@ -55,6 +56,12 @@ def main() -> int:
             f"{b_base}/{b_arch['filename']}",
             b_arch["sha256"],
             out_dir / "hyperled-bridge",
+            0o755,
+        ),
+        (
+            f"{b_base}/{b_tray['filename']}",
+            b_tray["sha256"],
+            out_dir / "hyperled-tray",
             0o755,
         ),
     ]

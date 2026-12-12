@@ -222,6 +222,7 @@ export const INITIAL_DRAFT: DraftState = {
   alwaysSendBridgeData: false,
   showHdrOption: false,
   autoHdr: true,
+  desktopTrayIcon: true,
   debugLogging: false,
   autoCheckUpdates: true,
   notifyUpdates: true,

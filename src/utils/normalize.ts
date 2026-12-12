@@ -116,6 +116,7 @@ export function validateDraft(
       always_send_bridge_data: d.alwaysSendBridgeData,
       show_hdr_option: d.showHdrOption,
       auto_hdr: d.autoHdr,
+      desktop_tray_icon: d.desktopTrayIcon,
       debug_logging: d.debugLogging,
       auto_check_updates: d.autoCheckUpdates,
       notify_updates: d.notifyUpdates,
@@ -157,6 +158,8 @@ export function mapConfigToDraft(cfg: PluginConfig): DraftState {
     alwaysSendBridgeData: Boolean(cfg.always_send_bridge_data),
     showHdrOption: Boolean(cfg.show_hdr_option),
     autoHdr: typeof cfg.auto_hdr === "boolean" ? cfg.auto_hdr : true,
+    desktopTrayIcon:
+      typeof cfg.desktop_tray_icon === "boolean" ? cfg.desktop_tray_icon : true,
     debugLogging: Boolean(cfg.debug_logging),
     autoCheckUpdates:
       typeof cfg.auto_check_updates === "boolean"

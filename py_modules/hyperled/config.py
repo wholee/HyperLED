@@ -385,6 +385,15 @@ class ConfigDockMixin:
         auto_hdr = bool(
             cfg.get("auto_hdr", self.config.get("auto_hdr", True))
         )
+        desktop_tray_icon = bool(
+            cfg.get("desktop_tray_icon", self.config.get("desktop_tray_icon", True))
+        )
+        web_ui_port = self._parse_int(
+            cfg.get("web_ui_port", self.config.get("web_ui_port", 8095)),
+            1024,
+            65535,
+            "Web UI Port",
+        )
         debug_logging = bool(
             cfg.get("debug_logging", self.config.get("debug_logging", False))
         )
@@ -463,6 +472,8 @@ class ConfigDockMixin:
             "always_send_bridge_data": always_send_bridge_data,
             "show_hdr_option": show_hdr_option,
             "auto_hdr": auto_hdr,
+            "desktop_tray_icon": desktop_tray_icon,
+            "web_ui_port": web_ui_port,
             "debug_logging": debug_logging,
             "auto_check_updates": auto_check_updates,
             "notify_updates": notify_updates,
@@ -497,6 +508,8 @@ class ConfigDockMixin:
                     if (
                         "show_hdr_option" not in loaded
                         or "auto_hdr" not in loaded
+                        or "desktop_tray_icon" not in loaded
+                        or "web_ui_port" not in loaded
                         or "debug_logging" not in loaded
                         or "per_profile_capture_resolution" not in loaded
                     ):
@@ -670,6 +683,22 @@ class ConfigDockMixin:
         if self._shutting_down:
             decky.logger.debug("[HyperLED] Plugin shutting down, skipping runtime updates")
             return "saved"
+
+        if "desktop_tray_icon" in changed_fields:
+            try:
+                await self._sync_desktop_tray_state()
+            except Exception as e:
+                decky.logger.warning(
+                    f"[HyperLED] Failed syncing Desktop Mode tray state: {e}"
+                )
+
+        if "web_ui_port" in changed_fields:
+            try:
+                await self._start_local_web_server()
+            except Exception as e:
+                decky.logger.warning(
+                    f"[HyperLED] Failed restarting Local Web UI on new port: {e}"
+                )
 
         if "show_hdr_option" in changed_fields or "auto_hdr" in changed_fields:
             try:

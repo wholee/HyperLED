@@ -116,13 +116,19 @@ jobs:
             "${PLUGIN_NAME}/py_modules/hyperled/capabilities.py"
             "${PLUGIN_NAME}/py_modules/hyperled/constants.py"
             "${PLUGIN_NAME}/py_modules/hyperled/config.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/decky_shim.py"
             "${PLUGIN_NAME}/py_modules/hyperled/hardware.py"
             "${PLUGIN_NAME}/py_modules/hyperled/hyperhdr_rpc.py"
             "${PLUGIN_NAME}/py_modules/hyperled/led_setup.py"
             "${PLUGIN_NAME}/py_modules/hyperled/network_db.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/proc_compat.py"
             "${PLUGIN_NAME}/py_modules/hyperled/processes.py"
             "${PLUGIN_NAME}/py_modules/hyperled/profiles.py"
             "${PLUGIN_NAME}/py_modules/hyperled/updater.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/web_tray.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/webui_static/index.html"
+            "${PLUGIN_NAME}/py_modules/hyperled/webui_static/style.css"
+            "${PLUGIN_NAME}/py_modules/hyperled/webui_static/app.js"
             "${PLUGIN_NAME}/py_modules/hyperled_core/__init__.py"
             "${PLUGIN_NAME}/py_modules/hyperled_core/led_hardware.py"
             "${PLUGIN_NAME}/py_modules/hyperled_core/led_layout.py"
@@ -134,6 +140,7 @@ jobs:
             "${PLUGIN_NAME}/bin/LICENSE-HyperHDR"
             "${PLUGIN_NAME}/bin/3RD_PARTY_LICENSES-HyperHDR"
             "${PLUGIN_NAME}/bin/hyperled-bridge"
+            "${PLUGIN_NAME}/bin/hyperled-tray"
           )
 
           zip_listing="$(unzip -Z1 "${zip_path}")"
@@ -238,10 +245,11 @@ jobs:
             > **Why does `HyperLED-root.zip` request root?**
             > Root is used **only** to apply the `cap_sys_admin+ep` capability to `hyperled-bridge` ([`py_modules/hyperled/capabilities.py`](https://github.com/wholee/HyperLED/blob/${{ env.RELEASE_REF }}/py_modules/hyperled/capabilities.py)) so it can read the display framebuffer in Desktop Mode without screen-sharing dialogs. Both HyperHDR and `hyperled-bridge` immediately drop privileges and run as the desktop user.
 
-            ### Upstream HyperHDR & Bridge Source & Licenses
-            Bundled `bin/HyperHDR-custom.AppImage` and `bin/hyperled-bridge` are pinned with SHA-256 verification via [`artifacts.lock.json`](https://github.com/wholee/HyperLED/blob/${{ env.RELEASE_REF }}/artifacts.lock.json):
+            ### Upstream HyperHDR, Core & Bridge Source & Licenses
+            Bundled binaries and shared modules are pinned with SHA-256 verification via [`artifacts.lock.json`](https://github.com/wholee/HyperLED/blob/${{ env.RELEASE_REF }}/artifacts.lock.json):
             - **Headless HyperHDR (`bin/HyperHDR-custom.AppImage`)** — Built against a portable Debian 12 (`bookworm`, `glibc 2.36`) baseline from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr).
-            - **Native Capture Bridge (`bin/hyperled-bridge`)** — Built against Debian 12 (`bookworm`, `glibc 2.36`) in [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge).
+            - **Native Capture Bridge & System Tray (`bin/hyperled-bridge`, `bin/hyperled-tray`)** — Built against Debian 12 (`bookworm`, `glibc 2.36`) in [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge).
+            - **Shared LED Engine & UI (`hyperled_core`, `@hyperled/ui`)** — Maintained in [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core).
 
             License texts for HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled Debian 12 shared libraries are included inside each release zip (`bin/` and `usr/share/licenses/` inside the AppImage).
 

@@ -11,10 +11,10 @@
  *   multi-fallback Decky Loader restart confirmation.
  */
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
-import { ConfirmModal, DialogButton, Field, PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
+import { ConfirmModal, DialogButton, Field, Navigation, PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
 import { toaster } from "@decky/api";
-import { FaCheckCircle, FaDownload, FaExclamationCircle, FaSyncAlt } from "react-icons/fa";
-import { applyUpdate, checkForUpdates, formatLastChecked, getDesktopCaptureInfo, getKmsMonitors, getStartupEffect, getUpdateStatus, restartDecky, saveStartupEffect } from "../../api";
+import { FaCheckCircle, FaDownload, FaExclamationCircle, FaExternalLinkAlt, FaSyncAlt } from "react-icons/fa";
+import { applyUpdate, checkForUpdates, formatLastChecked, getDesktopCaptureInfo, getKmsMonitors, getStartupEffect, getUpdateStatus, getWebUiLaunchUrl, restartDecky, saveStartupEffect } from "../../api";
 import { HyperledDropdown } from "../common/Controls";
 import { setStatusBanner } from "../StatusBanner";
 import { CaptureResolutionField } from "../editor/CaptureControls";
@@ -389,6 +389,42 @@ export function SettingsTabContent({
     }
   };
 
+  const [openingWebSetup, setOpeningWebSetup] = useState(false);
+
+  const handleOpenLocalWebSetup = async () => {
+    if (openingWebSetup) return;
+    setOpeningWebSetup(true);
+    try {
+      const res = await getWebUiLaunchUrl("led-hardware");
+      const targetUrl = res?.url;
+      if (!targetUrl) {
+        throw new Error("Local Web UI URL unavailable");
+      }
+      onCloseModal?.();
+      try {
+        Navigation.CloseSideMenus();
+      } catch {
+        // Ignore if side menus are already closed
+      }
+      setTimeout(() => {
+        try {
+          Navigation.NavigateToExternalWeb(targetUrl);
+        } catch {
+          window.open(targetUrl, "_blank");
+        }
+      }, 50);
+    } catch (e: unknown) {
+      setStatusBanner({
+        text: `Failed opening Local Web UI: ${getErrorMessage(e)}`,
+        isError: true,
+      });
+    } finally {
+      if (fgMountedRef.current) {
+        setOpeningWebSetup(false);
+      }
+    }
+  };
+
   const actionBtnStyle: CSSProperties = {
     minWidth: "168px",
     width: "auto",
@@ -576,6 +612,37 @@ export function SettingsTabContent({
         showDuration={true}
         onChange={handleForegroundEffectChange}
       />
+
+      <PanelSection title="Desktop Mode & Web Setup">
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <ToggleField
+              label="Desktop Mode Tray Icon"
+              description="Show a HyperLED icon in the SteamOS Desktop Mode system tray to open LED hardware, 2D layout, and profile setup in a browser when Decky is unavailable or only accessible in Big Picture Mode"
+              checked={draft.desktopTrayIcon}
+              onChange={(v) => updateDraft({ desktopTrayIcon: v }, true)}
+            />
+          </div>
+        </PanelSectionRow>
+
+        <PanelSectionRow>
+          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
+            <Field
+              label="Local Web Setup"
+              description="Open HyperLED's authenticated local browser interface (127.0.0.1:8095)"
+            >
+              <DialogButton
+                disabled={openingWebSetup}
+                onClick={() => void handleOpenLocalWebSetup()}
+                style={actionBtnStyle}
+              >
+                <FaExternalLinkAlt />
+                <span>{openingWebSetup ? "Opening..." : "Open Web Setup"}</span>
+              </DialogButton>
+            </Field>
+          </div>
+        </PanelSectionRow>
+      </PanelSection>
 
       <PanelSection title="Logging">
         <PanelSectionRow>

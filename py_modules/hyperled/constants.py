@@ -38,6 +38,8 @@ DEFAULT_CONFIG = {
     "always_send_bridge_data": False,
     "show_hdr_option": False,
     "auto_hdr": True,
+    "desktop_tray_icon": True,
+    "web_ui_port": 8095,
     "debug_logging": False,
     "auto_check_updates": True,
     "notify_updates": True,

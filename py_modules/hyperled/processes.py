@@ -28,7 +28,7 @@ from collections import deque
 from pathlib import Path
 
 import decky
-import psutil
+from .proc_compat import psutil
 
 from .constants import (
     ANSI_ESCAPE_RE,

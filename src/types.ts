@@ -69,6 +69,8 @@ export interface PluginConfig {
   always_send_bridge_data: boolean;
   show_hdr_option?: boolean;
   auto_hdr?: boolean;
+  desktop_tray_icon?: boolean;
+  web_ui_port?: number;
   debug_logging: boolean;
   auto_check_updates: boolean;
   notify_updates: boolean;
@@ -94,6 +96,7 @@ export interface DraftState {
   alwaysSendBridgeData: boolean;
   showHdrOption: boolean;
   autoHdr: boolean;
+  desktopTrayIcon: boolean;
   debugLogging: boolean;
   autoCheckUpdates: boolean;
   notifyUpdates: boolean;

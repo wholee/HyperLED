@@ -162,6 +162,16 @@ def main() -> int:
             0o755,
         )
     )
+    b_tray = bridge["artifacts"].get(arch, {}).get("tray")
+    if isinstance(b_tray, dict):
+        downloads.append(
+            (
+                f"https://github.com/{b_repo}/releases/download/{b_ver}/{b_tray['filename']}",
+                b_tray["sha256"],
+                args.out / "hyperled-tray",
+                0o755,
+            )
+        )
 
     for url, sha256, dest, mode in downloads:
         _download_verified(url, sha256, dest, mode)

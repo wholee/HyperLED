@@ -40,6 +40,10 @@ export const getCpuUsage = callable<[], CpuUsageSnapshot>("get_cpu_usage");
 export const getHyperhdrWebUiInfo = callable<[], HyperhdrWebUiInfo>(
   "get_hyperhdr_webui_info"
 );
+export const getWebUiLaunchUrl = callable<
+  [string?],
+  { url: string; port: number }
+>("get_web_ui_launch_url");
 
 // --- Plugin configuration ---
 export const getConfig = callable<[], PluginConfig>("get_config");

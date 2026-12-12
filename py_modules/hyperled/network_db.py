@@ -23,7 +23,7 @@ import sqlite3
 import time
 
 import decky
-import psutil
+from .proc_compat import psutil
 
 from .constants import (
     DEFAULT_JSONSERVER_PORT,
