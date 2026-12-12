@@ -30,13 +30,18 @@ from .constants import (
     MAX_WIDTH,
     MIN_FPS,
 )
+from .hardware import (
+    detect_hardware_info,
+    is_internal_panel_connector,
+    is_synthetic_drm_connector,
+)
 
 
 class ConfigDockMixin:
     """Plugin mixin for ``settings.json`` management and dock-state automation."""
 
     # ---------------------------------------------------
-    # Dock detection
+    # Hardware & dock detection
     # ---------------------------------------------------
 
     @staticmethod
@@ -47,50 +52,47 @@ class ConfigDockMixin:
         on other handhelds/laptops), while ``Virtual-*`` and ``Writeback-*`` are
         synthetic kernel connectors that must not be mistaken for external displays.
         """
-        return connector_name.startswith(("eDP-", "DSI-", "LVDS-", "Virtual-", "Writeback-"))
+        return is_internal_panel_connector(connector_name) or is_synthetic_drm_connector(
+            connector_name
+        )
+
+    def _refresh_hardware_info(self) -> dict:
+        """Probe DMI, system battery, and DRM connectors and update the cached snapshot."""
+        info = detect_hardware_info()
+        self._hardware_info = info
+        return dict(info)
+
+    def _get_cached_hardware_info(self) -> dict:
+        """Return the last probed hardware snapshot, probing synchronously if unset."""
+        cached = getattr(self, "_hardware_info", None)
+        if isinstance(cached, dict):
+            return dict(cached)
+        return self._refresh_hardware_info()
+
+    def _has_internal_panel(self) -> bool:
+        """Return True if the host has a built-in display panel (``eDP-*``/``DSI-*``/``LVDS-*``)."""
+        return bool(self._get_cached_hardware_info().get("has_internal_panel", True))
+
+    async def get_hardware_info(self) -> dict:
+        """Frontend RPC: return detected device identity, form factor, battery, and panel info."""
+        return await asyncio.to_thread(self._refresh_hardware_info)
 
     def _is_docked(self) -> bool:
         """Return True if an external display is connected or the device has no internal panel.
 
-        Inspects ``/sys/class/drm/card*-*/status`` directly so detection works
-        without X11/Wayland display-server dependencies. Fails open (returns True)
-        when DRM sysfs is unavailable or on desktop/HTPC machines without an
-        internal panel, preventing ``disable_when_undocked`` from permanently
-        disabling services on non-handheld hardware.
+        Inspects ``/sys/class/drm/card*-*/status`` combined with DMI and battery
+        form-factor signals so detection works without X11/Wayland dependencies
+        and ignores unpopulated APU ``eDP-*`` pins on mini-PCs/consoles. Fails open
+        (returns True) when DRM sysfs is unavailable or on desktop/console hardware
+        without an internal panel, preventing ``disable_when_undocked`` from
+        permanently disabling services on non-handheld hardware.
         """
-        drm_root = Path("/sys/class/drm")
-        if not drm_root.exists():
+        info = self._refresh_hardware_info()
+        if not info.get("drm_available", False):
             return True
-
-        has_internal_panel = False
-        has_external_connected = False
-        try:
-            for entry in drm_root.iterdir():
-                name = entry.name
-                # Only DRM connector directories look like "card0-DP-1" or "card0-eDP-1".
-                if "-" not in name or not name.startswith("card"):
-                    continue
-                status_file = entry / "status"
-                if not status_file.is_file():
-                    continue
-                connector = name.split("-", 1)[1]
-                try:
-                    status = status_file.read_text().strip().lower()
-                except OSError:
-                    continue
-
-                if self._is_internal_connector(connector):
-                    # Only real built-in panels mark the device as a handheld/laptop;
-                    # Virtual/Writeback connectors are ignored for both flags.
-                    if connector.startswith(("eDP-", "DSI-", "LVDS-")):
-                        has_internal_panel = True
-                elif status == "connected":
-                    has_external_connected = True
-        except OSError as e:
-            decky.logger.warning(f"[HyperLED] Could not inspect DRM connectors: {e}")
-            return True
-
-        return (not has_internal_panel) or has_external_connected
+        return (not info.get("has_internal_panel", False)) or bool(
+            info.get("external_connected", False)
+        )
 
     async def _stop_services_for_undock(self, record_resume: bool = True):
         """Stop HyperHDR and the capture bridge when undocked.

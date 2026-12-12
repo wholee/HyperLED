@@ -113,6 +113,7 @@ jobs:
             "${PLUGIN_NAME}/py_modules/hyperled/capabilities.py"
             "${PLUGIN_NAME}/py_modules/hyperled/constants.py"
             "${PLUGIN_NAME}/py_modules/hyperled/config.py"
+            "${PLUGIN_NAME}/py_modules/hyperled/hardware.py"
             "${PLUGIN_NAME}/py_modules/hyperled/hyperhdr_rpc.py"
             "${PLUGIN_NAME}/py_modules/hyperled/network_db.py"
             "${PLUGIN_NAME}/py_modules/hyperled/processes.py"

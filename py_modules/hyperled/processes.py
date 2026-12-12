@@ -38,6 +38,7 @@ from .constants import (
     HYPERHDR_ERROR_LOG_RE,
     HYPERHDR_WARN_LOG_RE,
 )
+from .hardware import is_synthetic_drm_connector
 
 
 class ProcessBridgeMixin:
@@ -945,6 +946,15 @@ class ProcessBridgeMixin:
             return "0"
         return self._get_bridge_focus_appid()
 
+    def _get_effective_kms_monitor(self) -> str:
+        """Return the active KMS monitor policy, falling back from ``internal`` when no panel exists."""
+        kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()
+        if not kms_monitor or kms_monitor.lower() == "next" or any(ch.isspace() for ch in kms_monitor):
+            return "auto"
+        if kms_monitor.lower() == "internal" and not self._has_internal_panel():
+            return "auto"
+        return kms_monitor
+
     def _build_bridge_cfg_args(self):
         """Build the ``hyperled-bridge`` CLI flag list reflecting current plugin and profile config."""
         w, h = self._get_effective_capture_resolution()
@@ -970,7 +980,7 @@ class ProcessBridgeMixin:
         # Decky plugin always uses silent Desktop Mode capture (KMS/X11) and never prompts via portal
         cfg_args.append("-N")
 
-        kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()
+        kms_monitor = self._get_effective_kms_monitor()
         if kms_monitor and kms_monitor.lower() not in ("auto", "next"):
             cfg_args.extend(["-m", kms_monitor])
 
@@ -1131,9 +1141,7 @@ class ProcessBridgeMixin:
             )
             else 0
         )
-        kms_monitor = str(self.config.get("kms_monitor", "auto") or "auto").strip()
-        if not kms_monitor or kms_monitor.lower() == "next" or any(ch.isspace() for ch in kms_monitor):
-            kms_monitor = "auto"
+        kms_monitor = self._get_effective_kms_monitor()
         hdr_mode = self._desired_bridge_hdr_mode()
         return (
             f"RESUME {host} {port} {w} {h} {fps} {unix_arg} "
@@ -1222,7 +1230,7 @@ class ProcessBridgeMixin:
                 card_name, connector = name.split("-", 1)
                 if not card_name[4:].isdigit() or not connector:
                     continue
-                if connector.startswith(("Virtual-", "Writeback-")):
+                if is_synthetic_drm_connector(connector):
                     continue
                 status_file = entry / "status"
                 if not status_file.is_file():

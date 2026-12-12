@@ -121,6 +121,7 @@ class Plugin(
         self._restarting_for_db = False
         self._last_applied_fg: dict | None = None
         self._last_emitted_status: dict | None = None
+        self._hardware_info: dict | None = None
         self._force_debug = False
 
         self._active_game_app_id = ""
@@ -204,13 +205,16 @@ class Plugin(
         return self._is_root_plugin() or self._has_bridge_kms_capability()
 
     async def get_desktop_capture_info(self) -> dict:
-        """Frontend RPC: report whether silent Desktop Mode KMS capture is available."""
+        """Frontend RPC: report silent KMS desktop capture capability and internal panel presence."""
         is_root = self._is_root_plugin()
         has_kms_cap = self._has_bridge_kms_capability()
+        hw_info = await asyncio.to_thread(self._refresh_hardware_info)
         return {
             "supported": bool(is_root or has_kms_cap),
             "is_root": bool(is_root),
             "has_kms_cap": bool(has_kms_cap),
+            "has_internal_panel": bool(hw_info.get("has_internal_panel", True)),
+            "form_factor": str(hw_info.get("form_factor", "handheld")),
         }
 
     def _ensure_bridge_kms_capability(self) -> None:
@@ -355,7 +359,26 @@ class Plugin(
                 )
         await self._resolve_stale_socket()
 
-        docked = self._is_docked()
+        hw_info = await asyncio.to_thread(self._refresh_hardware_info)
+        dmi_vendor = hw_info.get("sys_vendor") or hw_info.get("board_vendor") or "?"
+        dmi_model = hw_info.get("product_name") or hw_info.get("board_name") or "?"
+        os_label = f"{hw_info.get('os_id') or '?'}/{hw_info.get('os_variant_id') or '-'}"
+        decky.logger.info(
+            f"[HyperLED] Detected hardware: {hw_info.get('device_name')} "
+            f"(id={hw_info.get('device_id')}, form_factor={hw_info.get('form_factor')}, "
+            f"internal_panel={hw_info.get('has_internal_panel')}, "
+            f"battery={hw_info.get('has_battery')}, "
+            f"dmi='{dmi_vendor}'/'{dmi_model}', os={os_label})"
+        )
+
+        docked = (
+            True
+            if not hw_info.get("drm_available", False)
+            else (
+                (not hw_info.get("has_internal_panel", False))
+                or bool(hw_info.get("external_connected", False))
+            )
+        )
         self._was_docked = docked
         disable_undocked = self.config.get("disable_when_undocked", False)
         decky.logger.debug(
@@ -408,7 +431,12 @@ class Plugin(
                 except Exception as e:
                     decky.logger.error(f"[HyperLED] Autostart bridge failed: {e}")
 
-        self._dock_monitor_task = asyncio.create_task(self._dock_monitor_loop())
+        if (not hw_info.get("drm_available", False)) or hw_info.get("has_internal_panel", True):
+            self._dock_monitor_task = asyncio.create_task(self._dock_monitor_loop())
+        else:
+            decky.logger.debug(
+                "[HyperLED] No internal panel detected; skipping DRM dock hotplug monitor"
+            )
         self._cpu_monitor_task = asyncio.create_task(self._cpu_monitor_loop())
         self._handle_startup_update_boot()
         self._update_startup_task = asyncio.create_task(self._startup_update_check_loop())
