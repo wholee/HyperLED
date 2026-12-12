@@ -14,12 +14,21 @@ export function LedPerimeterSvg({
   direction = "cw",
   liveColors,
   selectedIndex = null,
+  cursorIndex = null,
+  hint,
+  fullscreen = false,
   onSelectLed,
 }: {
   leds: HyperhdrLedRect[];
   direction?: LedLayoutDirection;
   liveColors?: [number, number, number][];
   selectedIndex?: number | null;
+  /** Controller / keyboard cursor position (drawn as a pulsing outline). */
+  cursorIndex?: number | null;
+  /** Overrides the default interaction hint shown in the center of the frame. */
+  hint?: string;
+  /** Edge-to-edge mode: no card chrome, SVG fills its parent, no center text. */
+  fullscreen?: boolean;
   onSelectLed?: (index: number) => void;
 }) {
   const vbW = 480;
@@ -44,18 +53,27 @@ export function LedPerimeterSvg({
 
   return (
     <div
-      style={{
-        width: "100%",
-        borderRadius: "8px",
-        padding: "8px",
-        backgroundColor: "rgba(10, 15, 22, 0.82)",
-        border: "1px solid rgba(255, 255, 255, 0.12)",
-        boxSizing: "border-box",
-      }}
+      style={
+        fullscreen
+          ? { width: "100%", height: "100%", boxSizing: "border-box" }
+          : {
+              width: "100%",
+              borderRadius: "8px",
+              padding: "8px",
+              backgroundColor: "rgba(10, 15, 22, 0.82)",
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              boxSizing: "border-box",
+            }
+      }
     >
       <svg
         viewBox={`0 0 ${vbW} ${vbH}`}
-        style={{ width: "100%", height: "auto", display: "block" }}
+        preserveAspectRatio="xMidYMid meet"
+        style={{
+          width: "100%",
+          height: fullscreen ? "100%" : "auto",
+          display: "block",
+        }}
       >
         {/* Outer monitor bezel */}
         <rect
@@ -80,6 +98,8 @@ export function LedPerimeterSvg({
         />
 
         {/* Center watermark info */}
+        {!fullscreen && (
+        <>
         <text
           x={vbW / 2}
           y={vbH / 2 - 14}
@@ -99,7 +119,9 @@ export function LedPerimeterSvg({
         >
           {direction === "cw" ? "Clockwise (CW) from #1" : "Counter-Clockwise (CCW) from #1"}
         </text>
-        {onSelectLed && (
+        </>
+        )}
+        {!fullscreen && (hint || onSelectLed) && (
           <text
             x={vbW / 2}
             y={vbH / 2 + 23}
@@ -107,7 +129,7 @@ export function LedPerimeterSvg({
             fill="rgba(255, 213, 79, 0.78)"
             fontSize="9.5"
           >
-            Tap or click any LED zone to blink that physical LED
+            {hint ?? "Tap or click any LED zone to blink that physical LED"}
           </text>
         )}
 
@@ -140,6 +162,7 @@ export function LedPerimeterSvg({
 
           const showNumber =
             isSelected ||
+            idx === cursorIndex ||
             isFirst ||
             idx === leds.length - 1 ||
             (leds.length <= 48 && idx % 2 === 0) ||
@@ -148,7 +171,14 @@ export function LedPerimeterSvg({
           return (
             <g
               key={idx}
-              onClick={onSelectLed ? () => onSelectLed(idx) : undefined}
+              onClick={
+                onSelectLed
+                  ? (e) => {
+                      e.stopPropagation();
+                      onSelectLed(idx);
+                    }
+                  : undefined
+              }
               style={onSelectLed ? { cursor: "pointer" } : undefined}
             >
               <title>{`LED #${idx + 1} — Click to blink physical LED`}</title>
@@ -190,6 +220,38 @@ export function LedPerimeterSvg({
             style={{ pointerEvents: "none" }}
           />
         )}
+        {/* Controller / keyboard cursor */}
+        {cursorIndex !== null &&
+          cursorIndex >= 0 &&
+          cursorIndex < leds.length &&
+          (() => {
+            const led = leds[cursorIndex];
+            const x = padX + led.hmin * scrW;
+            const y = padY + led.vmin * scrH;
+            const w = Math.max(2, (led.hmax - led.hmin) * scrW);
+            const h = Math.max(2, (led.vmax - led.vmin) * scrH);
+            const pad = 3;
+            return (
+              <rect
+                x={x - pad}
+                y={y - pad}
+                width={w + pad * 2}
+                height={h + pad * 2}
+                rx={3}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth={2.4}
+                style={{ pointerEvents: "none" }}
+              >
+                <animate
+                  attributeName="stroke-opacity"
+                  values="1;0.35;1"
+                  dur="1.1s"
+                  repeatCount="indefinite"
+                />
+              </rect>
+            );
+          })()}
       </svg>
     </div>
   );

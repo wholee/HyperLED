@@ -16,6 +16,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LedPerimeterSvg } from "./LedPerimeterSvg";
+import { LedPickerOverlay } from "./LedPickerOverlay";
 import { useHyperledPrimitives } from "./primitives";
 import { useHyperledTransport } from "./transport";
 import {
@@ -195,8 +196,14 @@ export function computePreviewLedRects(params: LedLayoutParams): HyperhdrLedRect
 
 export function LedHardwareEditor({
   onHardwareSaved,
+  onFullscreenPickerChange,
 }: {
   onHardwareSaved?: () => void;
+  /**
+   * Notified when the full-screen LED picker opens / closes so the host can
+   * stop its own B / Cancel handling (e.g. closing the settings modal).
+   */
+  onFullscreenPickerChange?: (open: boolean) => void;
 }) {
   const transport = useHyperledTransport();
   const { Section, Row, Toggle, Slider, Dropdown, TextInput, Button } =
@@ -230,6 +237,27 @@ export function LedHardwareEditor({
     null
   );
   const mountedRef = useRef(true);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerTriggerRef = useRef<HTMLDivElement | null>(null);
+  const onPickerChangeRef = useRef(onFullscreenPickerChange);
+  onPickerChangeRef.current = onFullscreenPickerChange;
+
+  useEffect(() => {
+    onPickerChangeRef.current?.(pickerOpen);
+  }, [pickerOpen]);
+
+  // Never leave the host thinking the picker is open after unmount.
+  useEffect(() => () => onPickerChangeRef.current?.(false), []);
+
+  const closePicker = useCallback(() => {
+    setPickerOpen(false);
+    // Return controller focus to the "Open" button once the overlay is gone.
+    setTimeout(() => {
+      pickerTriggerRef.current
+        ?.querySelector<HTMLElement>("button")
+        ?.focus({ preventScroll: true });
+    }, 30);
+  }, []);
   const testTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearTestTimer = useCallback(() => {
@@ -910,8 +938,21 @@ export function LedHardwareEditor({
             direction={layout.direction}
             liveColors={liveColors}
             selectedIndex={blinkingLedIndex}
+            hint="Tap an LED to blink it · Controller: use the Full-Screen LED Picker below"
             onSelectLed={(idx) => void handleBlinkSingleLed(idx)}
           />
+        </Row>
+
+        <Row>
+          <div ref={pickerTriggerRef} style={{ display: "flex", width: "100%" }}>
+            <Button
+              variant="primary"
+              onClick={() => setPickerOpen(true)}
+              disabled={previewLeds.length === 0}
+            >
+              Open Full-Screen LED Picker (Controller)
+            </Button>
+          </div>
         </Row>
 
         <Row>
@@ -1057,6 +1098,17 @@ export function LedHardwareEditor({
           </Button>
         </Row>
       </Section>
+
+      {pickerOpen && (
+        <LedPickerOverlay
+          leds={previewLeds}
+          direction={layout.direction}
+          liveColors={liveColors}
+          blinkingIndex={blinkingLedIndex}
+          onBlinkLed={(idx) => void handleBlinkSingleLed(idx)}
+          onClose={closePicker}
+        />
+      )}
     </div>
   );
 }

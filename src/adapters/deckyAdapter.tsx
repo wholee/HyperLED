@@ -2,7 +2,7 @@
  * SteamOS Gaming Mode (`@decky/api` + `@decky/ui`) transport and UI primitives
  * adapter for shared `@hyperled/ui` (`src/core-ui/`) components.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { callable, toaster } from "@decky/api";
 import {
   DialogButton,
@@ -18,6 +18,7 @@ import {
   ButtonProps,
   DropdownProps,
   HyperledPrimitives,
+  CaptureSurfaceProps,
   HyperledTransport,
   RowProps,
   SectionProps,
@@ -134,6 +135,104 @@ function DeckyActionButton({
   );
 }
 
+// Numeric values of `GamepadButton` from `@decky/ui` (declared as an ambient
+// enum, so we avoid relying on a runtime export).
+const GP_CANCEL = 2;
+const GP_BUMPER_LEFT = 5;
+const GP_BUMPER_RIGHT = 6;
+
+/**
+ * Full-size Steam Gaming Mode focus trap for the full-screen LED picker.
+ *
+ * Uses the same `onMoveUp/Down/Left/Right -> true` boundary trap as the
+ * settings modal and in-modal overlays (see `TRAP_FOCUS_NAV_PROPS`): the inner
+ * leaf has no siblings, so every D-pad press reaches the container's boundary
+ * handler, which moves the LED cursor and consumes the event. B is consumed on
+ * every press and reported as down / up so the caller can implement
+ * "hold B for 5 seconds to exit".
+ */
+function DeckyCaptureSurface({
+  children,
+  onDirection,
+  onActivate,
+  onBumper,
+  onCancelDown,
+  onCancelUp,
+}: CaptureSurfaceProps) {
+  const leafRef = useRef<HTMLDivElement | null>(null);
+
+  // Claim gamepad focus once Steam's nav tree has registered the new nodes.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      leafRef.current?.focus({ preventScroll: true });
+    }, 30);
+    return () => clearTimeout(t);
+  }, []);
+
+  const consume = (evt: Event) => {
+    evt.preventDefault();
+    evt.stopPropagation();
+  };
+
+  const moveProps: Record<string, unknown> = {
+    onMoveUp: () => {
+      onDirection("up");
+      return true;
+    },
+    onMoveDown: () => {
+      onDirection("down");
+      return true;
+    },
+    onMoveLeft: () => {
+      onDirection("left");
+      return true;
+    },
+    onMoveRight: () => {
+      onDirection("right");
+      return true;
+    },
+  };
+
+  return (
+    <Focusable
+      flow-children="column"
+      {...moveProps}
+      style={{ width: "100%", height: "100%" }}
+      onButtonDown={(evt) => {
+        const btn = evt.detail.button;
+        if (btn === GP_CANCEL) {
+          if (!evt.detail.is_repeat) onCancelDown();
+          consume(evt);
+        } else if (onBumper && (btn === GP_BUMPER_LEFT || btn === GP_BUMPER_RIGHT)) {
+          if (!evt.detail.is_repeat) onBumper(btn === GP_BUMPER_LEFT ? -1 : 1);
+          consume(evt);
+        }
+      }}
+      onButtonUp={(evt) => {
+        if (evt.detail.button === GP_CANCEL) {
+          onCancelUp();
+          consume(evt);
+        }
+      }}
+      onCancelButton={(evt) => consume(evt)}
+      onCancelActionDescription="Hold 5s: Exit"
+    >
+      <Focusable
+        ref={leafRef}
+        autoFocus
+        noFocusRing
+        onActivate={() => onActivate()}
+        onOKActionDescription="Blink LED"
+        onCancelButton={(evt) => consume(evt)}
+        onBlurCapture={() => onCancelUp()}
+        style={{ width: "100%", height: "100%", outline: "none" }}
+      >
+        {children}
+      </Focusable>
+    </Focusable>
+  );
+}
+
 export const deckyPrimitives: HyperledPrimitives = {
   Section: ({ title, children }: SectionProps) => (
     <PanelSection title={title}>{children}</PanelSection>
@@ -222,4 +321,5 @@ export const deckyPrimitives: HyperledPrimitives = {
     </div>
   ),
   Button: (props: ButtonProps) => <DeckyActionButton {...props} />,
+  CaptureSurface: (props: CaptureSurfaceProps) => <DeckyCaptureSurface {...props} />,
 };

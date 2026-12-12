@@ -63,6 +63,26 @@ export interface ButtonProps {
   children: ReactNode;
 }
 
+export type NavDirection = "up" | "down" | "left" | "right";
+
+/**
+ * A full-size surface that grabs focus on mount and consumes *all* controller /
+ * keyboard input (D-pad, A/OK, B/Cancel, bumpers) so nothing can leak to the
+ * page behind it. Used by the full-screen LED picker. Exiting is the caller's
+ * job (e.g. "hold B for 5 seconds"), driven by `onCancelDown` / `onCancelUp`.
+ */
+export interface CaptureSurfaceProps {
+  children: ReactNode;
+  onDirection: (dir: NavDirection) => void;
+  onActivate: () => void;
+  /** L1 / R1 (or PageUp / PageDown). */
+  onBumper?: (delta: -1 | 1) => void;
+  /** B / Escape pressed (fired once per press, not on auto-repeat). */
+  onCancelDown: () => void;
+  /** B / Escape released, or focus lost. */
+  onCancelUp: () => void;
+}
+
 export interface HyperledPrimitives {
   Section: (props: SectionProps) => ReactElement | null;
   Row: (props: RowProps) => ReactElement | null;
@@ -71,6 +91,8 @@ export interface HyperledPrimitives {
   Dropdown: (props: DropdownProps) => ReactElement | null;
   TextInput: (props: TextInputProps) => ReactElement | null;
   Button: (props: ButtonProps) => ReactElement | null;
+  /** Optional; shared widgets fall back to a keyboard-driven `<div tabIndex>`. */
+  CaptureSurface?: (props: CaptureSurfaceProps) => ReactElement | null;
 }
 
 const PrimitivesContext = createContext<HyperledPrimitives | null>(null);

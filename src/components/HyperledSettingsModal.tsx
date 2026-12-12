@@ -298,6 +298,12 @@ export function HyperledSettingsModal({
   const modalHeaderRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const pendingFocusRestoreRef = useRef<(() => HTMLElement | null) | null>(null);
+  // True while the LED Hardware tab's full-screen LED picker is open. That
+  // overlay owns the B button (hold 5s to exit), so the modal must ignore it.
+  const ledPickerOpenRef = useRef(false);
+  const handleLedPickerChange = useCallback((open: boolean) => {
+    ledPickerOpenRef.current = open;
+  }, []);
   const onMountedChangeRef = useRef(onMountedChange);
   onMountedChangeRef.current = onMountedChange;
 
@@ -472,6 +478,9 @@ export function HyperledSettingsModal({
    * active does it reopen Steam's Quick Access Menu and close the settings modal.
    */
   const handleCloseAndReturnToQam = useCallback(() => {
+    if (ledPickerOpenRef.current) {
+      return;
+    }
     if (dropdownPopup) {
       closeDropdownPopup();
       return;
@@ -1072,7 +1081,10 @@ export function HyperledSettingsModal({
             />
           )}
           {activeTab === "led-hardware" && (
-            <LedHardwareTabContent onHardwareSaved={refreshWebUiInfo} />
+            <LedHardwareTabContent
+              onHardwareSaved={refreshWebUiInfo}
+              onFullscreenPickerChange={handleLedPickerChange}
+            />
           )}
           {activeTab === "settings" && (
             <SettingsTabContent

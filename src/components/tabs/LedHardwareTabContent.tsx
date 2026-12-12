@@ -15,14 +15,19 @@ import { deckyPrimitives, deckyTransport } from "../../adapters/deckyAdapter";
 
 export function LedHardwareTabContent({
   onHardwareSaved,
+  onFullscreenPickerChange,
 }: {
   onHardwareSaved?: () => void;
+  onFullscreenPickerChange?: (open: boolean) => void;
 }) {
   return (
     <div className="hyperled-master-tab" style={{ paddingTop: "2px" }}>
       <HyperledTransportProvider transport={deckyTransport}>
         <HyperledPrimitivesProvider primitives={deckyPrimitives}>
-          <LedHardwareEditor onHardwareSaved={onHardwareSaved} />
+          <LedHardwareEditor
+            onHardwareSaved={onHardwareSaved}
+            onFullscreenPickerChange={onFullscreenPickerChange}
+          />
         </HyperledPrimitivesProvider>
       </HyperledTransportProvider>
     </div>
