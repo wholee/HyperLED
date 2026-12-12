@@ -353,8 +353,8 @@ export function HyperledSettingsModal({
     : "Custom Game Profile";
 
   const runningGameToastText = customGameActive
-    ? `${runningApp.appName || runningApp.appId} (${runningApp.appId})`
-    : "Global profile in use";
+    ? resolvedGameLabel
+    : "Global profile";
 
   const isDebugFileController = Boolean(
     webUiInfo?.is_debug_file_controller ||
