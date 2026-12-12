@@ -14,7 +14,7 @@
  * - Hosts in-modal stacked overlays (`DropdownSelectOverlay` and
  *   `ColorMatrixOverlay`) via React context with deterministic focus restoration.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { Focusable, ModalRoot, Navigation, SideMenu } from "@decky/ui";
 import { FaCheckCircle, FaExclamationCircle, FaExclamationTriangle, FaGamepad, FaPalette, FaSlidersH } from "react-icons/fa";
 import { getConfig, getCpuUsage, getGameProfile, getHyperhdrWebUiInfo } from "../api";
@@ -107,11 +107,22 @@ const PROFILE_MARQUEE_SPEED_PX_PER_SEC = 32;
 const PROFILE_MARQUEE_SCROLL_PHASE_RATIO = 0.76;
 
 /**
- * Single-line active-profile label that stays static when it fits and smoothly
- * marquee-scrolls in a seamless loop (with a pause at the start) when long game
- * titles exceed the available telemetry-bar width.
+ * Single-line label that stays static when it fits and smoothly marquee-scrolls
+ * in a seamless loop (with a pause at the start) when long game titles exceed
+ * the available width.
+ *
+ * Set `fillContainer={false}` inside centered containers (such as `SegmentButton`)
+ * so non-overflowing labels shrink-wrap and stay centered instead of left-aligning.
  */
-function ScrollingProfileLabel({ text }: { text: string }) {
+function ScrollingLabel({
+  text,
+  fillContainer = true,
+  textStyle,
+}: {
+  text: string;
+  fillContainer?: boolean;
+  textStyle?: CSSProperties;
+}) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const measureRef = useRef<HTMLSpanElement | null>(null);
   const [marquee, setMarquee] = useState<{
@@ -125,9 +136,10 @@ function ScrollingProfileLabel({ text }: { text: string }) {
     const measureEl = measureRef.current;
     if (!viewportEl || !measureEl) return;
 
-    const updateMeasurement = () => {
-      const vw = viewportEl.clientWidth;
-      const tw = measureEl.getBoundingClientRect().width;
+    let latestVw = viewportEl.clientWidth;
+    let latestTw = measureEl.scrollWidth;
+
+    const applyMeasurement = (vw: number, tw: number) => {
       if (vw <= 0 || tw <= 0) return;
 
       setMarquee((prev) => {
@@ -154,14 +166,21 @@ function ScrollingProfileLabel({ text }: { text: string }) {
       });
     };
 
-    updateMeasurement();
+    applyMeasurement(latestVw, latestTw);
 
     const win = viewportEl.ownerDocument.defaultView;
     const ObserverCtor = win?.ResizeObserver ?? ResizeObserver;
     if (typeof ObserverCtor === "undefined") return;
 
-    const observer = new ObserverCtor(() => {
-      updateMeasurement();
+    const observer = new ObserverCtor((entries) => {
+      for (const entry of entries) {
+        if (entry.target === viewportEl) {
+          latestVw = entry.contentRect.width;
+        } else if (entry.target === measureEl) {
+          latestTw = entry.contentRect.width;
+        }
+      }
+      applyMeasurement(latestVw, latestTw);
     });
     observer.observe(viewportEl);
     observer.observe(measureEl);
@@ -179,21 +198,25 @@ function ScrollingProfileLabel({ text }: { text: string }) {
   const totalDurationSeconds =
     scrollSeconds > 0 ? scrollSeconds / PROFILE_MARQUEE_SCROLL_PHASE_RATIO : 0;
 
-  const labelTextStyle = {
-    fontSize: "10.5px",
-    fontWeight: 600,
-    lineHeight: 1.2,
-    color: "#a5d6a7",
-  } as const;
+  const resolvedTextStyle: CSSProperties = {
+    display: "block",
+    whiteSpace: "nowrap",
+    ...textStyle,
+  };
 
   return (
     <div
       ref={viewportRef}
       style={{
-        flex: 1,
+        display: "flex",
+        alignItems: "center",
+        alignSelf: "stretch",
+        flex: fillContainer ? "1 1 0%" : "0 1 auto",
         minWidth: 0,
         overflow: "hidden",
         whiteSpace: "nowrap",
+        fontSize: textStyle?.fontSize ?? "inherit",
+        lineHeight: textStyle?.lineHeight ?? "inherit",
         ...(activeOverflow
           ? {
               maskImage:
@@ -210,6 +233,7 @@ function ScrollingProfileLabel({ text }: { text: string }) {
           display: "inline-flex",
           alignItems: "center",
           whiteSpace: "nowrap",
+          lineHeight: "inherit",
           willChange: activeOverflow ? "transform" : "auto",
           ["--hyperled-marquee-shift" as string]: `-${marquee.shiftPx}px`,
           animation:
@@ -218,14 +242,14 @@ function ScrollingProfileLabel({ text }: { text: string }) {
               : "none",
         }}
       >
-        <span ref={measureRef} style={labelTextStyle}>
+        <span ref={measureRef} style={resolvedTextStyle}>
           {text}
         </span>
         {activeOverflow && (
           <span
             aria-hidden="true"
             style={{
-              ...labelTextStyle,
+              ...resolvedTextStyle,
               paddingLeft: `${PROFILE_MARQUEE_GAP_PX}px`,
             }}
           >
@@ -733,7 +757,7 @@ export function HyperledSettingsModal({
               dataTab="master"
               onClick={() => setActiveTab("master")}
             >
-              <FaPalette style={{ flexShrink: 0 }} />
+              <FaPalette style={{ display: "block", flexShrink: 0 }} />
               <span>Global profile</span>
             </SegmentButton>
             <SegmentButton
@@ -741,23 +765,30 @@ export function HyperledSettingsModal({
               dataTab="per-game"
               onClick={() => setActiveTab("per-game")}
             >
-              <FaGamepad style={{ flexShrink: 0 }} />
-              <span
-                style={{
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {perGameTabLabel}
-              </span>
+              <FaGamepad style={{ display: "block", flexShrink: 0 }} />
+              {customGameActive ? (
+                <ScrollingLabel
+                  text={perGameTabLabel}
+                  fillContainer={false}
+                />
+              ) : (
+                <span
+                  style={{
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {perGameTabLabel}
+                </span>
+              )}
             </SegmentButton>
             <SegmentButton
               selected={activeTab === "settings"}
               dataTab="settings"
               onClick={() => setActiveTab("settings")}
             >
-              <FaSlidersH style={{ flexShrink: 0 }} />
+              <FaSlidersH style={{ display: "block", flexShrink: 0 }} />
               <span>Settings</span>
             </SegmentButton>
           </Focusable>
@@ -781,6 +812,7 @@ export function HyperledSettingsModal({
               style={{
                 display: "flex",
                 alignItems: "center",
+                alignSelf: "stretch",
                 gap: "10px",
                 minWidth: 0,
                 flex: 1,
@@ -788,6 +820,7 @@ export function HyperledSettingsModal({
             >
               <span
                 style={{
+                  display: "block",
                   fontSize: "10px",
                   fontWeight: 700,
                   letterSpacing: "0.06em",
@@ -817,6 +850,7 @@ export function HyperledSettingsModal({
                 style={{
                   display: "flex",
                   alignItems: "center",
+                  alignSelf: "stretch",
                   gap: "5px",
                   minWidth: 0,
                   flex: 1,
@@ -825,6 +859,7 @@ export function HyperledSettingsModal({
                 {customGameActive ? (
                   <FaGamepad
                     style={{
+                      display: "block",
                       fontSize: "11px",
                       color: "#81c784",
                       flexShrink: 0,
@@ -833,13 +868,23 @@ export function HyperledSettingsModal({
                 ) : (
                   <FaPalette
                     style={{
+                      display: "block",
                       fontSize: "10px",
                       color: "#81c784",
                       flexShrink: 0,
                     }}
                   />
                 )}
-                <ScrollingProfileLabel text={runningGameToastText} />
+                <ScrollingLabel
+                  text={runningGameToastText}
+                  fillContainer
+                  textStyle={{
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    lineHeight: 1.2,
+                    color: "#a5d6a7",
+                  }}
+                />
               </div>
             </div>
 
