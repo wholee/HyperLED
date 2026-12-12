@@ -10,15 +10,15 @@
  * - Syncs plugin-level feature flags and Web UI info.
  * - Polls live HyperHDR & Bridge CPU telemetry every second.
  * - Tracks whether the currently running game has a saved custom profile so the
- *   header badge, tab label, and Global-profile edit lock stay in sync.
+ *   active-profile indicator, tab label, and Global-profile edit lock stay in sync.
  * - Hosts in-modal stacked overlays (`DropdownSelectOverlay` and
  *   `ColorMatrixOverlay`) via React context with deterministic focus restoration.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Focusable, ModalRoot, Navigation, SideMenu } from "@decky/ui";
-import { FaExclamationTriangle, FaGamepad, FaPalette, FaSlidersH } from "react-icons/fa";
+import { FaCheckCircle, FaExclamationCircle, FaExclamationTriangle, FaGamepad, FaPalette, FaSlidersH } from "react-icons/fa";
 import { getConfig, getCpuUsage, getGameProfile, getHyperhdrWebUiInfo } from "../api";
-import { StatusBannerBadge, useStatusBanner } from "./StatusBanner";
+import { useStatusBanner } from "./StatusBanner";
 import { SegmentButton } from "./common/Controls";
 import { ColorMatrixOverlayContext, DropdownOverlayContext } from "./common/OverlayContexts";
 import { ColorMatrixOverlay, DropdownSelectOverlay } from "./overlays/Overlays";
@@ -87,11 +87,8 @@ function CpuProcessItem({
         }}
       />
       <span style={{ fontWeight: 600, color: "#dce3ea" }}>{label}</span>
-      <span style={{ color: "rgba(255, 255, 255, 0.52)" }}>
-        Current{" "}
-        <span style={{ color: valueColor, fontWeight: 600 }}>
-          {formatCpuPct(stat, "current")}
-        </span>
+      <span style={{ color: valueColor, fontWeight: 600 }}>
+        {formatCpuPct(stat, "current")}
       </span>
       <span style={{ color: "rgba(255, 255, 255, 0.28)" }}>·</span>
       <span style={{ color: "rgba(255, 255, 255, 0.52)" }}>
@@ -100,6 +97,142 @@ function CpuProcessItem({
           {formatCpuPct(stat, "avg_30s")}
         </span>
       </span>
+    </div>
+  );
+}
+
+const PROFILE_MARQUEE_GAP_PX = 36;
+const PROFILE_MARQUEE_SPEED_PX_PER_SEC = 32;
+// Hold still at the start for the first 24% of each loop before scrolling.
+const PROFILE_MARQUEE_SCROLL_PHASE_RATIO = 0.76;
+
+/**
+ * Single-line active-profile label that stays static when it fits and smoothly
+ * marquee-scrolls in a seamless loop (with a pause at the start) when long game
+ * titles exceed the available telemetry-bar width.
+ */
+function ScrollingProfileLabel({ text }: { text: string }) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+  const [marquee, setMarquee] = useState<{
+    forText: string;
+    overflowing: boolean;
+    shiftPx: number;
+  }>({ forText: text, overflowing: false, shiftPx: 0 });
+
+  useEffect(() => {
+    const viewportEl = viewportRef.current;
+    const measureEl = measureRef.current;
+    if (!viewportEl || !measureEl) return;
+
+    const updateMeasurement = () => {
+      const vw = viewportEl.clientWidth;
+      const tw = measureEl.getBoundingClientRect().width;
+      if (vw <= 0 || tw <= 0) return;
+
+      setMarquee((prev) => {
+        const sameText = prev.forText === text;
+        // Small hysteresis prevents 1-2px width fluctuations (e.g. CPU switching
+        // between 1-digit and 2-digit percentages) from toggling marquee state.
+        const nextOverflowing =
+          sameText && prev.overflowing ? tw > vw - 2 : tw > vw + 1;
+        const nextShift = nextOverflowing
+          ? Number((tw + PROFILE_MARQUEE_GAP_PX).toFixed(2))
+          : 0;
+        if (
+          sameText &&
+          prev.overflowing === nextOverflowing &&
+          Math.abs(prev.shiftPx - nextShift) < 0.5
+        ) {
+          return prev;
+        }
+        return {
+          forText: text,
+          overflowing: nextOverflowing,
+          shiftPx: nextShift,
+        };
+      });
+    };
+
+    updateMeasurement();
+
+    const win = viewportEl.ownerDocument.defaultView;
+    const ObserverCtor = win?.ResizeObserver ?? ResizeObserver;
+    if (typeof ObserverCtor === "undefined") return;
+
+    const observer = new ObserverCtor(() => {
+      updateMeasurement();
+    });
+    observer.observe(viewportEl);
+    observer.observe(measureEl);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [text]);
+
+  const activeOverflow =
+    marquee.forText === text && marquee.overflowing && marquee.shiftPx > 0;
+  const scrollSeconds = activeOverflow
+    ? Math.max(3.5, marquee.shiftPx / PROFILE_MARQUEE_SPEED_PX_PER_SEC)
+    : 0;
+  const totalDurationSeconds =
+    scrollSeconds > 0 ? scrollSeconds / PROFILE_MARQUEE_SCROLL_PHASE_RATIO : 0;
+
+  const labelTextStyle = {
+    fontSize: "10.5px",
+    fontWeight: 600,
+    lineHeight: 1.2,
+    color: "#a5d6a7",
+  } as const;
+
+  return (
+    <div
+      ref={viewportRef}
+      style={{
+        flex: 1,
+        minWidth: 0,
+        overflow: "hidden",
+        whiteSpace: "nowrap",
+        ...(activeOverflow
+          ? {
+              maskImage:
+                "linear-gradient(to right, #000 calc(100% - 14px), transparent 100%)",
+              WebkitMaskImage:
+                "linear-gradient(to right, #000 calc(100% - 14px), transparent 100%)",
+            }
+          : undefined),
+      }}
+    >
+      <div
+        key={text}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          whiteSpace: "nowrap",
+          willChange: activeOverflow ? "transform" : "auto",
+          ["--hyperled-marquee-shift" as string]: `-${marquee.shiftPx}px`,
+          animation:
+            activeOverflow && totalDurationSeconds > 0
+              ? `hyperled-profile-marquee ${totalDurationSeconds.toFixed(2)}s linear infinite`
+              : "none",
+        }}
+      >
+        <span ref={measureRef} style={labelTextStyle}>
+          {text}
+        </span>
+        {activeOverflow && (
+          <span
+            aria-hidden="true"
+            style={{
+              ...labelTextStyle,
+              paddingLeft: `${PROFILE_MARQUEE_GAP_PX}px`,
+            }}
+          >
+            {text}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -242,7 +375,7 @@ export function HyperledSettingsModal({
   }, []);
 
   // Check whether the currently running game has a saved custom profile on disk
-  // so the header badge, tab label, and Global-profile edit lock stay accurate.
+  // so the active-profile indicator, tab label, and Global-profile edit lock stay accurate.
   useEffect(() => {
     let cancelled = false;
 
@@ -359,6 +492,12 @@ export function HyperledSettingsModal({
   const isDebugFileController = Boolean(
     webUiInfo?.is_debug_file_controller ||
       webUiInfo?.controller_type?.toLowerCase() === "file"
+  );
+  const showInlineSuccess = Boolean(
+    status && !status.isError && !colorMatrixPopup
+  );
+  const showHeaderError = Boolean(
+    status && status.isError && !colorMatrixPopup
   );
 
   return (
@@ -539,6 +678,14 @@ export function HyperledSettingsModal({
         .hyperled-settings-modal #gabecubeaura-weather-topbar {
           display: none !important;
         }
+        @keyframes hyperled-profile-marquee {
+          0%, 24% {
+            transform: translate3d(0, 0, 0);
+          }
+          100% {
+            transform: translate3d(var(--hyperled-marquee-shift, 0px), 0, 0);
+          }
+        }
       `}</style>
 
       <DropdownOverlayContext.Provider value={setDropdownPopup}>
@@ -565,7 +712,7 @@ export function HyperledSettingsModal({
           overflow: "hidden",
         }}
       >
-        {/* Sticky Modal Header & Unified Tab Bar */}
+        {/* Sticky Modal Header: Unified Tab Bar & Live Telemetry/Profile Bar */}
         <div
           ref={modalHeaderRef}
           style={{
@@ -575,105 +722,10 @@ export function HyperledSettingsModal({
             borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
             display: "flex",
             flexDirection: "column",
-            gap: "10px",
+            gap: "6px",
             pointerEvents: hasSubOverlay ? "none" : "auto",
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "4px",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "10px",
-                minWidth: 0,
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  minWidth: 0,
-                  flex: 1,
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: "16px",
-                    fontWeight: 700,
-                    color: "#ffffff",
-                    flexShrink: 0,
-                  }}
-                >
-                  HyperLED
-                </span>
-
-                <div
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                    padding: "2px 8px",
-                    borderRadius: "4px",
-                    fontSize: "11px",
-                    fontWeight: 500,
-                    lineHeight: 1.3,
-                    minWidth: 0,
-                    backgroundColor: "rgba(76, 175, 80, 0.2)",
-                    border: "1px solid rgba(76, 175, 80, 0.5)",
-                    color: "#a5d6a7",
-                  }}
-                >
-                  {customGameActive ? (
-                    <FaGamepad style={{ flexShrink: 0 }} />
-                  ) : (
-                    <FaPalette style={{ flexShrink: 0 }} />
-                  )}
-                  <span
-                    style={{
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {runningGameToastText}
-                  </span>
-                </div>
-              </div>
-
-              {status && !colorMatrixPopup && <StatusBannerBadge status={status} />}
-            </div>
-
-            {isDebugFileController && (
-              <div
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  alignSelf: "flex-start",
-                  gap: "6px",
-                  padding: "3px 8px",
-                  borderRadius: "4px",
-                  fontSize: "10.5px",
-                  fontWeight: 600,
-                  lineHeight: 1.3,
-                  backgroundColor: "rgba(255, 183, 77, 0.16)",
-                  border: "1px solid rgba(255, 183, 77, 0.45)",
-                  color: "#ffb74d",
-                }}
-              >
-                <FaExclamationTriangle style={{ flexShrink: 0 }} />
-                <span>Please set up your LED controller in HyperHDR.</span>
-              </div>
-            )}
-          </div>
-
           <Focusable style={SEGMENT_TRACK_STYLE}>
             <SegmentButton
               selected={activeTab === "master"}
@@ -681,7 +733,7 @@ export function HyperledSettingsModal({
               dataTab="master"
               onClick={() => setActiveTab("master")}
             >
-              <FaPalette />
+              <FaPalette style={{ flexShrink: 0 }} />
               <span>Global profile</span>
             </SegmentButton>
             <SegmentButton
@@ -689,7 +741,7 @@ export function HyperledSettingsModal({
               dataTab="per-game"
               onClick={() => setActiveTab("per-game")}
             >
-              <FaGamepad />
+              <FaGamepad style={{ flexShrink: 0 }} />
               <span
                 style={{
                   overflow: "hidden",
@@ -705,31 +757,33 @@ export function HyperledSettingsModal({
               dataTab="settings"
               onClick={() => setActiveTab("settings")}
             >
-              <FaSlidersH />
+              <FaSlidersH style={{ flexShrink: 0 }} />
               <span>Settings</span>
             </SegmentButton>
           </Focusable>
 
           <div
             style={{
-              marginTop: "-4px",
-              padding: "4px 10px",
+              height: "24px",
+              padding: "0 10px",
+              boxSizing: "border-box",
               borderRadius: "5px",
               backgroundColor: "rgba(0, 0, 0, 0.22)",
               border: "1px solid rgba(255, 255, 255, 0.07)",
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "6px 12px",
+              flexWrap: "nowrap",
+              gap: "14px",
             }}
           >
             <div
               style={{
-                display: "inline-flex",
+                display: "flex",
                 alignItems: "center",
-                gap: "12px",
-                flexShrink: 0,
+                gap: "10px",
+                minWidth: 0,
+                flex: 1,
               }}
             >
               <span
@@ -746,6 +800,7 @@ export function HyperledSettingsModal({
                         ? "#dce3ea"
                         : "rgba(255, 255, 255, 0.35)",
                   whiteSpace: "nowrap",
+                  flexShrink: 0,
                 }}
               >
                 {cpuUsage?.signal ?? "HDR/SDR"}
@@ -758,50 +813,166 @@ export function HyperledSettingsModal({
                   flexShrink: 0,
                 }}
               />
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  minWidth: 0,
+                  flex: 1,
+                }}
+              >
+                {customGameActive ? (
+                  <FaGamepad
+                    style={{
+                      fontSize: "11px",
+                      color: "#81c784",
+                      flexShrink: 0,
+                    }}
+                  />
+                ) : (
+                  <FaPalette
+                    style={{
+                      fontSize: "10px",
+                      color: "#81c784",
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+                <ScrollingProfileLabel text={runningGameToastText} />
+              </div>
             </div>
+
+            <div
+              style={{
+                position: "relative",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "flex-end",
+                flexShrink: 0,
+              }}
+            >
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "10px",
+                  visibility: showInlineSuccess ? "hidden" : "visible",
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "9.5px",
+                    fontWeight: 700,
+                    letterSpacing: "0.06em",
+                    lineHeight: 1.2,
+                    textTransform: "uppercase",
+                    color: "rgba(255, 255, 255, 0.45)",
+                    flexShrink: 0,
+                  }}
+                >
+                  CPU
+                </span>
+                <span
+                  style={{
+                    width: "1px",
+                    height: "11px",
+                    backgroundColor: "rgba(255, 255, 255, 0.12)",
+                    flexShrink: 0,
+                  }}
+                />
+                <CpuProcessItem label="HyperHDR" stat={cpuUsage?.hyperhdr} />
+                <span
+                  style={{
+                    width: "1px",
+                    height: "11px",
+                    backgroundColor: "rgba(255, 255, 255, 0.12)",
+                    flexShrink: 0,
+                  }}
+                />
+                <CpuProcessItem label="Bridge" stat={cpuUsage?.bridge} />
+              </div>
+
+              {showInlineSuccess && status && (
+                <div
+                  style={{
+                    position: "absolute",
+                    right: 0,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    maxWidth: "100%",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "1px 8px",
+                    borderRadius: "3px",
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    lineHeight: 1.25,
+                    backgroundColor: "rgba(76, 175, 80, 0.2)",
+                    border: "1px solid rgba(76, 175, 80, 0.5)",
+                    color: "#a5d6a7",
+                    pointerEvents: "none",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  <FaCheckCircle style={{ fontSize: "10px", flexShrink: 0 }} />
+                  <span
+                    style={{
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {status.text}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {showHeaderError && status && (
             <div
               style={{
                 display: "flex",
                 alignItems: "center",
-                flexWrap: "wrap",
-                gap: "6px 12px",
-                flex: 1,
-                justifyContent: "flex-end",
+                gap: "6px",
+                padding: "4px 8px",
+                borderRadius: "4px",
+                fontSize: "11px",
+                fontWeight: 500,
+                lineHeight: 1.3,
+                backgroundColor: "rgba(244, 67, 54, 0.16)",
+                border: "1px solid rgba(244, 67, 54, 0.45)",
+                color: "#ff8a80",
               }}
             >
-              <span
-                style={{
-                  fontSize: "9.5px",
-                  fontWeight: 700,
-                  letterSpacing: "0.06em",
-                  lineHeight: 1.2,
-                  textTransform: "uppercase",
-                  color: "rgba(255, 255, 255, 0.45)",
-                  flexShrink: 0,
-                }}
-              >
-                CPU
-              </span>
-              <span
-                style={{
-                  width: "1px",
-                  height: "11px",
-                  backgroundColor: "rgba(255, 255, 255, 0.12)",
-                  flexShrink: 0,
-                }}
-              />
-              <CpuProcessItem label="HyperHDR" stat={cpuUsage?.hyperhdr} />
-              <span
-                style={{
-                  width: "1px",
-                  height: "11px",
-                  backgroundColor: "rgba(255, 255, 255, 0.12)",
-                  flexShrink: 0,
-                }}
-              />
-              <CpuProcessItem label="Bridge" stat={cpuUsage?.bridge} />
+              <FaExclamationCircle style={{ flexShrink: 0 }} />
+              <span>{status.text}</span>
             </div>
-          </div>
+          )}
+
+          {isDebugFileController && (
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                alignSelf: "flex-start",
+                gap: "6px",
+                padding: "3px 8px",
+                borderRadius: "4px",
+                fontSize: "10.5px",
+                fontWeight: 600,
+                lineHeight: 1.3,
+                backgroundColor: "rgba(255, 183, 77, 0.16)",
+                border: "1px solid rgba(255, 183, 77, 0.45)",
+                color: "#ffb74d",
+              }}
+            >
+              <FaExclamationTriangle style={{ flexShrink: 0 }} />
+              <span>Please set up your LED controller in HyperHDR.</span>
+            </div>
+          )}
         </div>
 
         {/* Scrollable Tab Body */}
