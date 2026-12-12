@@ -1065,7 +1065,6 @@ export function HyperledSettingsModal({
           {activeTab === "settings" && (
             <SettingsTabContent
               onCloseModal={() => closeModal?.()}
-              webUiInfo={webUiInfo}
               onPerProfileCaptureResolutionChange={setPerProfileCaptureResolution}
               onShowHdrOptionChange={setShowHdrOption}
               getModalWindow={getModalWindow}

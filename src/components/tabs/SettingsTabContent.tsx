@@ -11,9 +11,9 @@
  *   multi-fallback Decky Loader restart confirmation.
  */
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
-import { ConfirmModal, DialogButton, Field, Navigation, PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
+import { ConfirmModal, DialogButton, Field, PanelSection, PanelSectionRow, ToggleField, showModal } from "@decky/ui";
 import { toaster } from "@decky/api";
-import { FaCheckCircle, FaDownload, FaExclamationCircle, FaExternalLinkAlt, FaSyncAlt } from "react-icons/fa";
+import { FaCheckCircle, FaDownload, FaExclamationCircle, FaSyncAlt } from "react-icons/fa";
 import { applyUpdate, checkForUpdates, formatLastChecked, getDesktopCaptureInfo, getKmsMonitors, getStartupEffect, getUpdateStatus, restartDecky, saveStartupEffect } from "../../api";
 import { HyperledDropdown } from "../common/Controls";
 import { setStatusBanner } from "../StatusBanner";
@@ -21,22 +21,20 @@ import { CaptureResolutionField } from "../editor/CaptureControls";
 import { EffectConfigSection } from "../editor/EffectConfigSection";
 import { AUTO_APPLY_DEBOUNCE_MS, DEFAULT_FOREGROUND_EFFECT_CFG, KMS_MONITOR_POLICY_OPTIONS } from "../../constants";
 import { useAvailableEffects, useHardwareInfo, usePluginConfigDraft } from "../../hooks/usePluginState";
-import { ApplyUpdateResult, DropdownOptionEntry, EffectValue, HyperhdrForegroundEffectConfig, HyperhdrWebUiInfo, UpdateStatus } from "../../types";
+import { ApplyUpdateResult, DropdownOptionEntry, EffectValue, HyperhdrForegroundEffectConfig, UpdateStatus } from "../../types";
 import { getErrorMessage, normalizeForegroundEffectConfig, normalizeKmsMonitor } from "../../utils/normalize";
 
 /**
  * Tab content for global plugin preferences, HDR signaling/options, startup
- * effect configuration, Web UI shortcut, and updates.
+ * effect configuration, and updates.
  */
 export function SettingsTabContent({
   onCloseModal,
-  webUiInfo,
   onPerProfileCaptureResolutionChange,
   onShowHdrOptionChange,
   getModalWindow,
 }: {
   onCloseModal?: () => void;
-  webUiInfo: HyperhdrWebUiInfo | null;
   onPerProfileCaptureResolutionChange?: (enabled: boolean) => void;
   onShowHdrOptionChange?: (enabled: boolean) => void;
   getModalWindow?: () => Window | undefined;
@@ -391,24 +389,6 @@ export function SettingsTabContent({
     }
   };
 
-  const hyperhdrWebUiUrl = `http://127.0.0.1:${webUiInfo?.http_port ?? 8090}`;
-
-  const handleOpenHyperhdrWebUi = () => {
-    onCloseModal?.();
-    try {
-      Navigation.CloseSideMenus();
-    } catch {
-      // Ignore if side menus are already closed
-    }
-    setTimeout(() => {
-      try {
-        Navigation.NavigateToExternalWeb(hyperhdrWebUiUrl);
-      } catch {
-        window.open(hyperhdrWebUiUrl, "_blank");
-      }
-    }, 50);
-  };
-
   const actionBtnStyle: CSSProperties = {
     minWidth: "168px",
     width: "auto",
@@ -450,12 +430,6 @@ export function SettingsTabContent({
     });
   }
 
-  const hyperhdrAccessText = webUiInfo
-    ? webUiInfo.http_port === webUiInfo.https_port
-      ? `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port}`
-      : `HyperHDR is accessible on http://${webUiInfo.ip}:${webUiInfo.http_port} and https://${webUiInfo.ip}:${webUiInfo.https_port}`
-    : null;
-
   return (
     <div style={{ paddingTop: "2px" }}>
       <PanelSection>
@@ -474,7 +448,6 @@ export function SettingsTabContent({
             <div>
               HyperHDR settings save and apply automatically 2 seconds after any change.
             </div>
-            {hyperhdrAccessText && <div>{hyperhdrAccessText}</div>}
           </div>
         </PanelSectionRow>
       </PanelSection>
@@ -613,25 +586,6 @@ export function SettingsTabContent({
               checked={draft.debugLogging}
               onChange={(v) => updateDraft({ debugLogging: v }, true)}
             />
-          </div>
-        </PanelSectionRow>
-      </PanelSection>
-
-      <PanelSection title="HyperHDR Web UI">
-        <PanelSectionRow>
-          <div className="hyperled-transparent-field" style={{ width: "100%" }}>
-            <Field
-              label="Open HyperHDR Web UI"
-              description={`Open ${hyperhdrWebUiUrl} in Steam's built-in browser`}
-            >
-              <DialogButton
-                onClick={handleOpenHyperhdrWebUi}
-                style={actionBtnStyle}
-              >
-                <FaExternalLinkAlt />
-                <span>Open Web UI</span>
-              </DialogButton>
-            </Field>
           </div>
         </PanelSectionRow>
       </PanelSection>

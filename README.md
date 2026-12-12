@@ -138,8 +138,8 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 
 ### Integrated HyperHDR & Standalone Mode
 
-- **Bundled HyperHDR (Decky Plugin):** Release zips bundle a custom-patched headless **HyperHDR v22.0.0.0** AppImage (`bin/HyperHDR-custom.AppImage`, built via [`backend/patches/`](backend/patches/) and [`backend/Dockerfile`](backend/Dockerfile); see [HyperHDR Build Patches](docs/hyperhdr-patches.md)) adding live loopback settings updates, live HDR tone mapping, a pre-generated 3D LUT, and a streamlined Web UI (accessible directly via **Open HyperHDR Web UI** in the Settings tab).
-- **Standalone & Remote Installs:** Extract `HyperLED/bin/HyperHDR-custom.AppImage` and `HyperLED/bin/hyperled-bridge` from `HyperLED.zip` to run as systemd user services without Decky Loader, or stream FlatBuffers over TCP/IP to a remote HyperHDR server. See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md) and [`hyperled-bridge` CLI Switches, Socket Protocol & Build Flags](docs/hyperled-bridge-cli-and-sockets.md).
+- **Bundled Headless HyperHDR (Decky Plugin):** Release zips bundle a custom-patched **100% headless HyperHDR v22.0.0.0** AppImage (`bin/HyperHDR-custom.AppImage`, built against Debian 12 `bookworm` in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) and pinned via [`artifacts.lock.json`](artifacts.lock.json); see [Headless HyperHDR Build Patches](docs/hyperhdr-patches.md)) with zero LAN listeners (`WebServer` `:8090`/`:8092`, `SSDP` `:1900`, and TCP `:19400` disabled by default), ephemeral-secret loopback RPC (`127.0.0.1:19444`), a private `0700` FlatBuffers UNIX socket, live HDR 3D LUT tone mapping, and a pre-generated 3D LUT.
+- **Standalone & Remote Installs:** Prebuilt `x86_64` and `aarch64` binaries are published on [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge) and [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (and bundled inside `HyperLED.zip`) to run as systemd user services without Decky Loader or stream FlatBuffers over TCP/IP to a remote HyperHDR server. See [Standalone SteamOS Install Instructions](docs/extras/manual-install-instructions.md) and [`hyperled-bridge` CLI Switches, Socket Protocol & Build Flags](docs/hyperled-bridge-cli-and-sockets.md).
 
 ### Other Features
 
@@ -163,11 +163,12 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 │     │  2. Zero-copy GPU downscale to 128×72 RGB24 (~27 KB/frame)              │
 │     │  3. Sends FlatBuffers Register + Image packets (with TCP frame dedup)   │
 │     │                                                                         │
-│     └──► UNIX Socket (/tmp/hyperhdr-domain) ──► Bundled HyperHDR              │
+│     └──► Private UNIX Socket ($XDG_RUNTIME_DIR/hyperled/hyperhdr-flatbuf.sock) │
+│             └──► Bundled Headless HyperHDR (zero LAN ports)                   │
 │                                                                               │
 │  HyperLED Python Backend (main.py)                                            │
-│     └──► JSON-RPC (127.0.0.1:19444) ──► Profiles, Live HDR LUT, Calibration,  │
-│                                         Smoothing, Effects, On/Off            │
+│     └──► Loopback JSON-RPC (127.0.0.1:19444 + HYPERLED_RPC_SECRET)            │
+│             └──► Profiles, Live HDR LUT, Calibration, Smoothing, Effects      │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -283,10 +284,10 @@ HyperLED uses the **MIT License** (and keeps the original `decky-plugin-template
 
 ### Third-Party Licenses
 
-HyperLED includes a custom-patched build (`bin/HyperHDR-custom.AppImage`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)).
+HyperLED includes a custom-patched headless build (`bin/HyperHDR-custom.AppImage`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)) and [`hyperled-bridge`](https://github.com/wholee/HyperLED-bridge), both pinned by SHA-256 in [`artifacts.lock.json`](artifacts.lock.json).
 
-- **Corresponding Source & Patches:** All modifications applied to `HyperHDR` `v22.0.0.0` are provided in [`backend/patches/`](backend/patches/), and the reproducible build recipe for the AppImage is in [`backend/Dockerfile`](backend/Dockerfile). Upstream HyperHDR also bundles third-party components listed in `3RD_PARTY_LICENSES-HyperHDR` (including `fast-hdr` under GPLv3).
-- **Packaged Licenses:** In release builds, `LICENSE-HyperHDR` and `3RD_PARTY_LICENSES-HyperHDR` are packaged in `bin/`, and the AppImage includes HyperHDR's `LICENSE` and `3RD_PARTY_LICENSES` under `usr/share/licenses/hyperhdr/` along with the license files and package manifest (`PACKAGES.txt`) for bundled SteamOS Holo/Arch shared libraries (`Qt6`, `glib2`, `systemd-libs`, etc.) under `usr/share/licenses/system/`.
+- **Corresponding Source & Patches:** All modifications applied to `HyperHDR` `v22.0.0.0` and its reproducible Debian 12 (`bookworm`, `glibc 2.36`) build recipe are maintained in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (summarized in [docs/hyperhdr-patches.md](docs/hyperhdr-patches.md)). Upstream HyperHDR also bundles third-party components listed in `3RD_PARTY_LICENSES-HyperHDR` (including `fast-hdr` under GPLv3).
+- **Packaged Licenses:** In release builds, `LICENSE-HyperHDR` and `3RD_PARTY_LICENSES-HyperHDR` are packaged in `bin/`, and the AppImage includes HyperHDR's `LICENSE` and `3RD_PARTY_LICENSES` under `usr/share/licenses/hyperhdr/` along with the license files and package manifest (`PACKAGES.txt`) for bundled Debian 12 shared libraries (`Qt6`, `glib2`, `systemd`, etc.) under `usr/share/licenses/system/`.
 - **Frontend Libraries:** The Decky frontend uses `@decky/api` and `@decky/ui` (LGPL-2.1), `@decky/rollup` (BSD-3-Clause), `react-icons` (MIT), and `tslib` (0BSD).
 
 Report issues with this bundled HyperHDR build to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), not to upstream HyperHDR.

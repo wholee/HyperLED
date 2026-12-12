@@ -1,6 +1,6 @@
 # `hyperled-bridge` CLI Switches, Socket Protocol & Build Flags
 
-Reference for all command-line flags, `FLATBUF_*` environment variables, UNIX domain sockets, and compile-time feature flags supported by `hyperled-bridge` (see [`backend/bridge/`](../backend/bridge/)).
+Reference for all command-line flags, `FLATBUF_*` environment variables, UNIX domain sockets, and compile-time feature flags supported by `hyperled-bridge` (maintained in [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge)).
 
 ---
 
@@ -125,16 +125,16 @@ When `gamescope` is not running and `-D` is not set, `hyperled-bridge` automatic
 2. **`x11` (Xorg MIT-SHM / `XGetImage` — no prompts):** Used on Xorg Desktop Mode when `kms` is unavailable (automatically skipped on XWayland).
 3. **`portal` (Wayland `xdg-desktop-portal` ScreenCast):** Unprivileged Wayland fallback when `-N` is omitted, persisting a `restore_token` at `$XDG_STATE_HOME/hyperled/portal-restore-token`.
 
-### Compile-Time Backend Feature Flags (`backend/bridge/Makefile`)
+### Compile-Time Backend Feature Flags (`wholee/HyperLED-bridge/Makefile`)
 
-`backend/bridge/Makefile` supports building either the full multi-backend daemon or a minimal KMS-only binary (no `libpipewire`, `libsystemd`, or `libX11`, using a standalone `poll()` event loop):
+`Makefile` in [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge) supports building either the full multi-backend daemon or a minimal KMS-only binary (no `libpipewire`, `libsystemd`, or `libX11`, using a standalone `poll()` event loop):
 
 - **Full build (`PipeWire + Portal + KMS + X11`):**
   ```bash
-  make -C backend/bridge
+  make
   ```
 - **Minimal KMS-only build (`libdrm + EGL + GLESv2` only):**
   ```bash
-  make -C backend/bridge kms
+  make kms
   ```
 - **Custom backend combination:** override `HYPERLED_ENABLE_PIPEWIRE`, `HYPERLED_ENABLE_PORTAL`, `HYPERLED_ENABLE_X11`, and/or `HYPERLED_ENABLE_KMS` (`0` or `1`).
