@@ -14,6 +14,16 @@
           "sha256": "603c9174ddb3a17539365e202681191975d0b85baa674862a572fdd36c69f89b"
         }
       },
+      "aarch64": {
+        "appimage": {
+          "filename": "HyperHDR-headless-linux-aarch64.AppImage",
+          "sha256": "87dd1447450facea3aa95161d4f9b9eb6e5471236c596d6aa25e93348d5bdc35"
+        },
+        "appdir_tar_zst": {
+          "filename": "HyperHDR-headless-linux-aarch64.tar.zst",
+          "sha256": "5f6902e3844f777504b36a1d0a7795d7d6d6d7c1d2ab5995ccc2110a4854ea9e"
+        }
+      },
       "common": {
         "license": {
           "filename": "LICENSE-HyperHDR",
