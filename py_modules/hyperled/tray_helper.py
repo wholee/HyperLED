@@ -1111,22 +1111,69 @@ class HyperledTrayDaemon:
                 self.lib.sd_bus_send(self.bus, sig, None)
                 self.lib.sd_bus_message_unref(sig)
 
-        lay_sig = ctypes.c_void_p()
+        # Hosts (libdbusmenu-qt / KDE Plasma) toggle a clicked radio item locally
+        # and only re-fetch one level below the parent named in LayoutUpdated, so
+        # radio items inside submenus never learn that their siblings were
+        # unchecked. Push authoritative properties for every item explicitly and
+        # invalidate each submenu as well as the root.
+        self._emit_items_properties_updated()
+        for parent_id in (ID_ROOT, ID_PROFILE_SUBMENU, ID_MONITOR_SUBMENU):
+            lay_sig = ctypes.c_void_p()
+            if (
+                self.lib.sd_bus_message_new_signal(
+                    self.bus,
+                    ctypes.byref(lay_sig),
+                    MENU_OBJ_PATH.encode("utf-8"),
+                    MENU_IFACE.encode("utf-8"),
+                    b"LayoutUpdated",
+                )
+                >= 0
+                and lay_sig.value
+            ):
+                self._append_uint32(lay_sig, self.revision)
+                self._append_int32(lay_sig, parent_id)
+                self.lib.sd_bus_send(self.bus, lay_sig, None)
+                self.lib.sd_bus_message_unref(lay_sig)
+
+    def _emit_items_properties_updated(self) -> None:
+        """Emit ``ItemsPropertiesUpdated`` with the full property set of every menu item."""
+        sig = ctypes.c_void_p()
         if (
             self.lib.sd_bus_message_new_signal(
                 self.bus,
-                ctypes.byref(lay_sig),
+                ctypes.byref(sig),
                 MENU_OBJ_PATH.encode("utf-8"),
                 MENU_IFACE.encode("utf-8"),
-                b"LayoutUpdated",
+                b"ItemsPropertiesUpdated",
             )
-            >= 0
-            and lay_sig.value
+            < 0
+            or not sig.value
         ):
-            self._append_uint32(lay_sig, self.revision)
-            self._append_int32(lay_sig, ID_ROOT)
-            self.lib.sd_bus_send(self.bus, lay_sig, None)
-            self.lib.sd_bus_message_unref(lay_sig)
+            return
+        try:
+            if self.lib.sd_bus_message_open_container(sig, b"a", b"(ia{sv})") < 0:
+                return
+            for item_id, node in self._nodes_by_id.items():
+                if item_id == ID_ROOT:
+                    continue
+                if self.lib.sd_bus_message_open_container(sig, b"r", b"ia{sv}") < 0:
+                    return
+                self._append_int32(sig, item_id)
+                if self.lib.sd_bus_message_open_container(sig, b"a", b"{sv}") < 0:
+                    return
+                for k, (vtype, val) in node["props"].items():
+                    if self._append_dict_entry_variant(sig, k, vtype, val) < 0:
+                        return
+                self.lib.sd_bus_message_close_container(sig)
+                self.lib.sd_bus_message_close_container(sig)
+            self.lib.sd_bus_message_close_container(sig)
+            # removedProps: a(ias) (empty)
+            if self.lib.sd_bus_message_open_container(sig, b"a", b"(ias)") < 0:
+                return
+            self.lib.sd_bus_message_close_container(sig)
+            self.lib.sd_bus_send(self.bus, sig, None)
+        finally:
+            self.lib.sd_bus_message_unref(sig)
 
     def _handle_item_click(self, item_id: int) -> None:
         action = self._click_actions.get(int(item_id))
@@ -1137,7 +1184,9 @@ class HyperledTrayDaemon:
         self.ipc.request(wire_cmd, timeout=3.0)
         if cmd != "OPEN_WEB":
             self.refresh_status()
-            self.emit_updates()
+        # Always re-sync: even re-clicking the already selected radio item makes
+        # the host flip it locally although our model did not change.
+        self.emit_updates()
 
     # ---------------------------------------------------
     # Object & Match Callbacks
