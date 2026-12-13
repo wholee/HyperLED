@@ -102,6 +102,7 @@
         <div class="btn-row">
           <button id="btn-test-direction" type="button" class="btn">Highlight Physical LED #1 &amp; Direction</button>
           <button id="btn-live-colors" type="button" class="btn">Show Live LED Colors</button>
+          <button id="btn-live-video" type="button" class="btn">Show Live Streamed Video</button>
         </div>
 
         <div class="form-grid">
@@ -171,16 +172,25 @@
     <main id="tab-profile" class="tab-panel hidden">
       <section class="card">
         <h2>Profile Selection</h2>
+        <div class="profile-mode-bar">
+          <div class="profile-mode-info">
+            <span id="prof-mode-badge" class="mode-badge">Auto</span>
+            <span id="prof-mode-text" class="muted">Active: Global profile</span>
+          </div>
+          <div class="btn-row" style="margin:0;">
+            <button id="btn-prof-auto" type="button" class="btn btn-primary hidden">Return to Auto</button>
+            <button id="btn-prof-pin" type="button" class="btn">Pin Selected</button>
+          </div>
+        </div>
         <div class="form-grid">
           <label class="field">
             <span>Editing Profile</span>
             <select id="prof-select"></select>
           </label>
           <div class="field">
-            <span>New Custom Game Profile (Steam App ID &amp; Title)</span>
+            <span>New Profile (Preset or Auto-Matched)</span>
             <div class="inline-inputs">
-              <input id="new-prof-id" type="text" placeholder="App ID (e.g. 1091500)" />
-              <input id="new-prof-name" type="text" placeholder="Game Title" />
+              <input id="new-prof-name" type="text" placeholder="Name (e.g. Cinema, Night, Cyberpunk 2077)" />
               <button id="btn-create-prof" type="button" class="btn">Create</button>
             </div>
           </div>
@@ -191,6 +201,41 @@
             <span><strong>Enable LEDs for This Profile</strong></span>
           </label>
           <button id="btn-delete-prof" type="button" class="btn btn-danger hidden">Delete Custom Profile</button>
+        </div>
+      </section>
+
+      <section id="card-match-rules" class="card hidden">
+        <h2>Auto-Activation Rules</h2>
+        <p class="muted" style="margin-top:0;">
+          Automatically activate this profile when any rule below matches. Leave all fields empty to use this profile as a manual preset from the Tray or Web UI.
+        </p>
+        <div class="field" style="margin-bottom:12px;">
+          <span>Quick-Add from Currently Running Apps</span>
+          <div class="inline-inputs">
+            <select id="detected-app-select">
+              <option value="">Click Refresh to scan running apps...</option>
+            </select>
+            <button id="btn-refresh-apps" type="button" class="btn">Refresh</button>
+            <button id="btn-add-detected-app" type="button" class="btn">Add Rule</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span>Steam App IDs (comma-separated)</span>
+            <input id="match-steam-ids" type="text" placeholder="e.g. 1091500, 1245620" />
+          </label>
+          <label class="field">
+            <span>Executables / Processes (Linux or .exe)</span>
+            <input id="match-executables" type="text" placeholder="e.g. mpv, vlc, kodi, Cyberpunk2077.exe" />
+          </label>
+          <label class="field">
+            <span>Playing Media Players (MPRIS D-Bus)</span>
+            <input id="match-mpris" type="text" placeholder="e.g. mpv, vlc, kodi, firefox" />
+          </label>
+          <label class="field">
+            <span>Focused Window Classes (X11 WM_CLASS)</span>
+            <input id="match-wm-classes" type="text" placeholder="e.g. mpv, org.kde.haruna" />
+          </label>
         </div>
       </section>
 
@@ -397,6 +442,10 @@
         <label class="toggle-row">
           <input id="cfg-tray" type="checkbox" checked />
           <span><strong>Desktop Mode Tray Icon</strong> — Show HyperLED in the SteamOS Desktop Mode system tray when Decky is unavailable or only accessible in Big Picture Mode</span>
+        </label>
+        <label class="toggle-row">
+          <input id="cfg-auto-profiles" type="checkbox" checked />
+          <span><strong>Automatic Desktop Profile Switching</strong> — Switch profiles automatically based on running Steam games, apps, and playing media players</span>
         </label>
         <label class="toggle-row">
           <input id="cfg-debug" type="checkbox" />

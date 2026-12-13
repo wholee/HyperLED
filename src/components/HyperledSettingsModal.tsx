@@ -14,12 +14,13 @@
  * - Hosts in-modal stacked overlays (`DropdownSelectOverlay` and
  *   `ColorMatrixOverlay`) via React context with deterministic focus restoration.
  */
-import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Focusable, ModalRoot, Navigation, SideMenu } from "@decky/ui";
-import { FaCheckCircle, FaExclamationCircle, FaExclamationTriangle, FaGamepad, FaLightbulb, FaPalette, FaSlidersH } from "react-icons/fa";
+import { FaCheckCircle, FaExclamationCircle, FaExclamationTriangle, FaGamepad, FaInfoCircle, FaLightbulb, FaPalette, FaSlidersH } from "react-icons/fa";
 import { getConfig, getCpuUsage, getGameProfile, getHyperhdrWebUiInfo } from "../api";
-import { useStatusBanner } from "./StatusBanner";
+import { ensureStatusBannerMinDuration, getStatusBannerPalette, resolveStatusBannerTone, useStatusBanner } from "./StatusBanner";
 import { SegmentButton } from "./common/Controls";
+import { ScrollingLabel } from "./common/ScrollingLabel";
 import { ColorMatrixOverlayContext, DropdownOverlayContext } from "./common/OverlayContexts";
 import { ColorMatrixOverlay, DropdownSelectOverlay } from "./overlays/Overlays";
 import { MasterSettingsTabContent } from "./tabs/MasterSettingsTabContent";
@@ -98,166 +99,6 @@ function CpuProcessItem({
           {formatCpuPct(stat, "avg_30s")}
         </span>
       </span>
-    </div>
-  );
-}
-
-const PROFILE_MARQUEE_GAP_PX = 36;
-const PROFILE_MARQUEE_SPEED_PX_PER_SEC = 32;
-// Hold still at the start for the first 24% of each loop before scrolling.
-const PROFILE_MARQUEE_SCROLL_PHASE_RATIO = 0.76;
-
-/**
- * Single-line label that stays static when it fits and smoothly marquee-scrolls
- * in a seamless loop (with a pause at the start) when long game titles exceed
- * the available width.
- *
- * Set `fillContainer={false}` inside centered containers (such as `SegmentButton`)
- * so non-overflowing labels shrink-wrap and stay centered instead of left-aligning.
- */
-function ScrollingLabel({
-  text,
-  fillContainer = true,
-  textStyle,
-}: {
-  text: string;
-  fillContainer?: boolean;
-  textStyle?: CSSProperties;
-}) {
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const measureRef = useRef<HTMLSpanElement | null>(null);
-  const [marquee, setMarquee] = useState<{
-    forText: string;
-    overflowing: boolean;
-    shiftPx: number;
-  }>({ forText: text, overflowing: false, shiftPx: 0 });
-
-  useEffect(() => {
-    const viewportEl = viewportRef.current;
-    const measureEl = measureRef.current;
-    if (!viewportEl || !measureEl) return;
-
-    let latestVw = viewportEl.clientWidth;
-    let latestTw = measureEl.scrollWidth;
-
-    const applyMeasurement = (vw: number, tw: number) => {
-      if (vw <= 0 || tw <= 0) return;
-
-      setMarquee((prev) => {
-        const sameText = prev.forText === text;
-        // Small hysteresis prevents 1-2px width fluctuations (e.g. CPU switching
-        // between 1-digit and 2-digit percentages) from toggling marquee state.
-        const nextOverflowing =
-          sameText && prev.overflowing ? tw > vw - 2 : tw > vw + 1;
-        const nextShift = nextOverflowing
-          ? Number((tw + PROFILE_MARQUEE_GAP_PX).toFixed(2))
-          : 0;
-        if (
-          sameText &&
-          prev.overflowing === nextOverflowing &&
-          Math.abs(prev.shiftPx - nextShift) < 0.5
-        ) {
-          return prev;
-        }
-        return {
-          forText: text,
-          overflowing: nextOverflowing,
-          shiftPx: nextShift,
-        };
-      });
-    };
-
-    applyMeasurement(latestVw, latestTw);
-
-    const win = viewportEl.ownerDocument.defaultView;
-    const ObserverCtor = win?.ResizeObserver ?? ResizeObserver;
-    if (typeof ObserverCtor === "undefined") return;
-
-    const observer = new ObserverCtor((entries) => {
-      for (const entry of entries) {
-        if (entry.target === viewportEl) {
-          latestVw = entry.contentRect.width;
-        } else if (entry.target === measureEl) {
-          latestTw = entry.contentRect.width;
-        }
-      }
-      applyMeasurement(latestVw, latestTw);
-    });
-    observer.observe(viewportEl);
-    observer.observe(measureEl);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [text]);
-
-  const activeOverflow =
-    marquee.forText === text && marquee.overflowing && marquee.shiftPx > 0;
-  const scrollSeconds = activeOverflow
-    ? Math.max(3.5, marquee.shiftPx / PROFILE_MARQUEE_SPEED_PX_PER_SEC)
-    : 0;
-  const totalDurationSeconds =
-    scrollSeconds > 0 ? scrollSeconds / PROFILE_MARQUEE_SCROLL_PHASE_RATIO : 0;
-
-  const resolvedTextStyle: CSSProperties = {
-    display: "block",
-    whiteSpace: "nowrap",
-    ...textStyle,
-  };
-
-  return (
-    <div
-      ref={viewportRef}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        alignSelf: "stretch",
-        flex: fillContainer ? "1 1 0%" : "0 1 auto",
-        minWidth: 0,
-        overflow: "hidden",
-        whiteSpace: "nowrap",
-        fontSize: textStyle?.fontSize ?? "inherit",
-        lineHeight: textStyle?.lineHeight ?? "inherit",
-        ...(activeOverflow
-          ? {
-              maskImage:
-                "linear-gradient(to right, #000 calc(100% - 14px), transparent 100%)",
-              WebkitMaskImage:
-                "linear-gradient(to right, #000 calc(100% - 14px), transparent 100%)",
-            }
-          : undefined),
-      }}
-    >
-      <div
-        key={text}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          whiteSpace: "nowrap",
-          lineHeight: "inherit",
-          willChange: activeOverflow ? "transform" : "auto",
-          ["--hyperled-marquee-shift" as string]: `-${marquee.shiftPx}px`,
-          animation:
-            activeOverflow && totalDurationSeconds > 0
-              ? `hyperled-profile-marquee ${totalDurationSeconds.toFixed(2)}s linear infinite`
-              : "none",
-        }}
-      >
-        <span ref={measureRef} style={resolvedTextStyle}>
-          {text}
-        </span>
-        {activeOverflow && (
-          <span
-            aria-hidden="true"
-            style={{
-              ...resolvedTextStyle,
-              paddingLeft: `${PROFILE_MARQUEE_GAP_PX}px`,
-            }}
-          >
-            {text}
-          </span>
-        )}
-      </div>
     </div>
   );
 }
@@ -527,12 +368,11 @@ export function HyperledSettingsModal({
     webUiInfo?.is_debug_file_controller ||
       webUiInfo?.controller_type?.toLowerCase() === "file"
   );
-  const showInlineSuccess = Boolean(
-    status && !status.isError && !colorMatrixPopup
-  );
-  const showHeaderError = Boolean(
-    status && status.isError && !colorMatrixPopup
-  );
+  const activeHeaderNotification = !colorMatrixPopup ? status : null;
+  const notificationTone = activeHeaderNotification
+    ? resolveStatusBannerTone(activeHeaderNotification)
+    : "success";
+  const notificationPalette = getStatusBannerPalette(notificationTone);
 
   return (
     <ModalRoot
@@ -617,8 +457,8 @@ export function HyperledSettingsModal({
         .hyperled-master-tab [class*="gamepaddialog_Field_"].gpfocus,
         .hyperled-master-tab [class*="gamepaddialog_Field_"].gpfocuswithin,
         .hyperled-master-tab [class*="gamepaddialog_Field_"]:focus-within,
-        .hyperled-master-tab [class*="PanelSectionRow"]:not(.hyperled-danger-row):not(.hyperled-primary-row).gpfocuswithin,
-        .hyperled-master-tab [class*="PanelSectionRow"]:not(.hyperled-danger-row):not(.hyperled-primary-row):focus-within {
+        .hyperled-master-tab [class*="PanelSectionRow"]:not(.hyperled-danger-row):not(.hyperled-primary-row):not(:has(.hyperled-layout-split)).gpfocuswithin,
+        .hyperled-master-tab [class*="PanelSectionRow"]:not(.hyperled-danger-row):not(.hyperled-primary-row):not(:has(.hyperled-layout-split)):focus-within {
           background-color: rgba(255, 255, 255, 0.12) !important;
           box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85) !important;
           border-radius: 6px !important;
@@ -658,8 +498,30 @@ export function HyperledSettingsModal({
         }
         .hyperled-color-matrix-popup input[class*="DialogInput"].gpfocus,
         .hyperled-color-matrix-popup input[class*="DialogInput"]:focus,
-        .hyperled-color-matrix-popup input[class*="DialogInput"]:focus-visible {
+        .hyperled-color-matrix-popup input[class*="DialogInput"]:focus-visible,
+        .hyperled-stepper-input input[class*="DialogInput"].gpfocus,
+        .hyperled-stepper-input input[class*="DialogInput"]:focus,
+        .hyperled-stepper-input input[class*="DialogInput"]:focus-visible {
           box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85) !important;
+        }
+        .hyperled-stepper-input .gamepaddialog_Field_S-_La,
+        .hyperled-stepper-input [class*="gamepaddialog_Field_"] {
+          padding: 0 !important;
+          margin: 0 !important;
+          min-height: 0 !important;
+        }
+        .hyperled-stepper-input input[class*="DialogInput"] {
+          height: 30px !important;
+          min-height: 30px !important;
+          padding: 2px 4px !important;
+          text-align: center !important;
+          font-size: 14px !important;
+          font-weight: 700 !important;
+          font-variant-numeric: tabular-nums !important;
+          border-radius: 5px !important;
+          background-color: rgba(0, 0, 0, 0.36) !important;
+          border: 1px solid rgba(255, 255, 255, 0.16) !important;
+          box-sizing: border-box !important;
         }
         .hyperled-settings-modal button.hyperled-action-btn:not(:disabled).gpfocus,
         .hyperled-settings-modal button.hyperled-action-btn:not(:disabled):focus,
@@ -711,14 +573,6 @@ export function HyperledSettingsModal({
         }
         .hyperled-settings-modal #gabecubeaura-weather-topbar {
           display: none !important;
-        }
-        @keyframes hyperled-profile-marquee {
-          0%, 24% {
-            transform: translate3d(0, 0, 0);
-          }
-          100% {
-            transform: translate3d(var(--hyperled-marquee-shift, 0px), 0, 0);
-          }
         }
       `}</style>
 
@@ -811,116 +665,155 @@ export function HyperledSettingsModal({
             </SegmentButton>
           </Focusable>
 
-          <div
-            style={{
-              height: "24px",
-              padding: "0 10px",
-              boxSizing: "border-box",
-              borderRadius: "5px",
-              backgroundColor: "rgba(0, 0, 0, 0.22)",
-              border: "1px solid rgba(255, 255, 255, 0.07)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "nowrap",
-              gap: "14px",
-            }}
-          >
+          {activeHeaderNotification ? (
             <div
               style={{
+                width: "100%",
+                maxWidth: "100%",
+                height: "24px",
+                padding: "0 10px",
+                boxSizing: "border-box",
+                borderRadius: "5px",
+                backgroundColor: notificationPalette.backgroundColor,
+                border: notificationPalette.border,
+                color: notificationPalette.color,
                 display: "flex",
                 alignItems: "center",
-                alignSelf: "stretch",
-                gap: "10px",
+                gap: "6px",
                 minWidth: 0,
-                flex: 1,
+                overflow: "hidden",
               }}
             >
-              <span
-                style={{
-                  display: "block",
-                  fontSize: "10px",
-                  fontWeight: 700,
-                  letterSpacing: "0.06em",
+              {notificationTone === "error" ? (
+                <FaExclamationCircle
+                  style={{ display: "block", fontSize: "11px", flexShrink: 0 }}
+                />
+              ) : notificationTone === "info" ? (
+                <FaInfoCircle
+                  style={{ display: "block", fontSize: "11px", flexShrink: 0 }}
+                />
+              ) : (
+                <FaCheckCircle
+                  style={{ display: "block", fontSize: "11px", flexShrink: 0 }}
+                />
+              )}
+              <ScrollingLabel
+                text={activeHeaderNotification.text}
+                fillContainer
+                variant="notification"
+                resetKey={activeHeaderNotification.id}
+                onOverflowDurationMs={ensureStatusBannerMinDuration}
+                textStyle={{
+                  fontSize: "10.5px",
+                  fontWeight: 600,
                   lineHeight: 1.2,
-                  textTransform: "uppercase",
-                  color:
-                    cpuUsage?.signal === "HDR"
-                      ? "#74c0fc"
-                      : cpuUsage?.signal === "SDR"
-                        ? "#dce3ea"
-                        : "rgba(255, 255, 255, 0.35)",
-                  whiteSpace: "nowrap",
-                  flexShrink: 0,
-                }}
-              >
-                {cpuUsage?.signal ?? "HDR/SDR"}
-              </span>
-              <span
-                style={{
-                  width: "1px",
-                  height: "11px",
-                  backgroundColor: "rgba(255, 255, 255, 0.12)",
-                  flexShrink: 0,
+                  color: notificationPalette.color,
                 }}
               />
+            </div>
+          ) : (
+            <div
+              style={{
+                height: "24px",
+                padding: "0 10px",
+                boxSizing: "border-box",
+                borderRadius: "5px",
+                backgroundColor: "rgba(0, 0, 0, 0.22)",
+                border: "1px solid rgba(255, 255, 255, 0.07)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "nowrap",
+                gap: "14px",
+              }}
+            >
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
                   alignSelf: "stretch",
-                  gap: "5px",
+                  gap: "10px",
                   minWidth: 0,
                   flex: 1,
                 }}
               >
-                {customGameActive ? (
-                  <FaGamepad
-                    style={{
-                      display: "block",
-                      fontSize: "11px",
-                      color: "#81c784",
-                      flexShrink: 0,
-                    }}
-                  />
-                ) : (
-                  <FaPalette
-                    style={{
-                      display: "block",
-                      fontSize: "10px",
-                      color: "#81c784",
-                      flexShrink: 0,
-                    }}
-                  />
-                )}
-                <ScrollingLabel
-                  text={runningGameToastText}
-                  fillContainer
-                  textStyle={{
-                    fontSize: "10.5px",
-                    fontWeight: 600,
+                <span
+                  style={{
+                    display: "block",
+                    fontSize: "10px",
+                    fontWeight: 700,
+                    letterSpacing: "0.06em",
                     lineHeight: 1.2,
-                    color: "#a5d6a7",
+                    textTransform: "uppercase",
+                    color:
+                      cpuUsage?.signal === "HDR"
+                        ? "#74c0fc"
+                        : cpuUsage?.signal === "SDR"
+                          ? "#dce3ea"
+                          : "rgba(255, 255, 255, 0.35)",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
+                  }}
+                >
+                  {cpuUsage?.signal ?? "HDR/SDR"}
+                </span>
+                <span
+                  style={{
+                    width: "1px",
+                    height: "11px",
+                    backgroundColor: "rgba(255, 255, 255, 0.12)",
+                    flexShrink: 0,
                   }}
                 />
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    alignSelf: "stretch",
+                    gap: "5px",
+                    minWidth: 0,
+                    flex: 1,
+                  }}
+                >
+                  {customGameActive ? (
+                    <FaGamepad
+                      style={{
+                        display: "block",
+                        fontSize: "11px",
+                        color: "#81c784",
+                        flexShrink: 0,
+                      }}
+                    />
+                  ) : (
+                    <FaPalette
+                      style={{
+                        display: "block",
+                        fontSize: "10px",
+                        color: "#81c784",
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                  <ScrollingLabel
+                    text={runningGameToastText}
+                    fillContainer
+                    textStyle={{
+                      fontSize: "10.5px",
+                      fontWeight: 600,
+                      lineHeight: 1.2,
+                      color: "#a5d6a7",
+                    }}
+                  />
+                </div>
               </div>
-            </div>
 
-            <div
-              style={{
-                position: "relative",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "flex-end",
-                flexShrink: 0,
-              }}
-            >
               <div
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
+                  justifyContent: "flex-end",
                   gap: "10px",
-                  visibility: showInlineSuccess ? "hidden" : "visible",
+                  flexShrink: 0,
                 }}
               >
                 <span
@@ -955,63 +848,6 @@ export function HyperledSettingsModal({
                 />
                 <CpuProcessItem label="Bridge" stat={cpuUsage?.bridge} />
               </div>
-
-              {showInlineSuccess && status && (
-                <div
-                  style={{
-                    position: "absolute",
-                    right: 0,
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    maxWidth: "100%",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                    padding: "1px 8px",
-                    borderRadius: "3px",
-                    fontSize: "10.5px",
-                    fontWeight: 600,
-                    lineHeight: 1.25,
-                    backgroundColor: "rgba(76, 175, 80, 0.2)",
-                    border: "1px solid rgba(76, 175, 80, 0.5)",
-                    color: "#a5d6a7",
-                    pointerEvents: "none",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <FaCheckCircle style={{ fontSize: "10px", flexShrink: 0 }} />
-                  <span
-                    style={{
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {status.text}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {showHeaderError && status && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "4px 8px",
-                borderRadius: "4px",
-                fontSize: "11px",
-                fontWeight: 500,
-                lineHeight: 1.3,
-                backgroundColor: "rgba(244, 67, 54, 0.16)",
-                border: "1px solid rgba(244, 67, 54, 0.45)",
-                color: "#ff8a80",
-              }}
-            >
-              <FaExclamationCircle style={{ flexShrink: 0 }} />
-              <span>{status.text}</span>
             </div>
           )}
 
@@ -1046,7 +882,7 @@ export function HyperledSettingsModal({
             ensureBottomFocusVisible(
               scrollBodyRef.current,
               e.target,
-              '.hyperled-transparent-field, .hyperled-danger-btn, .hyperled-primary-btn, .gamepaddialog_Field_S-_La, [class*="PanelSectionRow"]'
+              '.hyperled-transparent-field, .hyperled-stepper-card, .hyperled-danger-btn, .hyperled-primary-btn, .hyperled-action-btn, .gamepaddialog_Field_S-_La, [class*="PanelSectionRow"]'
             )
           }
           style={{

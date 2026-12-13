@@ -5,7 +5,7 @@
  * `@decky/ui` gamepad-navigable controls inside SteamOS Gaming Mode and clean
  * responsive HTML/CSS widgets inside the standalone/Desktop Mode Web UI.
  */
-import { ReactElement, ReactNode, createContext, useContext } from "react";
+import { CSSProperties, ReactElement, ReactNode, createContext, useContext } from "react";
 import { UiOptionEntry } from "./types";
 
 export interface SectionProps {
@@ -63,6 +63,27 @@ export interface ButtonProps {
   children: ReactNode;
 }
 
+export interface NumberStepperProps {
+  label: string;
+  sublabel?: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  coarseStep?: number;
+  orientation?: "horizontal" | "vertical";
+  disabled?: boolean;
+  onChange: (value: number) => void;
+  onFocusChange?: (focused: boolean) => void;
+}
+
+export interface FocusGroupProps {
+  direction?: "row" | "column";
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}
+
 export type NavDirection = "up" | "down" | "left" | "right";
 
 /**
@@ -75,6 +96,10 @@ export interface CaptureSurfaceProps {
   children: ReactNode;
   onDirection: (dir: NavDirection) => void;
   onActivate: () => void;
+  /** X button (or 'x' key). */
+  onSecondary?: () => void;
+  /** Y button (or 'y' key). */
+  onOptions?: () => void;
   /** L1 / R1 (or PageUp / PageDown). */
   onBumper?: (delta: -1 | 1) => void;
   /** B / Escape pressed (fired once per press, not on auto-repeat). */
@@ -91,6 +116,10 @@ export interface HyperledPrimitives {
   Dropdown: (props: DropdownProps) => ReactElement | null;
   TextInput: (props: TextInputProps) => ReactElement | null;
   Button: (props: ButtonProps) => ReactElement | null;
+  /** Optional; shared widgets fall back to a standard HTML number stepper. */
+  NumberStepper?: (props: NumberStepperProps) => ReactElement | null;
+  /** Optional; shared widgets fall back to a plain `<div>` container. */
+  FocusGroup?: (props: FocusGroupProps) => ReactElement | null;
   /** Optional; shared widgets fall back to a keyboard-driven `<div tabIndex>`. */
   CaptureSurface?: (props: CaptureSurfaceProps) => ReactElement | null;
 }

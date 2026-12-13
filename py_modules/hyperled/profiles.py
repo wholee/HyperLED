@@ -25,6 +25,7 @@ import asyncio
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 import decky
@@ -299,8 +300,132 @@ class ProfilesMixin:
     def _is_auto_hdr_enabled(self) -> bool:
         return bool(self.config.get("auto_hdr", True))
 
+    @staticmethod
+    def _empty_profile_match() -> dict:
+        return {
+            "steam_app_ids": [],
+            "executables": [],
+            "wm_classes": [],
+            "mpris_players": [],
+        }
+
+    @classmethod
+    def _sanitize_profile_match(cls, raw: dict | None, app_id: str = "") -> dict:
+        """Sanitize optional auto-activation match rules for a profile."""
+        if str(app_id or "").strip() == "default":
+            return cls._empty_profile_match()
+        src = raw if isinstance(raw, dict) else {}
+
+        def _clean_list(key: str, *, lower: bool = False, steam_id: bool = False) -> list[str]:
+            items = src.get(key)
+            if isinstance(items, str):
+                items = [part for part in re.split(r"[,\n;]+", items)]
+            if not isinstance(items, list):
+                return []
+            out: list[str] = []
+            seen: set[str] = set()
+            for raw_item in items:
+                val = str(raw_item or "").strip()
+                if not val or len(val) > 128:
+                    continue
+                if steam_id:
+                    if not APP_ID_SAFE_RE.match(val):
+                        continue
+                if lower:
+                    val = val.lower()
+                if val not in seen:
+                    seen.add(val)
+                    out.append(val)
+                    if len(out) >= 32:
+                        break
+            return out
+
+        return {
+            "steam_app_ids": _clean_list("steam_app_ids", steam_id=True),
+            "executables": _clean_list("executables", lower=True),
+            "wm_classes": _clean_list("wm_classes", lower=True),
+            "mpris_players": _clean_list("mpris_players", lower=True),
+        }
+
+    @classmethod
+    def _effective_profile_match(cls, app_id: str, raw_match: dict | None) -> dict:
+        """Return effective match rules, preserving implicit numeric Steam App ID matching."""
+        clean_id = str(app_id or "").strip()
+        if clean_id == "default":
+            return cls._empty_profile_match()
+        sanitized = cls._sanitize_profile_match(raw_match, app_id=clean_id)
+        if (
+            raw_match is None
+            and clean_id.isdigit()
+            and clean_id not in sanitized["steam_app_ids"]
+        ):
+            sanitized["steam_app_ids"].insert(0, clean_id)
+        return sanitized
+
+    @staticmethod
+    def _has_profile_match_rules(match_cfg: dict | None) -> bool:
+        if not isinstance(match_cfg, dict):
+            return False
+        return any(
+            bool(match_cfg.get(k))
+            for k in ("steam_app_ids", "executables", "wm_classes", "mpris_players")
+        )
+
+    def _slugify_profile_id(self, name: str) -> str:
+        """Convert a human-readable profile name into a unique safe profile ID slug."""
+        raw = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(name or "").strip().lower()).strip("-_")
+        base = raw[:48] if raw else "profile"
+        if base == "default":
+            base = "profile"
+        candidate = base
+        idx = 2
+        while (self.games_dir / f"{candidate}.json").exists() or candidate == "default":
+            suffix = f"-{idx}"
+            candidate = f"{base[: 64 - len(suffix)]}{suffix}"
+            idx += 1
+        return candidate
+
+    def _find_profile_for_steam_app_id(self, steam_app_id: str) -> str | None:
+        """Resolve a saved profile ID matching ``steam_app_id`` (direct file or match rule)."""
+        clean_id = str(steam_app_id or "").strip()
+        if not clean_id or clean_id == "default" or not APP_ID_SAFE_RE.match(clean_id):
+            return None
+        direct_path = self._game_profile_path(clean_id)
+        if direct_path.is_file():
+            try:
+                data = json.loads(direct_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    eff = self._effective_profile_match(clean_id, data.get("match"))
+                    if "match" not in data or clean_id in eff["steam_app_ids"]:
+                        return clean_id
+            except Exception:
+                return clean_id
+        for entry in sorted(self.games_dir.glob("*.json")):
+            pid = entry.stem
+            if pid == "default" or not APP_ID_SAFE_RE.match(pid):
+                continue
+            try:
+                data = json.loads(entry.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    continue
+                eff = self._effective_profile_match(pid, data.get("match"))
+                if clean_id in eff["steam_app_ids"]:
+                    return pid
+            except Exception:
+                continue
+        return None
+
     def _resolve_active_profile_id(self) -> str:
         """Return the currently active saved profile ID, or ``'default'``."""
+        pinned = str(getattr(self, "_manual_pinned_profile", "") or "").strip()
+        if pinned == "default":
+            return "default"
+        if (
+            pinned
+            and APP_ID_SAFE_RE.match(pinned)
+            and self._game_profile_path(pinned).is_file()
+        ):
+            return pinned
         applied = str(self._active_applied_profile or "").strip()
         if applied == "default":
             return "default"
@@ -943,8 +1068,115 @@ class ProfilesMixin:
 
 
     async def get_active_profile_id(self) -> str:
-        """Frontend RPC: return the currently active profile ID (``'default'`` or game App ID)."""
+        """Frontend RPC: return the currently active profile ID (``'default'`` or profile ID)."""
         return self._resolve_active_profile_id()
+
+    async def get_profile_state(self) -> dict:
+        """Frontend RPC: return active profile, selection mode (auto/pinned), and match reason."""
+        active_id = self._resolve_active_profile_id()
+        active_name = "Global profile"
+        if active_id != "default":
+            try:
+                path = self._game_profile_path(active_id)
+                if path.is_file():
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict) and data.get("name"):
+                        active_name = str(data["name"]).strip() or active_id
+                    else:
+                        active_name = f"App {active_id}" if active_id.isdigit() else active_id
+            except Exception:
+                active_name = active_id
+
+        pinned = str(getattr(self, "_manual_pinned_profile", "") or "").strip()
+        return {
+            "active_profile": active_id,
+            "active_profile_name": active_name,
+            "mode": "pinned" if pinned else "auto",
+            "pinned_profile": pinned,
+            "auto_matched_profile": str(getattr(self, "_auto_matched_profile", "") or ""),
+            "auto_match_reason": str(getattr(self, "_auto_match_reason", "") or ""),
+            "auto_profile_switching": bool(self.config.get("auto_profile_switching", True)),
+        }
+
+    async def set_profile_auto_mode(self) -> str:
+        """Clear any manual profile pin and immediately re-apply the auto-detected profile."""
+        self._ensure_locks()
+        self._manual_pinned_profile = ""
+        target_id = "default"
+        if self._decky_game_active and self._active_game_app_id:
+            matched = self._find_profile_for_steam_app_id(self._active_game_app_id)
+            if matched:
+                target_id = matched
+                self._auto_matched_profile = matched
+            else:
+                self._auto_matched_profile = ""
+                self._auto_match_reason = ""
+        elif hasattr(self, "_evaluate_desktop_profile_once"):
+            try:
+                res = await self._evaluate_desktop_profile_once(apply_now=False)
+                if res:
+                    target_id = res
+            except Exception as e:
+                decky.logger.debug(f"[HyperLED] Desktop auto-profile evaluation failed: {e}")
+
+        msg = await self.apply_game_profile(target_id, manual_override=False)
+        await self._emit_status_update(force=True)
+        return f"Auto mode enabled ({msg})"
+
+    async def create_named_profile(
+        self,
+        name: str,
+        app_id: str | None = None,
+        match: dict | None = None,
+        source_profile_id: str | None = None,
+    ) -> dict:
+        """Create a new named preset or auto-matched profile cloning ``source_profile_id`` or ``default``."""
+        clean_name = str(name or "").strip()
+        raw_id = str(app_id or "").strip()
+        if raw_id:
+            if not APP_ID_SAFE_RE.match(raw_id) or raw_id == "default":
+                raise Exception("Invalid profile ID")
+            profile_id = raw_id
+        else:
+            if not clean_name:
+                raise Exception("Profile name is required")
+            profile_id = self._slugify_profile_id(clean_name)
+
+        if not clean_name:
+            clean_name = f"App {profile_id}" if profile_id.isdigit() else profile_id
+
+        src_id = str(source_profile_id or "default").strip() or "default"
+        try:
+            base = await self.get_game_profile(src_id)
+        except Exception:
+            base = await self.get_game_profile("default")
+
+        if match is not None:
+            clean_match = self._sanitize_profile_match(match, app_id=profile_id)
+        elif profile_id.isdigit():
+            clean_match = self._effective_profile_match(profile_id, None)
+        else:
+            clean_match = self._empty_profile_match()
+
+        await self.save_game_profile(
+            profile_id,
+            clean_name,
+            base["color"],
+            base["blackborderdetector"],
+            None,
+            base.get("enabled", True) is not False,
+            base.get("smoothing"),
+            base.get("backgroundEffect"),
+            bool(base.get("hdr", False)) if src_id != "default" else self._is_auto_hdr_enabled(),
+            base.get("capture_width"),
+            base.get("capture_height"),
+            clean_match,
+        )
+        return {
+            "app_id": profile_id,
+            "name": clean_name,
+            "match": clean_match,
+        }
 
     async def list_game_profiles(self) -> list[dict]:
         profiles = []
@@ -952,17 +1184,27 @@ class ProfilesMixin:
             app_id = entry.stem
             if not APP_ID_SAFE_RE.match(app_id):
                 continue
-            name = f"App {app_id}"
+            name = f"App {app_id}" if app_id.isdigit() else app_id
+            match_cfg = self._empty_profile_match()
             if app_id == "default":
                 name = "Global profile"
             else:
                 try:
                     data = json.loads(entry.read_text(encoding="utf-8"))
-                    if isinstance(data, dict) and data.get("name"):
-                        name = str(data["name"])
+                    if isinstance(data, dict):
+                        if data.get("name"):
+                            name = str(data["name"])
+                        match_cfg = self._effective_profile_match(app_id, data.get("match"))
                 except Exception:
-                    pass
-            profiles.append({"app_id": app_id, "name": name})
+                    match_cfg = self._effective_profile_match(app_id, None)
+            profiles.append(
+                {
+                    "app_id": app_id,
+                    "name": name,
+                    "match": match_cfg,
+                    "has_rules": self._has_profile_match_rules(match_cfg),
+                }
+            )
         profiles.sort(
             key=lambda p: (
                 0 if p["app_id"] == "default" else 1,
@@ -1003,7 +1245,7 @@ class ProfilesMixin:
                     cap_w, cap_h = self._extract_profile_capture_resolution(data, fb_w, fb_h)
                     return {
                         "app_id": path.stem,
-                        "name": str(data.get("name") or fallback_name or f"App {path.stem}"),
+                        "name": str(data.get("name") or fallback_name or (f"App {path.stem}" if path.stem.isdigit() else path.stem)),
                         "exists": True,
                         "enabled": data.get("enabled", True) is not False,
                         "hdr": (
@@ -1018,6 +1260,7 @@ class ProfilesMixin:
                         "blackborderdetector": bb_cfg,
                         "foregroundEffect": master_fg,
                         "backgroundEffect": bg_cfg,
+                        "match": self._effective_profile_match(path.stem, data.get("match")),
                     }
             except Exception as e:
                 decky.logger.error(f"[HyperLED] Failed reading game profile {path}: {e}")
@@ -1028,7 +1271,7 @@ class ProfilesMixin:
             color_cfg, smoothing_cfg, bb_cfg, bg_cfg = self._merge_sections(default_data)
             return {
                 "app_id": path.stem,
-                "name": fallback_name or f"App {path.stem}",
+                "name": fallback_name or (f"App {path.stem}" if path.stem.isdigit() else path.stem),
                 "exists": False,
                 "enabled": True,
                 "hdr": self._is_auto_hdr_enabled(),
@@ -1039,6 +1282,7 @@ class ProfilesMixin:
                 "blackborderdetector": bb_cfg,
                 "foregroundEffect": master_fg,
                 "backgroundEffect": bg_cfg,
+                "match": self._effective_profile_match(path.stem, None),
             }
 
         rpc_sections = await asyncio.to_thread(self._read_active_hyperhdr_sections_rpc)
@@ -1048,7 +1292,7 @@ class ProfilesMixin:
             color_cfg, smoothing_cfg, bb_cfg, fg_cfg, bg_cfg = self._default_sections()
         return {
             "app_id": path.stem,
-            "name": fallback_name or f"App {path.stem}",
+            "name": fallback_name or (f"App {path.stem}" if path.stem.isdigit() else path.stem),
             "exists": False,
             "enabled": True,
             "hdr": False if path.stem == "default" else self._is_auto_hdr_enabled(),
@@ -1059,6 +1303,7 @@ class ProfilesMixin:
             "blackborderdetector": bb_cfg,
             "foregroundEffect": fg_cfg,
             "backgroundEffect": bg_cfg,
+            "match": self._effective_profile_match(path.stem, None),
         }
 
     async def save_game_profile(
@@ -1074,14 +1319,15 @@ class ProfilesMixin:
         hdr: bool = False,
         capture_width: int | None = None,
         capture_height: int | None = None,
+        match: dict | None = None,
     ) -> str:
-        """Validate, sanitize, and atomically persist a Global or per-game profile JSON.
+        """Validate, sanitize, and atomically persist a Global or custom profile JSON.
 
-        Before saving a custom game profile, seeds ``default.json`` if absent so
-        exiting the game later has a baseline to restore. Preserves existing
-        per-profile ``capture_width``/``capture_height`` when omitted by callers,
-        and keeps ``foregroundEffect`` exclusively on ``default.json`` under
-        ``_default_profile_lock``.
+        Before saving a custom profile, seeds ``default.json`` if absent so
+        reverting later has a baseline to restore. Preserves existing
+        per-profile ``capture_width``/``capture_height`` and ``match`` rules
+        when omitted by callers, and keeps ``foregroundEffect`` exclusively on
+        ``default.json`` under ``_default_profile_lock``.
         """
         path = self._game_profile_path(app_id)
         if not isinstance(color, dict) or not isinstance(blackborderdetector, dict):
@@ -1090,6 +1336,8 @@ class ProfilesMixin:
             raise Exception("smoothing must be a JSON object")
         if backgroundEffect is not None and not isinstance(backgroundEffect, dict):
             raise Exception("backgroundEffect must be a JSON object")
+        if match is not None and not isinstance(match, dict):
+            raise Exception("match must be a JSON object")
 
         validated_cap: tuple[int, int] | None = None
         if capture_width is not None or capture_height is not None:
@@ -1118,29 +1366,44 @@ class ProfilesMixin:
         if validated_cap is not None:
             payload["capture_width"] = validated_cap[0]
             payload["capture_height"] = validated_cap[1]
+        if path.stem != "default" and match is not None:
+            payload["match"] = self._sanitize_profile_match(match, app_id=path.stem)
 
         if path.stem != "default":
             await asyncio.to_thread(self._ensure_default_profile_exists)
 
         # Store startup effect exclusively on the master default profile
         def _write_profile() -> None:
-            def _preserve_existing_capture_res() -> None:
-                if validated_cap is not None or not path.is_file():
+            def _preserve_existing_optional_fields() -> None:
+                if not path.is_file():
                     return
                 try:
                     existing = json.loads(path.read_text(encoding="utf-8"))
-                    if isinstance(existing, dict):
-                        if "capture_width" in existing and "capture_height" in existing:
-                            ew = self._parse_int(existing["capture_width"], 1, MAX_WIDTH, "Capture Width")
-                            eh = self._parse_int(existing["capture_height"], 1, MAX_HEIGHT, "Capture Height")
-                            payload["capture_width"] = ew
-                            payload["capture_height"] = eh
+                    if not isinstance(existing, dict):
+                        return
+                    if (
+                        validated_cap is None
+                        and "capture_width" in existing
+                        and "capture_height" in existing
+                    ):
+                        ew = self._parse_int(existing["capture_width"], 1, MAX_WIDTH, "Capture Width")
+                        eh = self._parse_int(existing["capture_height"], 1, MAX_HEIGHT, "Capture Height")
+                        payload["capture_width"] = ew
+                        payload["capture_height"] = eh
+                    if (
+                        path.stem != "default"
+                        and match is None
+                        and isinstance(existing.get("match"), dict)
+                    ):
+                        payload["match"] = self._sanitize_profile_match(
+                            existing["match"], app_id=path.stem
+                        )
                 except Exception:
                     pass
 
             if path.stem == "default":
                 with self._default_profile_lock:
-                    _preserve_existing_capture_res()
+                    _preserve_existing_optional_fields()
                     if isinstance(foregroundEffect, dict):
                         payload["foregroundEffect"] = self._sanitize_foreground_effect(foregroundEffect)
                     else:
@@ -1154,7 +1417,7 @@ class ProfilesMixin:
                         tmp_file.unlink(missing_ok=True)
                         raise
             else:
-                _preserve_existing_capture_res()
+                _preserve_existing_optional_fields()
                 tmp_file = path.with_suffix(".tmp")
                 try:
                     tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -1166,6 +1429,8 @@ class ProfilesMixin:
 
         try:
             await asyncio.to_thread(_write_profile)
+            if hasattr(self, "_invalidate_profile_match_cache"):
+                self._invalidate_profile_match_cache()
             decky.logger.debug(f"[HyperLED] Saved game profile {path}")
             return "saved"
         except Exception as e:
@@ -1248,6 +1513,12 @@ class ProfilesMixin:
         except OSError as e:
             raise Exception(f"Failed deleting game profile: {e}")
 
+        if hasattr(self, "_invalidate_profile_match_cache"):
+            self._invalidate_profile_match_cache()
+
+        if getattr(self, "_manual_pinned_profile", "") == path.stem:
+            self._manual_pinned_profile = ""
+
         if path.stem != "default" and (
             self._active_game_app_id == path.stem
             or self._active_applied_profile == path.stem
@@ -1292,6 +1563,9 @@ class ProfilesMixin:
         async with self._profile_apply_lock:
             target_path = self._game_profile_path(app_id)
             clean_id = target_path.stem
+
+            if manual_override:
+                self._manual_pinned_profile = clean_id
 
             # Do not overwrite an active custom per-game profile if a background Global commit fires
             if (
@@ -1638,6 +1912,7 @@ class ProfilesMixin:
             return "ignored"
 
         async with self._game_state_lock:
+            self._decky_game_active = bool(clean_id)
             if clean_id == self._active_game_app_id:
                 if self._active_bridge_args is None and await self.status_pipe():
                     await self._reconfigure_running_bridge()
@@ -1646,13 +1921,29 @@ class ProfilesMixin:
             self._active_game_app_id = clean_id
             result = "idle"
 
-            if clean_id:
-                game_path = self._game_profile_path(clean_id)
-                if game_path.is_file():
+            matched_profile = (
+                self._find_profile_for_steam_app_id(clean_id) if clean_id else None
+            )
+            if matched_profile:
+                self._auto_matched_profile = matched_profile
+                label = f"{app_name} ({clean_id})" if app_name else f"App {clean_id}"
+                self._auto_match_reason = f"Steam: {label}"
+            else:
+                self._auto_matched_profile = ""
+                self._auto_match_reason = ""
+
+            if getattr(self, "_manual_pinned_profile", ""):
+                decky.logger.debug(
+                    f"[HyperLED] Game state changed to '{clean_id}' while profile "
+                    f"'{self._manual_pinned_profile}' is manually pinned; keeping pinned profile"
+                )
+                result = "pinned"
+            elif clean_id:
+                if matched_profile:
                     decky.logger.info(
-                        f"[HyperLED] Game {clean_id} ({app_name}) started; applying saved profile"
+                        f"[HyperLED] Game {clean_id} ({app_name}) started; applying saved profile '{matched_profile}'"
                     )
-                    result = await self.apply_game_profile(clean_id)
+                    result = await self.apply_game_profile(matched_profile)
                 else:
                     decky.logger.debug(
                         f"[HyperLED] Game {clean_id} ({app_name}) started; no custom profile found"

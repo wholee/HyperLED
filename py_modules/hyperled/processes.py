@@ -718,8 +718,10 @@ class ProcessBridgeMixin:
         if not await self.status_running():
             self._rpc_secret = ""
             self._reset_hyperhdr_runtime_state()
+            await self._stop_video_tap(restore_bridge=True)
             return "HyperHDR not running"
 
+        await self._stop_video_tap(restore_bridge=True)
         proc = self.hyperhdr_proc
         self._hyperhdr_stopping = True
         try:
@@ -1094,6 +1096,13 @@ class ProcessBridgeMixin:
                 await self._start_pipe_locked()
             else:
                 self._active_bridge_args = list(cfg_args)
+                if getattr(self, "_video_tap_active", False) and getattr(
+                    self, "_video_tap_sock_path", ""
+                ):
+                    await self._send_bridge_ctl_socket(
+                        f"SET unix_sock={self._video_tap_sock_path} dedup=0",
+                        timeout=2.0,
+                    )
                 decky.logger.info("[HyperLED] Bridge reconfigured successfully")
 
     def _resolve_user_identity(self) -> tuple[int, int, str, list[int] | None]:
@@ -1540,11 +1549,15 @@ class ProcessBridgeMixin:
                 self.bridge_connectivity_task = asyncio.create_task(
                     self._monitor_bridge_connectivity()
                 )
+        raw_target = str(st.get("target") or target)
+        tap_sock = getattr(self, "_video_tap_sock_path", "")
+        if tap_sock and raw_target == f"unix:{tap_sock}":
+            raw_target = target
         return {
             "running": bool(is_active),
             "connected": bool(st.get("connected", False)),
             "paused": is_paused,
-            "target": str(st.get("target") or target),
+            "target": raw_target,
             "source": str(st.get("source") or ""),
             "monitor": str(st.get("monitor") or ""),
             "res": str(st.get("res") or default_res),
@@ -1742,6 +1755,7 @@ class ProcessBridgeMixin:
         capture frames are no longer overriding priority 240.
         """
         decky.logger.debug("[HyperLED] stop_pipe called")
+        await self._stop_video_tap(restore_bridge=False)
 
         if not self._bridge_process_alive():
             self.pipe_active = False
@@ -1779,6 +1793,7 @@ class ProcessBridgeMixin:
         exit watcher suppresses unexpected-exit warnings during teardown.
         """
         decky.logger.debug("[HyperLED] quit_pipe called")
+        await self._stop_video_tap(restore_bridge=False)
 
         if not self._bridge_process_alive():
             self.pipe_active = False

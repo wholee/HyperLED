@@ -39,6 +39,7 @@ DEFAULT_CONFIG = {
     "show_hdr_option": False,
     "auto_hdr": True,
     "desktop_tray_icon": True,
+    "auto_profile_switching": True,
     "web_ui_port": 8095,
     "debug_logging": False,
     "auto_check_updates": True,
@@ -190,6 +191,12 @@ DEFAULT_GAME_HYPERHDR_OPTIONS = {
         "type": "effect",
         "effect": "Warm mood blobs",
         "color": [255, 138, 0],
+    },
+    "match": {
+        "steam_app_ids": [],
+        "executables": [],
+        "wm_classes": [],
+        "mpris_players": [],
     },
 }
 

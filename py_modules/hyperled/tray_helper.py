@@ -57,6 +57,8 @@ ID_SEP_WEB = 7
 ID_OPEN_WEB_PROFILE = 8
 ID_OPEN_WEB_HARDWARE = 9
 
+ID_PROFILE_AUTO = 998
+ID_PROFILE_SEP = 999
 ID_PROFILE_BASE = 1000
 ID_MONITOR_POLICY_BASE = 2000
 ID_MONITOR_SEP = 2099
@@ -518,6 +520,8 @@ class HyperledTrayDaemon:
             "paused": False,
             "active_profile": "default",
             "active_profile_name": "Global profile",
+            "profile_mode": "auto",
+            "auto_match_reason": "",
             "profiles": [{"id": "default", "name": "Global profile"}],
             "selected_monitor": "auto",
             "live_monitor": "",
@@ -560,6 +564,12 @@ class HyperledTrayDaemon:
                         "active_profile_name": str(
                             parsed.get("active_profile_name") or "Global profile"
                         ),
+                        "profile_mode": (
+                            "pinned"
+                            if str(parsed.get("profile_mode") or "").lower() == "pinned"
+                            else "auto"
+                        ),
+                        "auto_match_reason": str(parsed.get("auto_match_reason") or ""),
                         "profiles": profs,
                         "selected_monitor": str(parsed.get("selected_monitor") or "auto"),
                         "live_monitor": str(parsed.get("live_monitor") or ""),
@@ -602,13 +612,15 @@ class HyperledTrayDaemon:
         else:
             cap_txt = "Capture Off"
         prof_txt = st["active_profile_name"] or "Global profile"
-        return f"{hdr_txt} · {cap_txt} · {prof_txt}"
+        prof_mode = "Pinned" if st.get("profile_mode") == "pinned" else "Auto"
+        return f"{hdr_txt} · {cap_txt} · {prof_txt} ({prof_mode})"
 
     def _rebuild_menu_model(self) -> None:
         st = self.state
         online = bool(st["online"])
         active_prof = str(st["active_profile"] or "default")
         active_prof_name = str(st["active_profile_name"] or "Global profile")
+        is_pinned = st.get("profile_mode") == "pinned"
         sel_mon = str(st["selected_monitor"] or "auto")
         mon_summary = str(st["monitor_summary"] or "Auto")
 
@@ -617,16 +629,42 @@ class HyperledTrayDaemon:
             ID_TOGGLE_PIPE: ("TOGGLE_PIPE", ""),
             ID_OPEN_WEB_PROFILE: ("OPEN_WEB", "profile"),
             ID_OPEN_WEB_HARDWARE: ("OPEN_WEB", "led-hardware"),
+            ID_PROFILE_AUTO: ("SET_PROFILE_AUTO", ""),
         }
 
-        profile_children: list[dict[str, Any]] = []
+        auto_lbl = (
+            f"Auto ({active_prof_name})"
+            if not is_pinned
+            else "Auto (Resume Autodetection)"
+        )
+        profile_children: list[dict[str, Any]] = [
+            {
+                "id": ID_PROFILE_AUTO,
+                "props": {
+                    "label": ("s", auto_lbl),
+                    "enabled": ("b", online),
+                    "visible": ("b", True),
+                    "toggle-type": ("s", "radio"),
+                    "toggle-state": ("i", 0 if is_pinned else 1),
+                },
+                "children": [],
+            },
+            {
+                "id": ID_PROFILE_SEP,
+                "props": {
+                    "type": ("s", "separator"),
+                    "visible": ("b", True),
+                },
+                "children": [],
+            },
+        ]
         for idx, prof in enumerate(st["profiles"]):
             pid = str(prof.get("id") or "").strip()
             if not pid:
                 continue
             pname = str(prof.get("name") or pid).strip() or pid
             item_id = ID_PROFILE_BASE + idx
-            is_checked = 1 if pid == active_prof else 0
+            is_checked = 1 if (is_pinned and pid == active_prof) else 0
             profile_children.append(
                 {
                     "id": item_id,
@@ -763,7 +801,10 @@ class HyperledTrayDaemon:
             {
                 "id": ID_PROFILE_SUBMENU,
                 "props": {
-                    "label": ("s", f"Profile: {active_prof_name}"),
+                    "label": (
+                        "s",
+                        f"Profile: {active_prof_name} ({'Pinned' if is_pinned else 'Auto'})",
+                    ),
                     "enabled": ("b", online),
                     "visible": ("b", True),
                     "children-display": ("s", "submenu"),

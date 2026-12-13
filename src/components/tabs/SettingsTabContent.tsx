@@ -52,10 +52,6 @@ export function SettingsTabContent({
     boolean | null
   >(null);
   const [kmsMonitors, setKmsMonitors] = useState<string[]>([]);
-  const [updateFeedback, setUpdateFeedback] = useState<{
-    text: string;
-    isError: boolean;
-  } | null>(null);
 
   // Debounced auto-save refs for HyperHDR's global Startup Effect (separate from
   // `usePluginConfigDraft` because startup effect lives in HyperHDR's config).
@@ -216,7 +212,6 @@ export function SettingsTabContent({
   const handleManualUpdateCheck = async () => {
     if (checkingUpdate || applyingUpdate) return;
     setCheckingUpdate(true);
-    setUpdateFeedback(null);
     try {
       const res = await checkForUpdates(true);
       const refreshed = await getUpdateStatus().catch(() => null);
@@ -224,14 +219,15 @@ export function SettingsTabContent({
         if (refreshed) {
           setUpdateStatus(refreshed);
         }
-        setUpdateFeedback({
+        setStatusBanner({
           text: res.message,
           isError: !res.success,
+          durationMs: 4500,
         });
       }
     } catch (e: unknown) {
       if (fgMountedRef.current) {
-        setUpdateFeedback({
+        setStatusBanner({
           text: `Update check failed: ${getErrorMessage(e)}`,
           isError: true,
         });
@@ -308,16 +304,19 @@ export function SettingsTabContent({
   const handleApplyUpdate = async () => {
     if (applyingUpdate || checkingUpdate) return;
     setApplyingUpdate(true);
-    setUpdateFeedback({
+    setStatusBanner({
       text: "Downloading and installing update from GitHub...",
       isError: false,
+      tone: "info",
+      durationMs: 30000,
     });
     try {
       const res = await applyUpdate();
       if (!fgMountedRef.current) return;
-      setUpdateFeedback({
+      setStatusBanner({
         text: res.message,
         isError: !res.success,
+        durationMs: 5000,
       });
       if (res.success) {
         const refreshed = await getUpdateStatus().catch(() => null);
@@ -336,23 +335,25 @@ export function SettingsTabContent({
               void (async () => {
                 const restartRes = await requestDeckyRestart();
                 if (fgMountedRef.current) {
-                  setUpdateFeedback({
+                  setStatusBanner({
                     text: restartRes.message,
                     isError: !restartRes.success,
+                    tone: restartRes.restarting ? "info" : undefined,
+                    durationMs: 5000,
                   });
-                }
-                try {
-                  toaster.toast({
-                    title: restartRes.restarting ? "Restarting Decky Loader" : "HyperLED Updated",
-                    body: restartRes.message,
-                    icon: restartRes.success ? <FaCheckCircle /> : <FaExclamationCircle />,
-                    duration: 5000,
-                    showToast: true,
-                  });
-                } catch {
-                  // Ignore toaster errors
                 }
                 if (restartRes.restarting) {
+                  try {
+                    toaster.toast({
+                      title: "Restarting Decky Loader",
+                      body: restartRes.message,
+                      icon: restartRes.success ? <FaCheckCircle /> : <FaExclamationCircle />,
+                      duration: 5000,
+                      showToast: true,
+                    });
+                  } catch {
+                    // Ignore toaster errors
+                  }
                   setTimeout(() => {
                     onCloseModal?.();
                   }, 400);
@@ -361,9 +362,10 @@ export function SettingsTabContent({
             }}
             onCancel={() => {
               if (fgMountedRef.current) {
-                setUpdateFeedback({
+                setStatusBanner({
                   text: `Updated to ${versionLabel}. Restart Decky Loader when ready to finish applying.`,
                   isError: false,
+                  durationMs: 5000,
                 });
               }
             }}
@@ -377,7 +379,7 @@ export function SettingsTabContent({
       }
     } catch (e: unknown) {
       if (fgMountedRef.current) {
-        setUpdateFeedback({
+        setStatusBanner({
           text: `Update failed: ${getErrorMessage(e)}`,
           isError: true,
         });
@@ -719,38 +721,6 @@ export function SettingsTabContent({
                 <FaDownload />
                 <span>{applyingUpdate ? "Updating..." : "Apply Update"}</span>
               </DialogButton>
-            </div>
-          </PanelSectionRow>
-        )}
-
-        {updateFeedback && (
-          <PanelSectionRow>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                padding: "8px 10px",
-                borderRadius: "6px",
-                fontSize: "12px",
-                lineHeight: 1.4,
-                backgroundColor: updateFeedback.isError
-                  ? "rgba(244, 67, 54, 0.14)"
-                  : "rgba(76, 175, 80, 0.14)",
-                border: updateFeedback.isError
-                  ? "1px solid rgba(244, 67, 54, 0.4)"
-                  : "1px solid rgba(76, 175, 80, 0.4)",
-                color: updateFeedback.isError ? "#ff8a80" : "#a5d6a7",
-                width: "100%",
-                boxSizing: "border-box",
-              }}
-            >
-              {updateFeedback.isError ? (
-                <FaExclamationCircle style={{ flexShrink: 0 }} />
-              ) : (
-                <FaCheckCircle style={{ flexShrink: 0 }} />
-              )}
-              <span>{updateFeedback.text}</span>
             </div>
           </PanelSectionRow>
         )}

@@ -388,6 +388,9 @@ class ConfigDockMixin:
         desktop_tray_icon = bool(
             cfg.get("desktop_tray_icon", self.config.get("desktop_tray_icon", True))
         )
+        auto_profile_switching = bool(
+            cfg.get("auto_profile_switching", self.config.get("auto_profile_switching", True))
+        )
         web_ui_port = self._parse_int(
             cfg.get("web_ui_port", self.config.get("web_ui_port", 8095)),
             1024,
@@ -473,6 +476,7 @@ class ConfigDockMixin:
             "show_hdr_option": show_hdr_option,
             "auto_hdr": auto_hdr,
             "desktop_tray_icon": desktop_tray_icon,
+            "auto_profile_switching": auto_profile_switching,
             "web_ui_port": web_ui_port,
             "debug_logging": debug_logging,
             "auto_check_updates": auto_check_updates,
@@ -509,6 +513,7 @@ class ConfigDockMixin:
                         "show_hdr_option" not in loaded
                         or "auto_hdr" not in loaded
                         or "desktop_tray_icon" not in loaded
+                        or "auto_profile_switching" not in loaded
                         or "web_ui_port" not in loaded
                         or "debug_logging" not in loaded
                         or "per_profile_capture_resolution" not in loaded
@@ -690,6 +695,14 @@ class ConfigDockMixin:
             except Exception as e:
                 decky.logger.warning(
                     f"[HyperLED] Failed syncing Desktop Mode tray state: {e}"
+                )
+
+        if "auto_profile_switching" in changed_fields:
+            try:
+                await self._sync_profile_watcher_state()
+            except Exception as e:
+                decky.logger.warning(
+                    f"[HyperLED] Failed syncing profile watcher state: {e}"
                 )
 
         if "web_ui_port" in changed_fields:

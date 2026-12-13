@@ -73,6 +73,10 @@ _WEB_RPC_ALLOWLIST = frozenset(
         "save_startup_effect",
         "get_background_effect_status",
         "get_active_profile_id",
+        "get_profile_state",
+        "set_profile_auto_mode",
+        "create_named_profile",
+        "list_detected_apps",
         "list_game_profiles",
         "get_game_profile",
         "save_game_profile",
@@ -89,6 +93,9 @@ _WEB_RPC_ALLOWLIST = frozenset(
         "blink_physical_led",
         "stop_led_wizard_test",
         "sample_live_led_colors",
+        "enable_live_leds_output",
+        "sample_live_video_frame",
+        "stop_live_video_stream",
         "get_hyperhdr_webui_info",
     }
 )
@@ -435,6 +442,7 @@ class WebTrayMixin:
                         "running": await self.status_running(),
                         "bridge": await self.get_bridge_status(),
                         "bg_effect": await self.get_background_effect_status(),
+                        "profile": await self.get_profile_state(),
                     }
                     init_msg = json.dumps(
                         {"event": "hyperled_status_changed", "payload": init_payload}
@@ -720,6 +728,8 @@ class WebTrayMixin:
             "paused": paused,
             "active_profile": active_id,
             "active_profile_name": active_name,
+            "profile_mode": "pinned" if getattr(self, "_manual_pinned_profile", "") else "auto",
+            "auto_match_reason": str(getattr(self, "_auto_match_reason", "") or ""),
             "profiles": profile_items,
             "selected_monitor": selected_monitor,
             "live_monitor": live_monitor,
@@ -819,6 +829,12 @@ class WebTrayMixin:
 
             if cmd == "APPLY_PROFILE" and arg:
                 await self.apply_game_profile(arg, manual_override=True)
+                writer.write(b"OK\n")
+                await writer.drain()
+                return
+
+            if cmd == "SET_PROFILE_AUTO":
+                await self.set_profile_auto_mode()
                 writer.write(b"OK\n")
                 await writer.drain()
                 return

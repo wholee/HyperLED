@@ -13,7 +13,7 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 [![Platform](https://img.shields.io/badge/platform-SteamOS-1a9fff.svg?style=flat-square)](https://github.com/ValveSoftware/SteamOS)
 [![HyperHDR](https://img.shields.io/badge/HyperHDR-v22.0.0.0-purple.svg?style=flat-square)](https://github.com/awawa-dev/HyperHDR)
 
-[Features](#features) • [Screenshots](#screenshots) • [How It Works](#how-it-works) • [Installation](#installation) • [First-Time Setup](#first-time-setup) • [FAQ](#faq)
+[Screenshots](#screenshots) • [Features](#features) • [How It Works](#how-it-works) • [Installation](#installation) • [First-Time Setup](#first-time-setup) • [FAQ](#faq)
 
 <br />
 
@@ -33,14 +33,14 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 
 - **Self-Contained & OS-Safe:** Runs as a Decky plugin with a native C capture bridge (`hyperled-bridge`)—no GStreamer, `steamos-readonly disable`, or OS file changes.
 - **Automatic 10-bit HDR & Tone-Mapping:** Detects 10-bit PQ/HLG HDR signals across Gamescope and Desktop Mode and toggles HyperHDR's 3D LUT tone-mapping live, with optional per-game overrides.
-- **Native LED Hardware & 2D Layout Wizard:** Discover and configure WLED, Adalight/USB Serial, DDP, UDP Raw, Philips Hue, Nanoleaf, Skydimo, TPM2, and 45+ HyperHDR LED drivers, run a 2-click RGB byte-order wizard, and build your 2D screen perimeter layout with a live SVG preview right inside Gaming Mode—no external HyperHDR Web UI needed.
-- **SteamOS Desktop Mode Tray Icon & Local Web Setup:** Shows a lightweight `StatusNotifierItem` icon in the KDE Plasma system tray in Desktop Mode (toggleable in Decky Settings) that opens HyperLED's authenticated Local Web UI (`127.0.0.1:8095`) even when Decky Loader is unavailable or only accessible in Big Picture Mode.
+- **Native LED Hardware & 2D Layout Wizard:** Auto-discover and configure 18 physical LED strip, panel, serial, and DMX/network drivers (WLED, Adalight/USB Serial, DDP, Hyperk, UDP Raw, TPM2 / TPM2.net, E1.31/sACN, Art-Net, Nanoleaf, Cololight, FadeCandy, AtmoOrb, Skydimo, Karatelight, AtmoLight, DMX, and SEDU-Board), blink/identify LEDs, run a 2-click RGB byte-order wizard, and build your 2D screen perimeter layout with surrounding `-`/`+` edge steppers, live RGB color streaming, live streamed video preview, and a full-screen controller LED picker right inside Gaming Mode—no external HyperHDR Web UI needed.
+- **SteamOS Desktop Mode Tray & Local Web UI:** Runs a lightweight `StatusNotifierItem` system tray menu in KDE Plasma (to toggle HyperHDR/capture, switch or pin profiles, pick monitors by EDID name, and launch setup) backed by HyperLED's authenticated 3-tab Local Web UI (`127.0.0.1:8095`)—including standalone Desktop Mode fallback when Decky Loader isn't running.
 - **In-Game LED Controls:** Adjust color calibration, 3- / 8-channel RGB matrix, Infinite Color Engine, gamma, brightness, saturation, smoothing, blackbar detection, and effects inside Gaming Mode.
 - **Centered Calibration Modal:** Opens Settings in the center of the screen so the edges of your game stay visible while calibrating.
-- **Global & Per-Game Profiles:** Keep a baseline **Global** profile, create explicit **Custom Game Profiles** per game, or copy settings from saved profiles.
+- **Global, Per-Game & Auto-Matched Desktop Profiles:** Keep a baseline **Global** profile, create explicit **Custom Game Profiles** per game, or build named presets and **Auto-Activation Rules** (matching Steam App IDs, Linux/Proton `.exe` processes, playing MPRIS2 media players, and focused X11 windows) with quick pinning from the Tray or Web UI.
 - **Exclude Steam Overlay:** Filters capture to the active game window by default so the Steam Menu and Quick Access Menu don't flash your LEDs.
-- **Desktop Mode Capture (`HyperLED-root.zip`):** Switches to zero-copy DRM/KMS capture (with multi-monitor selection and hardware rotation/cropping) in Desktop Mode without screen-sharing prompts, and returns to Gamescope in Gaming Mode.
-- **Zero-Copy Native Bridge:** Downscales frames on the GPU via PipeWire, DRM/KMS, DMA-BUF, and GLES2, streaming over a local UNIX socket or TCP/IP FlatBuffers.
+- **Desktop Mode Capture (`HyperLED-root.zip`):** Switches to zero-copy DRM/KMS capture (with EDID monitor selection and hardware rotation/cropping) in Desktop Mode without screen-sharing prompts, and returns to Gamescope in Gaming Mode.
+- **Zero-Copy Native Bridge:** Downscales frames on the GPU via PipeWire, DRM/KMS, DMA-BUF, and GLES2, streaming over a private UNIX socket or TCP/IP FlatBuffers.
 - **Broad App Compatibility:** Tested with Steam games, DeckTube, RetroArch, Dolphin, Cemu, and other Gamescope apps.
 
 ---
@@ -49,27 +49,35 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 
 | Quick Access Menu (QAM) | Centered Calibration & Global Profile |
 | :---: | :---: |
-| ![Quick Access Menu](docs/assets/screenshots/qam-panel.jpg)<br>*HyperHDR and Gamescope Capture toggles with live status dots, Autostart, Disable when undocked, and Settings* | ![Centered Calibration & Global Profile](docs/assets/screenshots/centered-calibration.jpg)<br>*Centered Settings modal with live CPU monitor, Global Profile controls, and Target FPS* |
+| ![Quick Access Menu](docs/assets/screenshots/qam-panel.jpg)<br>*HyperHDR and Gamescope Capture toggles with live status dots, private FlatBuffers socket status, Autostart controls, and Settings launcher* | ![Centered Calibration & Global Profile](docs/assets/screenshots/centered-calibration.jpg)<br>*4-tab centered Settings modal with live `HDR`/`SDR` signal, active profile, CPU telemetry bar, Global Profile controls, and Target FPS* |
+
+| LED Hardware & 2-Click RGB Wizard | 2D LED Perimeter Layout & Live Colors |
+| :---: | :---: |
+| ![LED Hardware Controller Setup](docs/assets/screenshots/led-hardware-controller.jpg)<br>*Top one-click Save button, physical controller selection, LAN/USB device discovery, Blink / Identify LEDs, and 2-click RGB byte-order wizard* | ![2D LED Perimeter Layout](docs/assets/screenshots/led-hardware-layout.jpg)<br>*2D perimeter layout editor streaming live LED strip colors onto the SVG preview framed by Top, Bottom, Left, and Right `-`/`+` edge count steppers* |
+
+| Full-Screen Controller LED Picker | Full-Screen LED Picker — Live Streamed Video |
+| :---: | :---: |
+| ![Full-Screen Controller LED Picker](docs/assets/screenshots/led-picker-fullscreen.jpg)<br>*Edge-to-edge gamepad LED picker (`D-pad` spatial move, `L1`/`R1` wiring step, `A` physical LED blink, `X` live LEDs, `Y` live video, hold `B` 5s to exit)* | ![Full-Screen LED Picker Live Streamed Video](docs/assets/screenshots/led-picker-live-video.jpg)<br>*Live captured video (`Y`) and live LED colors (`X`) streaming inside the 2D LED perimeter with a compact bottom HUD pill* |
+
+| Local Web UI — LED Hardware & Live Video (`127.0.0.1:8095`) | Local Web UI — Profiles & Auto-Activation Rules |
+| :---: | :---: |
+| ![Local Web UI](docs/assets/screenshots/local-webui.jpg)<br>*Authenticated 3-tab browser interface (`127.0.0.1:8095`) streaming live captured video and live LED colors inside the 2D perimeter diagram* | ![Local Web UI Profiles and Auto-Activation Rules](docs/assets/screenshots/local-webui-profiles.jpg)<br>*Auto/Pin profile mode bar, named presets, Quick-Add from Currently Running Apps, and Auto-Activation Rules (Steam App IDs, Executables, MPRIS Media Players, X11 `WM_CLASS`)* |
 
 | Per-Game Profile | Load & Apply Saved Profile |
 | :---: | :---: |
-| ![Per-Game Profile](docs/assets/screenshots/per-game-profile.jpg)<br>*Custom Game Profile tab with per-game Off switch, Background Effect, and profile import/delete* | ![Load & Apply Saved Profile](docs/assets/screenshots/load-saved-profile.jpg)<br>*Searchable profile picker to copy settings from Global or any saved game* |
+| ![Per-Game Profile](docs/assets/screenshots/per-game-profile.jpg)<br>*Custom Game Profile tab showing the running game title, profile import, per-game Off switch, HDR override toggle, and Target FPS* | ![Load & Apply Saved Profile](docs/assets/screenshots/load-saved-profile.jpg)<br>*Searchable profile picker to copy settings from Global or any saved game* |
 
 | 3- / 8-Channel RGB Color Calibration Matrix | Smoothing |
 | :---: | :---: |
 | ![RGB Color Calibration Matrix](docs/assets/screenshots/color-calibration-matrix.jpg)<br>*Dynamic RGB calibration matrix (3-channel when Infinite Color Engine is off; 8-channel `Red`, `Green`, `Blue`, `Cyan`, `Magenta`, `Yellow`, `White`, `Black` when on) with live auto-save* | ![Smoothing](docs/assets/screenshots/smoothing.jpg)<br>*Interpolator type, time/Hz, stiffness/damping, Anti-Flickering Filter, and Continuous Output* |
 
-| Blackbar Detection | Effects |
+| Blackbar Detection | Background Effect |
 | :---: | :---: |
-| ![Blackbar Detection](docs/assets/screenshots/blackbar-detection.jpg)<br>*Detection mode, luminance threshold, border lock frames, timeout, and edge blur removal* | ![Effects](docs/assets/screenshots/effects.jpg)<br>*Per-profile Background Effect and solid color fallback controls* |
+| ![Blackbar Detection](docs/assets/screenshots/blackbar-detection.jpg)<br>*Detection mode, luminance threshold, border lock frames, timeout, and edge blur removal* | ![Background Effect](docs/assets/screenshots/effects.jpg)<br>*Per-profile Background Effect / solid color fallback controls (automatically pausing the capture bridge while active)* |
 
-| Settings & Capture Preferences |
-| :---: |
-| ![Settings & Capture Preferences](docs/assets/screenshots/settings-tab.jpg)<br>*Settings tab with Capture Preferences, HDR options, Startup Effect, Logging, and Updates* |
-
-| Desktop Mode Capture (Setting) | Desktop Mode Capture (Desktop) |
+| Settings & Capture Preferences | HDR, Startup Effect & Desktop Mode Setup |
 | :---: | :---: |
-| ![Desktop Mode Capture Setting](docs/assets/screenshots/desktop-mode-setting.jpg)<br>*Desktop Mode Capture toggle (`HyperLED-root.zip`)* | ![Desktop Mode Capture](docs/assets/screenshots/desktop-mode.jpg)<br>*Direct DRM/KMS capture running in SteamOS Desktop Mode (`HyperLED-root.zip`)* |
+| ![Settings & Capture Preferences](docs/assets/screenshots/settings-tab.jpg)<br>*Capture Preferences including Exclude Steam Overlay, Desktop Mode Capture & Monitor (`HyperLED-root.zip`), Always Send Bridge Data, and Capture Resolution* | ![HDR, Startup Effect & Desktop Mode Setup](docs/assets/screenshots/settings-hdr-web.jpg)<br>*Automatic HDR & per-game HDR override toggles, Startup Effect, and Desktop Mode Tray Icon / Local Web Setup controls* |
 
 ---
 
@@ -77,7 +85,7 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin with 
 
 ### HyperHDR LED Controls
 
-Adjust everyday HyperHDR settings directly in the plugin UI. Changes **save and apply live after 2 seconds** over JSON-RPC:
+Adjust everyday HyperHDR settings directly in the plugin UI. Sliders and color controls **save and apply live after 2 seconds** over JSON-RPC (and flush immediately when switching tabs or closing the modal), while discrete switches such as **Enable Background Effect**, **Enable Startup Effect**, and **Target FPS** presets apply immediately:
 
 <details>
 <summary><strong>View all exposed HyperHDR LED and effect settings</strong></summary>
@@ -87,9 +95,9 @@ Adjust everyday HyperHDR settings directly in the plugin UI. Changes **save and 
   - **Sparse Processing** (samples fewer pixels to lower CPU load on high-resolution or high-FPS captures)
   - **Infinite Color Engine** (floating-point linear sRGB processing)
   - **3- / 8-Channel RGB Calibration Matrix** (`Red`, `Green`, `Blue` when Infinite Color Engine is off; adds `Cyan`, `Magenta`, `Yellow`, `White`, `Black` when on)
-  - **Colored Backlight** & **Minimum Backlight Level (%)** (default `0%`; raises dark-scene floor to prevent sudden LED turn-on from black)
-  - **Temperature** (`Disabled`, `Cold`, `Neutral`, `Warm`, `Custom` RGB multipliers)
-  - **Scale Color**, **User Gamma**, **Brightness / Luminance**, **Saturation**, and **Limit Power Output (%)**
+  - **Colored Backlight** & **Minimum Backlight Level** (`0–100%`, default `0%`; raises dark-scene floor to prevent sudden LED turn-on from black)
+  - **Temperature** (`Disabled`, `Warm` *(default)*, `Neutral`, `Cold`, `Custom` RGB multipliers)
+  - **Scale Color**, **User Gamma**, **Brightness / Luminance**, **Saturation**, and **Limit Power Output** (`0–100%`)
 - **Smoothing**
   - Enable/disable, **Smoothing Type** (`HybridRgbInterpolator`, `HybridInterpolator`, `RgbInterpolator`, `YuvInterpolator`, and others)
   - **Smoothing Time (ms)**, **Update Frequency (Hz)**, **Smoothing Factor**, **Stiffness**, **Damping**, **Y Limit**
@@ -104,35 +112,54 @@ Adjust everyday HyperHDR settings directly in the plugin UI. Changes **save and 
 
 </details>
 
+### LED Hardware & 2D Perimeter Layout
+
+Under the **LED Hardware** tab (and in the Local Web UI):
+
+- **18 Supported Physical Controller Drivers:**
+  - **Network / UDP:** WLED (`wled`), DDP (`ddp`), Hyperk (`hyperk`), UDP Raw (`udpraw`), TPM2.net (`tpm2net`), E1.31 / sACN (`udpe131`), Art-Net (`udpartnet`), Nanoleaf (`nanoleaf`), Cololight (`cololight`), FadeCandy (`fadecandy`), and AtmoOrb (`atmoorb`).
+  - **USB Serial:** Adalight (`adalight`, including **HyperHDR AWA Protocol Integrity** Fletcher checksums for `HyperSerialESP32` / `HyperSerialPico`), Skydimo (`skydimo`), TPM2 (`tpm2`), Karatelight (`karate`), AtmoLight (`atmo`), DMX (`dmx`), and SEDU-Board (`sedu`).
+- **Auto-Discovery & Pre-Save Blink / Identify:** Scan your LAN or USB bus with **Scan for `<TYPE>` Devices** and test connectivity with **Blink / Identify LEDs** (supports direct LAN/UDP probing for WLED, DDP, Hyperk, and UDP Raw even before saving or while HyperHDR is stopped, automatically restoring WLED's prior power/live state).
+- **2-Click RGB Byte-Order Wizard:** Sends two live primary test colors to your strip and resolves the exact channel byte order (`RGB`, `GRB`, `BGR`, `RBG`, `GBR`, `BRG`) in two clicks.
+- **2D Perimeter Layout, Live Colors & Live Streamed Video:** Configure Top, Bottom, Left, and Right LED counts with surrounding `-`/`+` edge steppers (which highlight the active edge on the diagram), bottom stand gap, start corner, `CW`/`CCW` strip direction, fine start offset (`-50` to `+50`), corner zones, and horizontal/vertical sampling depth (`2–30%`). Toggle **Show Live LED Colors** to stream real-time HyperHDR LED output onto the 2D SVG diagram, toggle **Show Live Streamed Video** (in the Local Web UI or via **`Y`** inside the **Full-Screen LED Picker**) to view the captured video feed directly inside the perimeter, run **Highlight Physical LED #1 & Direction**, or tap/click any LED zone to blink that single physical LED.
+- **Live Apply & Offline Staging:** Click **Save LED Hardware & `<N>`-LED Layout** at the top of the tab to apply live over JSON-RPC without restarting HyperHDR (or stage directly to HyperHDR's SQLite database when the daemon is stopped).
+
+### Desktop Mode System Tray & Local Web UI
+
+- **KDE Plasma System Tray Menu (`hyperled-tray`):** Displays a live status icon and summary in SteamOS Desktop Mode with quick actions to **Start / Stop HyperHDR**, **Start / Pause Screen Capture**, switch profiles via the **Profile** radio submenu, pick a display output (labeled with autodetected EDID monitor names) via the **Monitor** submenu, and open Web Setup.
+- **Authenticated Local Web UI (`127.0.0.1:8095`):** Exposes all three configuration views (**LED Hardware & Layout** with live LED colors and live streamed video preview, **Profiles & Calibration**—with named presets, **Auto-Activation Rules**, **Quick-Add from Currently Running Apps**, and **Pin Selected / Return to Auto**—and **Plugin Settings**, including **Automatic Desktop Profile Switching**) over loopback HTTP + SSE, protected by single-use launch tickets, `HttpOnly; SameSite=Strict` session cookies, strict `Host`/`Origin` validation, and a 6-digit local fallback PIN (`$XDG_RUNTIME_DIR/hyperled/webui-pin.txt`).
+- **Standalone Desktop Fallback:** Syncs an XDG autostart helper (`~/.config/autostart/hyperled-tray.desktop`) when enabled so the tray and Web UI remain available in Desktop Mode even if Decky Loader is not running, automatically yielding when Decky Loader starts.
+
 ### Centered Calibration
 
-Decky's side Quick Access Menu covers the screen edges that ambilight samples. HyperLED closes the side menu and opens a **centered floating Settings window**, keeping the screen perimeter visible while you tune calibration, smoothing, and blackbar detection in real time.
+Decky's side Quick Access Menu covers the screen edges that ambilight samples. Clicking **Settings** in the QAM closes the side menu and opens a **centered 4-tab Settings window** (**Global profile**, **Custom Game Profile**, **LED Hardware**, **Settings**), keeping the screen perimeter visible while you tune calibration, smoothing, and blackbar detection in real time.
 
 ### Profiles
 
 - **Global Profile (`default`):** Active in the Steam UI and any game without a custom profile. Restored automatically when you exit a game that uses a custom profile.
-- **Custom Game Profile:** Open **Settings → Custom Game Profile** while a game is running and click **Create Profile** to override color, smoothing, blackbar detection, background effect, capture resolution, HDR tone-mapping, or turn LEDs **Off** for that game. Saved by Steam App ID and applied automatically on launch; delete anytime to revert to Global.
+- **Custom Game Profile:** Open the **Custom Game Profile** tab while a game is running and click **Create Profile** to override color, smoothing, blackbar detection, background effect, capture resolution, HDR tone-mapping, or turn LEDs **Off** for that game. Saved by Steam App ID and applied automatically on launch; delete anytime to revert to Global.
 - **Profile Import:** Click **Load & Apply Saved Profile** in either profile tab to search by name or App ID and copy settings from Global or any saved game.
+- **Desktop Auto-Activation & Named Presets:** In the Local Web UI's **Profiles & Calibration** tab, create named profiles (e.g., `Cinema`, `Night`) as manual presets or attach **Auto-Activation Rules** matching Steam App IDs, running Linux/Proton `.exe` executables, playing MPRIS2 media players (e.g., `mpv`, `vlc`, `kodi`), or focused X11 window classes (`WM_CLASS`)—with a **Quick-Add from Currently Running Apps** scanner and **Pin Selected / Return to Auto** overrides.
 
 ### HDR Detection & Tone-Mapping
 
-Under **Settings → Settings → HDR**:
+Under the **Settings** tab → **HDR**:
 
-- **Automatic HDR detection & tone mapping** *(default: on)*: Negotiates 10-bit PQ/HLG capture in `hyperled-bridge` (reading DRM/KMS `HDR_OUTPUT_METADATA`, PipeWire `colorTransfer`, and Gamescope XWayland HDR feedback atoms so SDR games never false-trigger HDR) and automatically toggles HyperHDR's live 3D LUT tone-mapping for **Global profile** and any game without a custom override.
+- **Automatic HDR detection & tone mapping** *(default: on)*: Negotiates 10-bit PQ/HLG capture in `hyperled-bridge` (reading DRM/KMS `HDR_OUTPUT_METADATA`, PipeWire `colorTransfer`, and Gamescope XWayland HDR feedback atoms so SDR games never false-trigger HDR) and automatically toggles HyperHDR's live 3D LUT tone-mapping for **Global profile** and any game without a custom override (falling back to GPU GLES2 shader tone-mapping if streaming to an unpatched remote HyperHDR server).
 - **Enable per-game HDR override** *(default: off)*: Shows a manual **HDR** toggle inside **Custom Game Profile** (enabled while receiving an active HDR signal) so individual games can force HDR-to-SDR tone-mapping on or off independently of Automatic HDR.
 
 ### Capture Preferences
 
-Under **Settings → Settings → Capture Preferences**:
+Under the **Settings** tab → **Capture Preferences**:
 
 - **Exclude Steam Overlay** *(default: on)*: Binds capture to the active game's Steam App ID (`SPA_FORMAT_VIDEO_gamescope_focus_appid`) so Steam menus, notifications, and the QAM don't affect LEDs. Disable to capture the full Gamescope composite (`focus_appid = 0`).
-- **Desktop Mode Capture** *(`HyperLED-root.zip` only, default: on)*: Switches to zero-copy DRM/KMS capture (with **Desktop Mode Monitor** selection—`Auto (Prefer External)`, `External Display`, `Internal Display` on devices with a built-in screen, or a specific DRM connector—plus hardware plane rotation/reflection, CRTC viewport cropping, and X11 fallback) when Gamescope exits for Desktop Mode, and back to Gamescope in Gaming Mode. When disabled, the bridge disconnects in Desktop Mode so HyperHDR turns off the LEDs instead of freezing on the last frame.
-- **Enable per profile capture resolution** *(default: off)*: Configure capture downscale width and height separately for Global profile and individual Custom Game Profiles.
+- **Desktop Mode Capture** *(`HyperLED-root.zip` only in Decky UI, default: on)*: Switches to zero-copy DRM/KMS capture (with **Desktop Mode Monitor** selection—`Auto (Prefer External)`, `External Display`, `Internal Display` on devices with a built-in screen, or a specific DRM connector with EDID model detection—plus hardware plane rotation/reflection, CRTC viewport cropping, and X11 fallback) when Gamescope exits for Desktop Mode, and back to Gamescope in Gaming Mode. When disabled, the bridge disconnects in Desktop Mode so HyperHDR turns off the LEDs instead of freezing on the last frame.
 - **Always Send Bridge Data** *(default: off)*: Keep `hyperled-bridge` streaming frames even when the active profile is set to **Off**.
+- **Enable per profile capture resolution** *(default: off)*: Configure capture downscale width and height separately inside **Global profile** and individual **Custom Game Profiles** instead of globally.
 
 ### Target FPS & Resolution
 
-Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; default `30`) and capture downscale resolution (default `128×72`) under **Settings → Settings → Capture Preferences** (or per profile when **Enable per profile capture resolution** is on).
+Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; default `30`) in the **Global profile** or **Custom Game Profile** tab, and set **Capture Resolution** (default `128×72`) under the **Settings** tab → **Capture Preferences** (or per profile when **Enable per profile capture resolution** is enabled).
 
 - **Rate limiting & deduplication:** `hyperled-bridge` enforces a minimum frame interval (`1 / Target FPS`), skips excess PipeWire frames before GPU readback, and deduplicates identical static frames over TCP while preserving 1 Hz keepalives.
 - **Recommended range (20–30 FPS):** Lower capture rates reduce GPU/CPU load and preserve battery life, while HyperHDR **Smoothing** still interpolates LED output at 50 Hz+.
@@ -145,9 +172,9 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 
 ### Other Features
 
-- **Live Signal, Profile & CPU Telemetry Bar:** Displays live **`HDR` / `SDR`** signal detection, the currently active profile (with smooth marquee scrolling for long game titles), and real-time + 30s average CPU usage (with active/paused status dots) for **HyperHDR** and the **Bridge** in the Settings header.
-- **Disable When Undocked:** Stops HyperHDR and `hyperled-bridge` when no external display is connected, and restarts them when docked (automatically hidden on desktop/console hardware without a built-in panel).
-- **Built-in Updater:** Checks GitHub Releases monthly, supports one-click updates in Settings, and prompts to restart Decky Loader after updating.
+- **Unified Header Telemetry & Notification Bar:** Displays live **`HDR` / `SDR`** signal detection, the active profile (with smooth marquee scrolling on long game titles in both the status bar and tab header), real-time + 30s average CPU usage (with active green / paused amber status dots) for **HyperHDR** and **Bridge**, and auto-scrolling status notifications.
+- **Form-Factor Aware UI (`Disable when undocked`):** Stops HyperHDR and `hyperled-bridge` when no external display is connected and restarts them when docked; automatically hides handheld-only options (`Disable when undocked` and `Internal Display`) on desktop/console hardware without a built-in panel.
+- **Debug Logging & Built-in Updater:** Optional verbose **Debug Logging** toggle, monthly automatic GitHub Release checks (with toast reminders throttled to detection and every third boot), and one-click updates with a Decky Loader restart prompt.
 
 ---
 
@@ -183,7 +210,7 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 
 - Stock **SteamOS** in Gaming Mode
 - **[Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader)**
-- A **HyperHDR**-supported LED controller (e.g., WLED, USB serial/Adalight, Arduino, RP2040)
+- A supported LED strip/panel controller (e.g., WLED, Adalight/USB serial, DDP, Hyperk, Arduino, ESP32, RP2040, Skydimo, Nanoleaf)
 
 ### Install
 
@@ -203,18 +230,18 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 
 ### Configure Your LEDs (Gaming Mode or Desktop Mode Tray)
 
-While HyperHDR is set to the default `Debug / file` controller, the Settings header displays: `Please configure your LED controller in the LED Hardware tab.`
+While HyperHDR is set to the default `Debug / File Output (Disabled Hardware)` controller, the Settings header displays: `Please configure your LED controller in the LED Hardware tab.`
 
 - **In SteamOS Gaming Mode (Gamepad):**
   1. Open **HyperLED → Settings → LED Hardware**.
-  2. Select your **Controller Type** (e.g., WLED, Adalight/USB Serial, DDP, Philips Hue, Nanoleaf), click **Scan** to auto-discover devices (or enter the IP / serial port), and optionally run the **2-Click RGB Byte-Order Wizard**.
-  3. Set your Top, Bottom, Left, and Right LED counts, stand gap, start corner, and strip direction while checking the live **2D SVG Perimeter Preview** (use **Highlight Physical LED #1 & Direction** to confirm physical wiring).
-     - Select **Open Full-Screen LED Picker (Controller)** to verify individual LEDs with a gamepad: move with the **D-pad**, step along the wiring order with **L1 / R1**, press **A** to blink the selected physical LED, and **hold B for 5 seconds** to exit.
-  4. Select **Save LED Hardware & Layout** to apply live without restarting HyperHDR.
+  2. Select your **Controller Type** (e.g., WLED, Adalight/USB Serial, DDP, Hyperk, Skydimo, Nanoleaf), select **Scan for `<TYPE>` Devices** to auto-discover hardware (or enter the IP / serial port), use **Blink / Identify LEDs** to confirm communication, and optionally run the **2-Click RGB Byte-Order Wizard**.
+  3. Set your Top, Bottom, Left, and Right LED counts, stand gap, start corner, and strip direction while checking the **2D SVG Perimeter Preview** (use **Highlight Physical LED #1 & Direction** or **Show Live LED Colors** to verify physical wiring).
+     - Select **Full-Screen LED Picker** to verify individual LEDs with a gamepad: move with the **D-pad**, step along the wiring order with **L1 / R1**, press **A** to blink the selected physical LED, press **X** to turn on live LEDs, press **Y** to see the entire video as it is being streamed (switching to a compact bottom HUD pill), and **hold B for 5 seconds** to exit (or tap **✕ Close** on a touchscreen).
+  4. Select **Save LED Hardware & `<N>`-LED Layout** at the top of the tab to apply live without restarting HyperHDR.
 - **In SteamOS Desktop Mode (System Tray & Browser):**
-  - Click the **HyperLED** icon in the KDE Plasma system tray and choose **LED Hardware & Layout Setup...** (or click **Open Web Setup** under **HyperLED → Settings → Settings → Desktop Mode & Web Setup**).
-  - You can toggle **Desktop Mode Tray Icon** on or off anytime under **Settings → Desktop Mode & Web Setup** (enabled by default; also works as a standalone Desktop Mode fallback if Decky Loader is unavailable).
-  - The 2D perimeter diagram in the Web UI is keyboard and gamepad friendly: focus it and press **Enter / A** to pick an LED, use the **arrow keys / D-pad** to move, **PageUp / PageDown / L1 / R1** to step, and **Esc / B** to finish.
+  - Click the **HyperLED** icon in the KDE Plasma system tray and choose **LED Hardware & Layout Setup...** (or click **Open Web Setup** under **HyperLED → Settings → Settings tab → Desktop Mode & Web Setup**).
+  - You can toggle **Desktop Mode Tray Icon** on or off anytime under **Settings tab → Desktop Mode & Web Setup** (enabled by default; also works as a standalone Desktop Mode fallback if Decky Loader is unavailable).
+  - The 2D perimeter diagram in the Web UI includes **Show Live LED Colors** and **Show Live Streamed Video** buttons and is keyboard and gamepad friendly: focus it and press **Enter / A** to pick an LED, use the **arrow keys / D-pad** to move, **PageUp / PageDown / L1 / R1** to step, and **Esc / B** to finish.
 
 ---
 
@@ -223,14 +250,14 @@ While HyperHDR is set to the default `Debug / file` controller, the Settings hea
 <details>
 <summary><strong>My Steam notifications or Quick Access Menu make my LEDs flash.</strong></summary>
 
-Verify **Exclude Steam Overlay** is enabled under **Settings → Settings → Capture Preferences** (on by default).
+Verify **Exclude Steam Overlay** is enabled under **HyperLED → Settings → Settings tab → Capture Preferences** (on by default).
 
 </details>
 
 <details>
 <summary><strong>Does HyperLED work in Desktop Mode?</strong></summary>
 
-Yes, with **`HyperLED-root.zip`**. On the standard `HyperLED.zip` build, you can also enable it manually by running `sudo setcap cap_sys_admin+ep ~/homebrew/plugins/HyperLED/bin/hyperled-bridge` and restarting Decky Loader (must be re-run after plugin updates; the Settings toggle is only available in `HyperLED-root.zip`).
+Yes, with **`HyperLED-root.zip`**. On the standard `HyperLED.zip` build, you can also enable it manually by running `sudo setcap cap_sys_admin+ep ~/homebrew/plugins/HyperLED/bin/hyperled-bridge` and restarting Decky Loader (must be re-run after plugin updates; the Decky Gaming Mode Settings tab hides the toggle on non-root zip installs, though the Desktop Mode system tray **Monitor** menu and Local Web UI at `127.0.0.1:8095` still expose Desktop Mode Capture and monitor selection).
 
 </details>
 
@@ -292,7 +319,7 @@ HyperLED uses the **MIT License** (and keeps the original `decky-plugin-template
 
 ### Third-Party Licenses
 
-HyperLED includes a custom-patched headless build (`bin/HyperHDR-custom.AppImage`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)) and [`hyperled-bridge`](https://github.com/wholee/HyperLED-bridge), both pinned by SHA-256 in [`artifacts.lock.json`](artifacts.lock.json).
+HyperLED includes a custom-patched headless build (`bin/HyperHDR-custom.AppImage`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)), native capture and tray binaries (`bin/hyperled-bridge` and `bin/hyperled-tray`) from [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge), and shared core packages from [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core), all pinned by SHA-256 in [`artifacts.lock.json`](artifacts.lock.json).
 
 - **Corresponding Source & Patches:** All modifications applied to `HyperHDR` `v22.0.0.0` and its reproducible Debian 12 (`bookworm`, `glibc 2.36`) build recipe are maintained in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (summarized in [docs/hyperhdr-patches.md](docs/hyperhdr-patches.md)). Upstream HyperHDR also bundles third-party components listed in `3RD_PARTY_LICENSES-HyperHDR` (including `fast-hdr` under GPLv3).
 - **Packaged Licenses:** In release builds, `LICENSE-HyperHDR` and `3RD_PARTY_LICENSES-HyperHDR` are packaged in `bin/`, and the AppImage includes HyperHDR's `LICENSE` and `3RD_PARTY_LICENSES` under `usr/share/licenses/hyperhdr/` along with the license files and package manifest (`PACKAGES.txt`) for bundled Debian 12 shared libraries (`Qt6`, `glib2`, `systemd`, etc.) under `usr/share/licenses/system/`.

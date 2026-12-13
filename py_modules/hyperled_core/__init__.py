@@ -2,7 +2,10 @@
 
 from .led_hardware import (
     ALLOWED_COLOR_ORDERS,
+    HYPERHDR_DRIVER_LABELS,
+    HYPERHDR_SCHEMA_I18N_TITLES,
     NATIVE_HYPERHDR_IDENTIFY_DRIVERS,
+    OPTIONAL_LEGACY_LED_CONTROLLERS,
     POPULAR_LED_CONTROLLERS,
     WIZARD_PRIORITY,
     blink_ddp_or_udpraw_direct,
@@ -14,6 +17,8 @@ from .led_hardware import (
     extract_driver_schemas,
     normalize_color_order,
     normalize_discovered_devices,
+    resolve_driver_label,
+    resolve_field_title,
     resolve_rgb_byte_order,
 )
 from .led_layout import (
@@ -37,7 +42,10 @@ __all__ = [
     "ALLOWED_DIRECTIONS",
     "ALLOWED_START_POSITIONS",
     "DEFAULT_LAYOUT_PARAMS",
+    "HYPERHDR_DRIVER_LABELS",
+    "HYPERHDR_SCHEMA_I18N_TITLES",
     "NATIVE_HYPERHDR_IDENTIFY_DRIVERS",
+    "OPTIONAL_LEGACY_LED_CONTROLLERS",
     "POPULAR_LED_CONTROLLERS",
     "SESSION_COOKIE_NAME",
     "WIZARD_PRIORITY",
@@ -54,6 +62,8 @@ __all__ = [
     "normalize_color_order",
     "normalize_discovered_devices",
     "normalize_layout_params",
+    "resolve_driver_label",
+    "resolve_field_title",
     "resolve_rgb_byte_order",
     "sanitize_hyperhdr_leds_array",
     "validate_http_host_and_origin",
