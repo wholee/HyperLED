@@ -8,6 +8,8 @@
  * - D-pad / left stick: move the cursor to the nearest LED in that direction
  * - L1 / R1: previous / next LED in wiring order
  * - A: blink the LED under the cursor
+ * - X: turn on / off live LEDs
+ * - Y: see the entire video as it is being streamed
  * - Hold B for 5 seconds: exit (a quick B press does nothing, so you can't
  *   drop out by accident)
  * - Touchscreen: tap an LED to blink it; tap "Close" in the corner to exit
@@ -79,6 +81,8 @@ function KeyboardCaptureSurface({
   children,
   onDirection,
   onActivate,
+  onSecondary,
+  onOptions,
   onBumper,
   onCancelDown,
   onCancelUp,
@@ -105,6 +109,24 @@ function KeyboardCaptureSurface({
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       if (!e.repeat) onActivate();
+    } else if (
+      onSecondary &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      (e.key === "x" || e.key === "X")
+    ) {
+      e.preventDefault();
+      if (!e.repeat) onSecondary();
+    } else if (
+      onOptions &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      (e.key === "y" || e.key === "Y")
+    ) {
+      e.preventDefault();
+      if (!e.repeat) onOptions();
     } else if (e.key === "Escape" || e.key === "Backspace") {
       e.preventDefault();
       e.stopPropagation();
@@ -141,15 +163,27 @@ export function LedPickerOverlay({
   leds,
   direction,
   liveColors,
+  liveLedsEnabled = false,
+  liveVideoEnabled = false,
+  liveVideoSrc,
+  liveVideoStatusText,
   blinkingIndex = null,
   onBlinkLed,
+  onToggleLiveLeds,
+  onToggleLiveVideo,
   onClose,
 }: {
   leds: HyperhdrLedRect[];
   direction?: LedLayoutDirection;
   liveColors?: [number, number, number][];
+  liveLedsEnabled?: boolean;
+  liveVideoEnabled?: boolean;
+  liveVideoSrc?: string;
+  liveVideoStatusText?: string;
   blinkingIndex?: number | null;
   onBlinkLed: (index: number) => void;
+  onToggleLiveLeds?: () => void;
+  onToggleLiveVideo?: () => void;
   onClose: () => void;
 }) {
   const primitives = useHyperledPrimitives();
@@ -234,6 +268,8 @@ export function LedPickerOverlay({
         onActivate={() => {
           if (leds.length > 0) onBlinkLed(cursor);
         }}
+        onSecondary={onToggleLiveLeds}
+        onOptions={onToggleLiveVideo}
         onBumper={step}
         onCancelDown={() => {
           const t = Date.now();
@@ -256,6 +292,7 @@ export function LedPickerOverlay({
             leds={leds}
             direction={direction}
             liveColors={liveColors}
+            liveVideoSrc={liveVideoEnabled ? liveVideoSrc : undefined}
             selectedIndex={blinkingIndex}
             cursorIndex={leds.length > 0 ? cursor : null}
             onSelectLed={(idx) => {
@@ -264,104 +301,286 @@ export function LedPickerOverlay({
             }}
           />
 
-          {/* Instructions in the middle of the display */}
-          <div
-            style={{
-              position: "absolute",
-              left: "50%",
-              top: "50%",
-              transform: "translate(-50%, -50%)",
-              width: "min(560px, 62%)",
-              padding: "18px 22px",
-              borderRadius: "12px",
-              backgroundColor: "rgba(14, 20, 27, 0.9)",
-              border: "1px solid rgba(255, 255, 255, 0.16)",
-              color: "#ffffff",
-              textAlign: "center",
-              pointerEvents: "none",
-              boxSizing: "border-box",
-            }}
-          >
-            <div style={{ fontSize: "20px", fontWeight: 800, marginBottom: "4px" }}>
-              {leds.length > 0
-                ? `LED #${cursor + 1} of ${leds.length}`
-                : "No LEDs in layout"}
-            </div>
-            <div style={{ fontSize: "12px", opacity: 0.65, marginBottom: "12px" }}>
-              Front view (facing screen) ·{" "}
-              {direction === "ccw" ? "Counter-clockwise" : "Clockwise"} from #1
-            </div>
+          {/* Compact unobtrusive HUD pill while live video is actively displayed */}
+          {liveVideoEnabled && liveVideoSrc ? (
             <div
               style={{
-                display: "grid",
-                gridTemplateColumns: "auto 1fr",
-                gap: "6px 14px",
-                fontSize: "14px",
-                textAlign: "left",
-                margin: "0 auto",
-                maxWidth: "380px",
+                position: "absolute",
+                left: "50%",
+                bottom: "13%",
+                transform: "translateX(-50%)",
+                maxWidth: "min(680px, 84%)",
+                padding: holdStart !== null ? "10px 18px" : "7px 16px",
+                borderRadius: holdStart !== null ? "12px" : "999px",
+                backgroundColor: "rgba(10, 15, 22, 0.72)",
+                border: "1px solid rgba(255, 255, 255, 0.22)",
+                color: "#ffffff",
+                textAlign: "center",
+                pointerEvents: "none",
+                boxSizing: "border-box",
               }}
             >
-              <b>D-pad</b>
-              <span>Move between LEDs</span>
-              <b>L1 / R1</b>
-              <span>Previous / next LED in wiring order</span>
-              <b>A</b>
-              <span>Blink the selected physical LED</span>
-              <b style={{ color: "#ffd54f" }}>Hold B</b>
-              <span style={{ color: "#ffd54f" }}>
-                for {LED_PICKER_EXIT_HOLD_MS / 1000} seconds to exit
-              </span>
-            </div>
+              <div
+                style={{
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                <b>
+                  {leds.length > 0
+                    ? `LED #${cursor + 1}/${leds.length}`
+                    : "No LEDs"}
+                </b>
+                <span style={{ opacity: 0.45 }}>{"  ·  "}</span>
+                <b>A</b> Blink
+                {onToggleLiveLeds && (
+                  <>
+                    <span style={{ opacity: 0.45 }}>{"  ·  "}</span>
+                    <b style={{ color: liveLedsEnabled ? "#81c784" : "#ffffff" }}>
+                      X
+                    </b>{" "}
+                    <span style={{ color: liveLedsEnabled ? "#a5d6a7" : "#ffffff" }}>
+                      Live LEDs: {liveLedsEnabled ? "On" : "Off"}
+                    </span>
+                  </>
+                )}
+                {onToggleLiveVideo && (
+                  <>
+                    <span style={{ opacity: 0.45 }}>{"  ·  "}</span>
+                    <b style={{ color: "#80d8ff" }}>Y</b>{" "}
+                    <span style={{ color: "#bfe3ff" }}>Hide Video</span>
+                  </>
+                )}
+                <span style={{ opacity: 0.45 }}>{"  ·  "}</span>
+                <b style={{ color: "#ffd54f" }}>Hold B</b>{" "}
+                <span style={{ color: "#ffd54f" }}>Exit</span>
+              </div>
 
-            {holdStart !== null && (
-              <div style={{ marginTop: "14px" }}>
-                <div style={{ fontSize: "14px", fontWeight: 700, marginBottom: "6px" }}>
-                  Keep holding B — exiting in {holdSecondsLeft}s
-                </div>
-                <div
-                  style={{
-                    height: "8px",
-                    borderRadius: "4px",
-                    backgroundColor: "rgba(255, 255, 255, 0.15)",
-                    overflow: "hidden",
-                  }}
-                >
+              {holdStart !== null && (
+                <div style={{ marginTop: "8px" }}>
+                  <div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "5px" }}>
+                    Keep holding B — exiting in {holdSecondsLeft}s
+                  </div>
                   <div
                     style={{
-                      width: `${(holdPct * 100).toFixed(1)}%`,
-                      height: "100%",
-                      backgroundColor: "#ffd54f",
+                      height: "7px",
+                      borderRadius: "4px",
+                      backgroundColor: "rgba(255, 255, 255, 0.18)",
+                      overflow: "hidden",
                     }}
-                  />
+                  >
+                    <div
+                      style={{
+                        width: `${(holdPct * 100).toFixed(1)}%`,
+                        height: "100%",
+                        backgroundColor: "#ffd54f",
+                      }}
+                    />
+                  </div>
                 </div>
+              )}
+            </div>
+          ) : (
+            /* Full instructions card in the middle of the display when video is hidden or waiting */
+            <div
+              style={{
+                position: "absolute",
+                left: "50%",
+                top: "50%",
+                transform: "translate(-50%, -50%)",
+                width: "min(560px, 64%)",
+                padding: "18px 22px",
+                borderRadius: "12px",
+                backgroundColor: "rgba(14, 20, 27, 0.9)",
+                border: "1px solid rgba(255, 255, 255, 0.16)",
+                color: "#ffffff",
+                textAlign: "center",
+                pointerEvents: "none",
+                boxSizing: "border-box",
+              }}
+            >
+              <div style={{ fontSize: "20px", fontWeight: 800, marginBottom: "4px" }}>
+                {leds.length > 0
+                  ? `LED #${cursor + 1} of ${leds.length}`
+                  : "No LEDs in layout"}
               </div>
-            )}
-          </div>
+              <div style={{ fontSize: "12px", opacity: 0.65, marginBottom: "12px" }}>
+                Front view (facing screen) ·{" "}
+                {direction === "ccw" ? "Counter-clockwise" : "Clockwise"} from #1
+              </div>
 
-          {/* Touchscreen-only exit (not a controller focus stop) */}
+              {liveVideoEnabled && !liveVideoSrc && (
+                <div
+                  style={{
+                    marginBottom: "12px",
+                    padding: "7px 12px",
+                    borderRadius: "6px",
+                    backgroundColor: "rgba(26, 159, 255, 0.16)",
+                    border: "1px solid rgba(26, 159, 255, 0.45)",
+                    color: "#bfe3ff",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                  }}
+                >
+                  {liveVideoStatusText || "Waiting for live video stream..."}
+                </div>
+              )}
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "auto 1fr",
+                  gap: "6px 14px",
+                  fontSize: "14px",
+                  textAlign: "left",
+                  margin: "0 auto",
+                  maxWidth: "400px",
+                }}
+              >
+                <b>D-pad</b>
+                <span>Move between LEDs</span>
+                <b>L1 / R1</b>
+                <span>Previous / next LED in wiring order</span>
+                <b>A</b>
+                <span>Blink the selected physical LED</span>
+                {onToggleLiveLeds && (
+                  <>
+                    <b style={{ color: liveLedsEnabled ? "#81c784" : "#ffffff" }}>X</b>
+                    <span style={{ color: liveLedsEnabled ? "#a5d6a7" : "#ffffff" }}>
+                      {liveLedsEnabled
+                        ? "Live LEDs are on (press to turn off)"
+                        : "Turn on live LEDs"}
+                    </span>
+                  </>
+                )}
+                {onToggleLiveVideo && (
+                  <>
+                    <b style={{ color: liveVideoEnabled ? "#80d8ff" : "#ffffff" }}>Y</b>
+                    <span style={{ color: liveVideoEnabled ? "#bfe3ff" : "#ffffff" }}>
+                      {liveVideoEnabled
+                        ? "Live video enabled (press to hide)"
+                        : "See entire video as it is being streamed"}
+                    </span>
+                  </>
+                )}
+                <b style={{ color: "#ffd54f" }}>Hold B</b>
+                <span style={{ color: "#ffd54f" }}>
+                  for {LED_PICKER_EXIT_HOLD_MS / 1000} seconds to exit
+                </span>
+              </div>
+
+              {holdStart !== null && (
+                <div style={{ marginTop: "14px" }}>
+                  <div style={{ fontSize: "14px", fontWeight: 700, marginBottom: "6px" }}>
+                    Keep holding B — exiting in {holdSecondsLeft}s
+                  </div>
+                  <div
+                    style={{
+                      height: "8px",
+                      borderRadius: "4px",
+                      backgroundColor: "rgba(255, 255, 255, 0.15)",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${(holdPct * 100).toFixed(1)}%`,
+                        height: "100%",
+                        backgroundColor: "#ffd54f",
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Touchscreen-only action pills (not controller focus stops) */}
           <div
-            role="button"
-            aria-label="Close LED picker"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose();
-            }}
             style={{
               position: "absolute",
               top: "14px",
               right: "14px",
-              padding: "8px 16px",
-              borderRadius: "6px",
-              backgroundColor: "rgba(255, 255, 255, 0.1)",
-              border: "1px solid rgba(255, 255, 255, 0.25)",
-              color: "#ffffff",
-              fontSize: "13px",
-              fontWeight: 700,
-              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
             }}
           >
-            ✕ Close
+            {onToggleLiveLeds && (
+              <div
+                role="button"
+                aria-label="Toggle live LEDs"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleLiveLeds();
+                }}
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: "6px",
+                  backgroundColor: liveLedsEnabled
+                    ? "rgba(102, 187, 106, 0.25)"
+                    : "rgba(10, 15, 22, 0.65)",
+                  border: liveLedsEnabled
+                    ? "1px solid rgba(129, 199, 132, 0.65)"
+                    : "1px solid rgba(255, 255, 255, 0.25)",
+                  color: liveLedsEnabled ? "#c8e6c9" : "#ffffff",
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                X · Live LEDs {liveLedsEnabled ? "On" : "Off"}
+              </div>
+            )}
+            {onToggleLiveVideo && (
+              <div
+                role="button"
+                aria-label="Toggle live streamed video"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleLiveVideo();
+                }}
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: "6px",
+                  backgroundColor: liveVideoEnabled
+                    ? "rgba(26, 159, 255, 0.28)"
+                    : "rgba(10, 15, 22, 0.65)",
+                  border: liveVideoEnabled
+                    ? "1px solid rgba(128, 216, 255, 0.7)"
+                    : "1px solid rgba(255, 255, 255, 0.25)",
+                  color: liveVideoEnabled ? "#bfe3ff" : "#ffffff",
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Y · Video {liveVideoEnabled ? "On" : "Off"}
+              </div>
+            )}
+            <div
+              role="button"
+              aria-label="Close LED picker"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+              style={{
+                padding: "8px 16px",
+                borderRadius: "6px",
+                backgroundColor: "rgba(10, 15, 22, 0.72)",
+                border: "1px solid rgba(255, 255, 255, 0.28)",
+                color: "#ffffff",
+                fontSize: "13px",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              ✕ Close
+            </div>
           </div>
         </div>
       </Surface>

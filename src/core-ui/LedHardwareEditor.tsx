@@ -15,10 +15,17 @@
  *    direction highlight test.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LedPerimeterSvg } from "./LedPerimeterSvg";
+import { LedPerimeterEdge, LedPerimeterSvg } from "./LedPerimeterSvg";
 import { LedPickerOverlay } from "./LedPickerOverlay";
-import { useHyperledPrimitives } from "./primitives";
-import { useHyperledTransport } from "./transport";
+import {
+  FocusGroupProps,
+  NumberStepperProps,
+  useHyperledPrimitives,
+} from "./primitives";
+import {
+  TransportNotificationTone,
+  useHyperledTransport,
+} from "./transport";
 import {
   DiscoveredLedDevice,
   HyperhdrLedRect,
@@ -194,6 +201,183 @@ export function computePreviewLedRects(params: LedLayoutParams): HyperhdrLedRect
   return out;
 }
 
+type FeedbackScope = "top" | "hardware" | "wizard" | "layout" | "save";
+
+interface ScopedFeedback {
+  scope: FeedbackScope;
+  text: string;
+  isError: boolean;
+}
+
+function DefaultFocusGroup({ className, style, children }: FocusGroupProps) {
+  return (
+    <div className={className} style={style}>
+      {children}
+    </div>
+  );
+}
+
+function DefaultNumberStepper({
+  label,
+  sublabel,
+  value,
+  min,
+  max,
+  step = 1,
+  coarseStep = 5,
+  orientation = "horizontal",
+  disabled = false,
+  onChange,
+  onFocusChange,
+}: NumberStepperProps) {
+  const [focused, setFocused] = useState(false);
+  const clamp = (n: number) => Math.max(min, Math.min(max, Math.round(n)));
+  const isVertical = orientation === "vertical";
+
+  const btnStyle = {
+    width: isVertical ? "100%" : "30px",
+    height: "28px",
+    borderRadius: "5px",
+    border: "1px solid rgba(255, 255, 255, 0.2)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    color: "#ffffff",
+    fontSize: "15px",
+    fontWeight: 700,
+    cursor: disabled ? "not-allowed" : "pointer",
+  } as const;
+
+  const inputEl = (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      disabled={disabled}
+      value={value}
+      aria-label={label}
+      onChange={(e) => {
+        const parsed = Number.parseInt(e.target.value, 10);
+        if (Number.isFinite(parsed)) onChange(clamp(parsed));
+      }}
+      style={{
+        width: isVertical ? "100%" : "54px",
+        height: "28px",
+        textAlign: "center",
+        fontSize: "14px",
+        fontWeight: 700,
+        fontVariantNumeric: "tabular-nums",
+        color: "#ffffff",
+        backgroundColor: "rgba(0, 0, 0, 0.35)",
+        border: "1px solid rgba(255, 255, 255, 0.2)",
+        borderRadius: "5px",
+        boxSizing: "border-box",
+      }}
+    />
+  );
+
+  const decBtn = (
+    <button
+      type="button"
+      disabled={disabled || value <= min}
+      aria-label={`Decrease ${label}`}
+      onClick={(e) => onChange(clamp(value - (e.shiftKey ? coarseStep : step)))}
+      style={btnStyle}
+    >
+      −
+    </button>
+  );
+
+  const incBtn = (
+    <button
+      type="button"
+      disabled={disabled || value >= max}
+      aria-label={`Increase ${label}`}
+      onClick={(e) => onChange(clamp(value + (e.shiftKey ? coarseStep : step)))}
+      style={btnStyle}
+    >
+      +
+    </button>
+  );
+
+  return (
+    <div
+      className="hyperled-stepper-card"
+      onFocus={() => {
+        setFocused(true);
+        onFocusChange?.(true);
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setFocused(false);
+          onFocusChange?.(false);
+        }
+      }}
+      style={{
+        display: "flex",
+        flexDirection: isVertical ? "column" : "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: isVertical ? "6px" : "8px",
+        padding: isVertical ? "8px 7px" : "6px 10px",
+        borderRadius: "8px",
+        width: isVertical ? "78px" : "auto",
+        backgroundColor: focused
+          ? "rgba(26, 159, 255, 0.14)"
+          : "rgba(255, 255, 255, 0.05)",
+        border: focused
+          ? "1px solid rgba(26, 159, 255, 0.7)"
+          : "1px solid rgba(255, 255, 255, 0.14)",
+        boxSizing: "border-box",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: isVertical ? "center" : "flex-start",
+          minWidth: isVertical ? 0 : "54px",
+        }}
+      >
+        <span
+          style={{
+            fontSize: "10.5px",
+            fontWeight: 700,
+            letterSpacing: "0.06em",
+            textTransform: "uppercase",
+            color: focused ? "#80d8ff" : "rgba(255, 255, 255, 0.72)",
+          }}
+        >
+          {label}
+        </span>
+        {sublabel && (
+          <span
+            style={{
+              fontSize: "9.5px",
+              fontWeight: 600,
+              color: "rgba(255, 213, 79, 0.85)",
+            }}
+          >
+            {sublabel}
+          </span>
+        )}
+      </div>
+      {isVertical ? (
+        <>
+          {incBtn}
+          {inputEl}
+          {decBtn}
+        </>
+      ) : (
+        <>
+          {decBtn}
+          {inputEl}
+          {incBtn}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function LedHardwareEditor({
   onHardwareSaved,
   onFullscreenPickerChange,
@@ -206,8 +390,19 @@ export function LedHardwareEditor({
   onFullscreenPickerChange?: (open: boolean) => void;
 }) {
   const transport = useHyperledTransport();
-  const { Section, Row, Toggle, Slider, Dropdown, TextInput, Button } =
-    useHyperledPrimitives();
+  const {
+    Section,
+    Row,
+    Toggle,
+    Slider,
+    Dropdown,
+    TextInput,
+    Button,
+    NumberStepper: PrimitiveNumberStepper,
+    FocusGroup: PrimitiveFocusGroup,
+  } = useHyperledPrimitives();
+  const NumberStepper = PrimitiveNumberStepper ?? DefaultNumberStepper;
+  const FocusGroup = PrimitiveFocusGroup ?? DefaultFocusGroup;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -228,16 +423,72 @@ export function LedHardwareEditor({
   const [liveColors, setLiveColors] = useState<[number, number, number][] | undefined>(
     undefined
   );
+  const [liveVideo, setLiveVideo] = useState(false);
+  const [liveVideoSrc, setLiveVideoSrc] = useState<string | undefined>(undefined);
+  const [liveVideoStatusText, setLiveVideoStatusText] = useState<string>("");
 
   // 2-step RGB byte-order wizard state
   const [wizardStep, setWizardStep] = useState<"idle" | "red" | "green">("idle");
   const [wizardRedSeen, setWizardRedSeen] = useState<string>("");
 
-  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(
-    null
-  );
+  const [feedback, setFeedback] = useState<ScopedFeedback | null>(null);
   const mountedRef = useRef(true);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearFeedbackTimer = useCallback(() => {
+    if (feedbackTimerRef.current !== null) {
+      clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+  }, []);
+
+  const clearFeedback = useCallback(
+    (clearHostNotification = false) => {
+      clearFeedbackTimer();
+      setFeedback(null);
+      if (clearHostNotification) {
+        transport.clearNotification?.();
+      }
+    },
+    [clearFeedbackTimer, transport]
+  );
+
+  const showFeedback = useCallback(
+    (
+      scope: FeedbackScope,
+      text: string,
+      isError: boolean,
+      timeoutMs = 5000,
+      tone?: TransportNotificationTone
+    ) => {
+      clearFeedbackTimer();
+      const resolvedTone: TransportNotificationTone = isError
+        ? "error"
+        : tone ?? "success";
+      if (transport.notify) {
+        setFeedback(null);
+        transport.notify(text, {
+          isError,
+          tone: resolvedTone,
+          durationMs: timeoutMs,
+        });
+        return;
+      }
+      setFeedback({ scope, text, isError });
+      if (timeoutMs > 0) {
+        feedbackTimerRef.current = setTimeout(() => {
+          feedbackTimerRef.current = null;
+          if (mountedRef.current) {
+            setFeedback(null);
+          }
+        }, timeoutMs);
+      }
+    },
+    [clearFeedbackTimer, transport]
+  );
+
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [activeEdge, setActiveEdge] = useState<LedPerimeterEdge | null>(null);
   const pickerTriggerRef = useRef<HTMLDivElement | null>(null);
   const onPickerChangeRef = useRef(onFullscreenPickerChange);
   onPickerChangeRef.current = onFullscreenPickerChange;
@@ -251,6 +502,9 @@ export function LedHardwareEditor({
 
   const closePicker = useCallback(() => {
     setPickerOpen(false);
+    setLiveVideo(false);
+    setLiveVideoSrc(undefined);
+    setLiveVideoStatusText("");
     // Return controller focus to the "Open" button once the overlay is gone.
     setTimeout(() => {
       pickerTriggerRef.current
@@ -284,15 +538,17 @@ export function LedHardwareEditor({
       }
     } catch (err: unknown) {
       if (mountedRef.current) {
-        setFeedback({
-          text: `Failed loading LED Hardware state: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        });
+        showFeedback(
+          "top",
+          `Failed loading LED Hardware state: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          6000
+        );
       }
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [transport]);
+  }, [showFeedback, transport]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -300,36 +556,116 @@ export function LedHardwareEditor({
     return () => {
       mountedRef.current = false;
       clearTestTimer();
+      clearFeedbackTimer();
       void transport.call("stop_led_wizard_test").catch(() => {});
+      void transport.call("stop_live_video_stream").catch(() => {});
     };
-  }, [clearTestTimer, loadState, transport]);
+  }, [clearFeedbackTimer, clearTestTimer, loadState, transport]);
 
   // Poll live LED strip colors at ~5 Hz when live perimeter preview is enabled.
   useEffect(() => {
-    if (!livePreview || !daemonRunning) {
+    if (!livePreview || (!daemonRunning && !pickerOpen)) {
       setLiveColors(undefined);
       return;
     }
     let active = true;
+    let inFlight = false;
     const poll = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
       try {
         const res = await transport.call<{ colors?: [number, number, number][] }>(
           "sample_live_led_colors"
         );
         if (active && Array.isArray(res?.colors) && res.colors.length > 0) {
+          setDaemonRunning(true);
           setLiveColors(res.colors);
         }
       } catch {
         // Ignore transient poll misses
+      } finally {
+        inFlight = false;
       }
     };
     void poll();
-    const timer = setInterval(() => void poll(), 250);
+    const timer = setInterval(() => void poll(), 200);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [livePreview, daemonRunning, transport]);
+  }, [livePreview, daemonRunning, pickerOpen, transport]);
+
+  // Stream live captured video frames into the full-screen LED picker when Y is toggled on.
+  useEffect(() => {
+    if (!pickerOpen || !liveVideo) {
+      setLiveVideoSrc(undefined);
+      setLiveVideoStatusText("");
+      return;
+    }
+    let active = true;
+    let inFlight = false;
+    let lastSeq = 0;
+
+    const pollVideo = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await transport.call<{
+          ok?: boolean;
+          running?: boolean;
+          bridge_running?: boolean;
+          unchanged?: boolean;
+          seq?: number;
+          frame?: string | null;
+          reason?: string;
+        }>("sample_live_video_frame", lastSeq);
+        if (!active || !res) return;
+        if (typeof res.running === "boolean") {
+          setDaemonRunning(res.running);
+        }
+        if (!res.running) {
+          lastSeq = 0;
+          setLiveVideoSrc(undefined);
+          setLiveVideoStatusText(
+            "HyperHDR is stopped — start HyperHDR & Screen Capture to stream video"
+          );
+        } else if (!res.bridge_running) {
+          lastSeq = 0;
+          setLiveVideoSrc(undefined);
+          setLiveVideoStatusText(
+            "Screen Capture is paused or stopped — start Screen Capture to see live video"
+          );
+        } else if (res.unchanged) {
+          setLiveVideoStatusText("");
+        } else if (
+          typeof res.frame === "string" &&
+          res.frame.startsWith("data:image/")
+        ) {
+          if (typeof res.seq === "number") {
+            lastSeq = res.seq;
+          }
+          setLiveVideoSrc(res.frame);
+          setLiveVideoStatusText("");
+        } else {
+          setLiveVideoStatusText("Waiting for live video frames...");
+        }
+      } catch {
+        if (active) {
+          setLiveVideoStatusText("Unable to read live video stream");
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void pollVideo();
+    const timer = setInterval(() => void pollVideo(), 110);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      void transport.call("stop_live_video_stream").catch(() => {});
+    };
+  }, [pickerOpen, liveVideo, transport]);
 
   const previewLeds = useMemo(() => computePreviewLedRects(layout), [layout]);
 
@@ -358,10 +694,22 @@ export function LedHardwareEditor({
     }));
   };
 
+  const discoveryTargetKey = useMemo(() => {
+    if (activeType === "philipshue" || activeDriver?.category === "serial") {
+      return "output";
+    }
+    const fieldKeys = new Set((activeDriver?.fields ?? []).map((f) => f.key));
+    if (fieldKeys.has("host")) return "host";
+    if (fieldKeys.has("output")) return "output";
+    if (fieldKeys.has("homeAssistantHost")) return "homeAssistantHost";
+    if (fieldKeys.has("serial")) return "serial";
+    return "host";
+  }, [activeDriver, activeType]);
+
   const handleDiscover = async () => {
     if (discovering) return;
     setDiscovering(true);
-    setFeedback(null);
+    clearFeedback();
     try {
       const list = await transport.call<DiscoveredLedDevice[]>(
         "discover_led_devices",
@@ -372,26 +720,32 @@ export function LedHardwareEditor({
       setDiscovered(items);
       if (items.length > 0) {
         const firstVal = items[0].value;
-        const targetKey = activeDriver?.category === "serial" ? "output" : "host";
         setDeviceCfg((prev) =>
-          prev[targetKey] ? prev : { ...prev, [targetKey]: firstVal }
+          prev[discoveryTargetKey] ? prev : { ...prev, [discoveryTargetKey]: firstVal }
         );
-        setFeedback({
-          text: `Discovered ${items.length} ${activeType.toUpperCase()} device(s)`,
-          isError: false,
-        });
+        showFeedback(
+          "hardware",
+          `Discovered ${items.length} ${activeType.toUpperCase()} device(s)`,
+          false,
+          5000
+        );
       } else {
-        setFeedback({
-          text: `No ${activeType.toUpperCase()} devices discovered automatically—enter host/port or serial path manually.`,
-          isError: false,
-        });
+        showFeedback(
+          "hardware",
+          `No ${activeType.toUpperCase()} devices discovered automatically—enter host/port or serial path manually.`,
+          false,
+          5000,
+          "info"
+        );
       }
     } catch (err: unknown) {
       if (mountedRef.current) {
-        setFeedback({
-          text: `Discovery failed: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        });
+        showFeedback(
+          "hardware",
+          `Discovery failed: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          6000
+        );
       }
     } finally {
       if (mountedRef.current) setDiscovering(false);
@@ -415,17 +769,21 @@ export function LedHardwareEditor({
         }
       );
       if (mountedRef.current) {
-        setFeedback({
-          text: res?.message || "Sent blink/identify signal to controller",
-          isError: !res?.ok,
-        });
+        showFeedback(
+          "hardware",
+          res?.message || "Sent blink/identify signal to controller",
+          !res?.ok,
+          5000
+        );
       }
     } catch (err: unknown) {
       if (mountedRef.current) {
-        setFeedback({
-          text: `Identify failed: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        });
+        showFeedback(
+          "hardware",
+          `Identify failed: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          6000
+        );
       }
     } finally {
       if (mountedRef.current) setIdentifying(false);
@@ -435,7 +793,7 @@ export function LedHardwareEditor({
   const handleSaveAll = async () => {
     if (saving) return;
     setSaving(true);
-    setFeedback(null);
+    clearFeedback();
     try {
       const payloadCfg: Record<string, unknown> = {
         ...deviceCfg,
@@ -452,25 +810,30 @@ export function LedHardwareEditor({
       if (typeof res?.running === "boolean") {
         setDaemonRunning(res.running);
       }
-      setFeedback({
-        text:
-          res?.message ||
+      showFeedback(
+        "save",
+        res?.message ||
           `Saved ${activeType.toUpperCase()} controller and ${previewLeds.length}-LED layout`,
-        isError: res?.ok === false,
-      });
+        res?.ok === false,
+        5000
+      );
       if (res?.ok !== false) {
-        transport.toast?.(
-          "LED Hardware Saved",
-          `Applied ${activeType.toUpperCase()} (${previewLeds.length} LEDs)`
-        );
+        if (!transport.notify) {
+          transport.toast?.(
+            "LED Hardware Saved",
+            `Applied ${activeType.toUpperCase()} (${previewLeds.length} LEDs)`
+          );
+        }
         onHardwareSaved?.();
       }
     } catch (err: unknown) {
       if (mountedRef.current) {
-        setFeedback({
-          text: `Save failed: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        });
+        showFeedback(
+          "save",
+          `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          6000
+        );
       }
     } finally {
       if (mountedRef.current) setSaving(false);
@@ -486,10 +849,12 @@ export function LedHardwareEditor({
       }
     } catch (err: unknown) {
       if (mountedRef.current) {
-        setFeedback({
-          text: `Start HyperHDR first to run the live RGB wizard (${err instanceof Error ? err.message : String(err)})`,
-          isError: true,
-        });
+        showFeedback(
+          "wizard",
+          `Start HyperHDR first to run the live RGB wizard (${err instanceof Error ? err.message : String(err)})`,
+          true,
+          6000
+        );
       }
     }
   };
@@ -503,10 +868,12 @@ export function LedHardwareEditor({
       }
     } catch (err: unknown) {
       if (mountedRef.current) {
-        setFeedback({
-          text: `RGB wizard step failed: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        });
+        showFeedback(
+          "wizard",
+          `RGB wizard step failed: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          6000
+        );
       }
     }
   };
@@ -524,16 +891,20 @@ export function LedHardwareEditor({
       const nextOrder = res?.color_order || currentOrder;
       setDeviceCfg((prev) => ({ ...prev, colorOrder: nextOrder }));
       setWizardStep("idle");
-      setFeedback({
-        text: `Detected RGB byte order: ${nextOrder.toUpperCase()} — click Save LED Hardware & Layout to persist`,
-        isError: false,
-      });
+      showFeedback(
+        "wizard",
+        `Detected RGB byte order: ${nextOrder.toUpperCase()} — click Save LED Hardware & Layout to persist`,
+        false,
+        6000
+      );
     } catch (err: unknown) {
       if (mountedRef.current) {
-        setFeedback({
-          text: `Could not resolve RGB order: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        });
+        showFeedback(
+          "wizard",
+          `Could not resolve RGB order: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          6000
+        );
       }
     }
   };
@@ -548,6 +919,7 @@ export function LedHardwareEditor({
     setBlinkingLedIndex(null);
     if (testingDirection) {
       setTestingDirection(false);
+      clearFeedback(true);
       await transport.call("stop_led_wizard_test").catch(() => {});
       return;
     }
@@ -560,10 +932,13 @@ export function LedHardwareEditor({
       );
       if (mountedRef.current) {
         const durMs = Math.max(2000, Number(res?.duration_ms) || 8500);
-        setFeedback({
-          text: "Highlighting physical LED #1 and chasing along the wiring direction (#1 → #2 → ...) — watch your strip to verify start corner and direction",
-          isError: false,
-        });
+        showFeedback(
+          "layout",
+          "Highlighting physical LED #1 and chasing along the wiring direction (#1 → #2 → ...) — watch your strip to verify start corner and direction",
+          false,
+          Math.min(durMs, 6000),
+          "info"
+        );
         testTimerRef.current = setTimeout(() => {
           if (mountedRef.current) setTestingDirection(false);
         }, durMs);
@@ -571,20 +946,82 @@ export function LedHardwareEditor({
     } catch (err: unknown) {
       if (mountedRef.current) {
         setTestingDirection(false);
-        setFeedback({
-          text: `LED #1 test failed: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        });
+        showFeedback(
+          "layout",
+          `LED #1 test failed: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          6000
+        );
       }
     }
   };
 
+  const handleToggleLivePreview = () => {
+    const next = !livePreview;
+    setLivePreview(next);
+    if (next) {
+      clearTestTimer();
+      setBlinkingLedIndex(null);
+      setTestingDirection(false);
+      void transport
+        .call<{ ok?: boolean; running?: boolean }>("enable_live_leds_output")
+        .then((res) => {
+          if (mountedRef.current && res?.running) {
+            setDaemonRunning(true);
+          }
+        })
+        .catch(() => {});
+    }
+    showFeedback(
+      "layout",
+      next
+        ? "Streaming live LED strip colors to the 2D preview"
+        : "Paused live LED color preview",
+      false,
+      3000,
+      "info"
+    );
+  };
+
+  const handlePickerToggleLiveLeds = useCallback(() => {
+    // If live LEDs are already active on the diagram but a single-LED blink test
+    // is currently masking the physical strip, clear the blink mask immediately.
+    if (livePreview && (blinkingLedIndex !== null || testingDirection)) {
+      clearTestTimer();
+      setBlinkingLedIndex(null);
+      setTestingDirection(false);
+      void transport.call("enable_live_leds_output").catch(() => {});
+      return;
+    }
+    const next = !livePreview;
+    setLivePreview(next);
+    if (next) {
+      clearTestTimer();
+      setBlinkingLedIndex(null);
+      setTestingDirection(false);
+      void transport
+        .call<{ ok?: boolean; running?: boolean }>("enable_live_leds_output")
+        .then((res) => {
+          if (mountedRef.current && res?.running) {
+            setDaemonRunning(true);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [blinkingLedIndex, clearTestTimer, livePreview, testingDirection, transport]);
+
+  const handlePickerToggleLiveVideo = useCallback(() => {
+    setLiveVideo((prev) => !prev);
+  }, []);
+
   const handleBlinkSingleLed = async (ledIdx: number) => {
     if (!daemonRunning) {
-      setFeedback({
-        text: "Start HyperHDR first to blink an individual physical LED",
-        isError: true,
-      });
+      showFeedback(
+        "layout",
+        "Start HyperHDR first to blink an individual physical LED",
+        true,
+        5000
+      );
       return;
     }
     clearTestTimer();
@@ -599,10 +1036,15 @@ export function LedHardwareEditor({
       );
       if (mountedRef.current) {
         const durMs = Math.max(1500, Number(res?.duration_ms) || 4500);
-        setFeedback({
-          text: `Blinking only physical LED #${ledIdx + 1} (Red → Green → Blue)`,
-          isError: false,
-        });
+        if (!pickerOpen) {
+          showFeedback(
+            "layout",
+            `Blinking only physical LED #${ledIdx + 1} (Red → Green → Blue)`,
+            false,
+            Math.min(durMs, 4500),
+            "info"
+          );
+        }
         testTimerRef.current = setTimeout(() => {
           if (mountedRef.current) setBlinkingLedIndex(null);
         }, durMs);
@@ -610,48 +1052,70 @@ export function LedHardwareEditor({
     } catch (err: unknown) {
       if (mountedRef.current) {
         setBlinkingLedIndex(null);
-        setFeedback({
-          text: `Blink LED #${ledIdx + 1} failed: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        });
+        showFeedback(
+          "layout",
+          `Blink LED #${ledIdx + 1} failed: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          6000
+        );
       }
     }
   };
 
   const isNetworkDriver =
     activeDriver?.category === "network" ||
-    ["wled", "ddp", "udpraw", "philipshue", "nanoleaf", "cololight"].includes(activeType);
+    ["wled", "ddp", "hyperk", "udpraw", "philipshue", "nanoleaf", "cololight"].includes(
+      activeType
+    );
   const isSerialDriver =
     activeDriver?.category === "serial" ||
-    ["adalight", "skydimo", "tpm2", "karate", "atmo"].includes(activeType);
+    ["adalight", "skydimo", "tpm2", "karate", "atmo", "sedu"].includes(activeType);
+
+  const renderFeedbackRow = (scope: FeedbackScope) => {
+    if (!feedback || feedback.scope !== scope) return null;
+    return (
+      <Row>
+        <div
+          style={{
+            padding: "9px 12px",
+            borderRadius: "6px",
+            fontSize: "12px",
+            lineHeight: 1.4,
+            backgroundColor: feedback.isError
+              ? "rgba(244, 67, 54, 0.16)"
+              : "rgba(26, 159, 255, 0.16)",
+            border: feedback.isError
+              ? "1px solid rgba(244, 67, 54, 0.45)"
+              : "1px solid rgba(26, 159, 255, 0.45)",
+            color: feedback.isError ? "#ff8a80" : "#bfe3ff",
+            width: "100%",
+            boxSizing: "border-box",
+          }}
+        >
+          {feedback.text}
+        </div>
+      </Row>
+    );
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-      {feedback && (
-        <Section>
-          <Row>
-            <div
-              style={{
-                padding: "9px 12px",
-                borderRadius: "6px",
-                fontSize: "12px",
-                lineHeight: 1.4,
-                backgroundColor: feedback.isError
-                  ? "rgba(244, 67, 54, 0.16)"
-                  : "rgba(26, 159, 255, 0.16)",
-                border: feedback.isError
-                  ? "1px solid rgba(244, 67, 54, 0.45)"
-                  : "1px solid rgba(26, 159, 255, 0.45)",
-                color: feedback.isError ? "#ff8a80" : "#bfe3ff",
-                width: "100%",
-                boxSizing: "border-box",
-              }}
-            >
-              {feedback.text}
-            </div>
-          </Row>
-        </Section>
-      )}
+      {feedback?.scope === "top" && <Section>{renderFeedbackRow("top")}</Section>}
+
+      <Section>
+        <Row>
+          <Button
+            variant="primary"
+            disabled={saving || previewLeds.length === 0}
+            onClick={() => void handleSaveAll()}
+          >
+            {saving
+              ? "Saving LED Hardware & Layout..."
+              : `Save LED Hardware & ${previewLeds.length}-LED Layout`}
+          </Button>
+        </Row>
+        {renderFeedbackRow("save")}
+      </Section>
 
       <Section title="1. LED Controller Hardware">
         <Row>
@@ -667,29 +1131,32 @@ export function LedHardwareEditor({
 
         {(activeDriver?.supports_discover || activeDriver?.supports_identify !== false) &&
           activeType !== "file" && (
-            <Row>
-              <div style={{ display: "flex", gap: "8px", width: "100%", flexWrap: "wrap" }}>
-                {activeDriver?.supports_discover && (
-                  <Button
-                    onClick={() => void handleDiscover()}
-                    disabled={discovering || !daemonRunning}
-                  >
-                    {discovering ? "Scanning..." : `Scan for ${activeType.toUpperCase()} Devices`}
-                  </Button>
-                )}
-                {activeDriver?.supports_identify !== false && (
-                  <Button
-                    onClick={() => void handleIdentify()}
-                    disabled={
-                      identifying ||
-                      (!daemonRunning && !["wled", "ddp", "udpraw"].includes(activeType))
-                    }
-                  >
-                    {identifying ? "Blinking..." : "Blink / Identify LEDs"}
-                  </Button>
-                )}
-              </div>
-            </Row>
+            <>
+              <Row>
+                <div style={{ display: "flex", gap: "8px", width: "100%", flexWrap: "wrap" }}>
+                  {activeDriver?.supports_discover && (
+                    <Button
+                      onClick={() => void handleDiscover()}
+                      disabled={discovering || !daemonRunning}
+                    >
+                      {discovering ? "Scanning..." : `Scan for ${activeType.toUpperCase()} Devices`}
+                    </Button>
+                  )}
+                  {activeDriver?.supports_identify !== false && (
+                    <Button
+                      onClick={() => void handleIdentify()}
+                      disabled={
+                        identifying ||
+                        (!daemonRunning && !["wled", "ddp", "hyperk", "udpraw"].includes(activeType))
+                      }
+                    >
+                      {identifying ? "Blinking..." : "Blink / Identify LEDs"}
+                    </Button>
+                  )}
+                </div>
+              </Row>
+              {renderFeedbackRow("hardware")}
+            </>
           )}
 
         {discovered.length > 0 && (
@@ -699,11 +1166,10 @@ export function LedHardwareEditor({
               description="Pick a detected controller on your LAN or USB bus"
               options={discovered.map((d) => ({ data: d.value, label: d.label }))}
               selectedOption={String(
-                (isSerialDriver ? deviceCfg.output : deviceCfg.host) || discovered[0].value
+                deviceCfg[discoveryTargetKey] || discovered[0].value
               )}
               onChange={(opt) => {
-                const key = isSerialDriver ? "output" : "host";
-                setDeviceCfg((prev) => ({ ...prev, [key]: opt.data }));
+                setDeviceCfg((prev) => ({ ...prev, [discoveryTargetKey]: opt.data }));
               }}
             />
           </Row>
@@ -720,18 +1186,25 @@ export function LedHardwareEditor({
                 onChange={(v) => setDeviceCfg((prev) => ({ ...prev, host: v.trim() }))}
               />
             </Row>
-            {("port" in deviceCfg || activeType === "wled" || activeType === "ddp" || activeType === "udpraw") && (
+            {("port" in deviceCfg || activeType === "wled" || activeType === "ddp" || activeType === "hyperk" || activeType === "udpraw") && (
               <Row>
                 <TextInput
                   label="Streaming Port"
                   description={
                     activeType === "wled"
                       ? "WLED UDP realtime port (default 19446 or 21324)"
-                      : activeType === "ddp"
-                      ? "DDP UDP port (default 4048)"
+                      : activeType === "ddp" || activeType === "hyperk"
+                      ? "DDP / Hyperk UDP port (default 4048)"
                       : "Target UDP/TCP port"
                   }
-                  value={String(deviceCfg.port ?? (activeType === "ddp" ? 4048 : 19446))}
+                  value={String(
+                    deviceCfg.port ??
+                      (activeType === "ddp" || activeType === "hyperk"
+                        ? 4048
+                        : activeType === "udpraw"
+                        ? 5568
+                        : 19446)
+                  )}
                   onChange={(v) => {
                     const num = Number.parseInt(v, 10);
                     setDeviceCfg((prev) => ({
@@ -851,20 +1324,54 @@ export function LedHardwareEditor({
                   </Row>
                 );
               }
+              if (Array.isArray(field.enum) && field.enum.length > 0) {
+                const enumOptions: UiOptionEntry[] = field.enum.map((val) => ({
+                  data: String(val),
+                  label: String(val),
+                }));
+                return (
+                  <Row key={field.key}>
+                    <Dropdown
+                      label={field.title}
+                      options={enumOptions}
+                      selectedOption={String(
+                        deviceCfg[field.key] ?? field.default ?? enumOptions[0].data
+                      )}
+                      onChange={(opt) =>
+                        setDeviceCfg((prev) => ({
+                          ...prev,
+                          [field.key]:
+                            field.type === "integer" && /^-?\d+$/.test(opt.data)
+                              ? Number.parseInt(opt.data, 10)
+                              : opt.data,
+                        }))
+                      }
+                    />
+                  </Row>
+                );
+              }
               return (
                 <Row key={field.key}>
                   <TextInput
                     label={field.title}
                     value={String(deviceCfg[field.key] ?? field.default ?? "")}
-                    onChange={(v) =>
+                    onChange={(v) => {
+                      const trimmed = v.trim();
+                      let parsed: unknown = v;
+                      if (field.type === "integer" && /^-?\d+$/.test(trimmed)) {
+                        parsed = Number.parseInt(trimmed, 10);
+                      } else if (
+                        field.type === "number" &&
+                        trimmed !== "" &&
+                        Number.isFinite(Number(trimmed))
+                      ) {
+                        parsed = Number(trimmed);
+                      }
                       setDeviceCfg((prev) => ({
                         ...prev,
-                        [field.key]:
-                          field.type === "integer" && /^-?\d+$/.test(v.trim())
-                            ? Number.parseInt(v.trim(), 10)
-                            : v,
-                      }))
-                    }
+                        [field.key]: parsed,
+                      }));
+                    }}
                   />
                 </Row>
               );
@@ -929,84 +1436,165 @@ export function LedHardwareEditor({
             </div>
           </Row>
         )}
+        {renderFeedbackRow("wizard")}
       </Section>
 
       <Section title="2. 2D LED Strip Perimeter Layout">
         <Row>
-          <LedPerimeterSvg
-            leds={previewLeds}
-            direction={layout.direction}
-            liveColors={liveColors}
-            selectedIndex={blinkingLedIndex}
-            hint="Tap an LED to blink it · Controller: use the Full-Screen LED Picker below"
-            onSelectLed={(idx) => void handleBlinkSingleLed(idx)}
-          />
-        </Row>
+          <FocusGroup
+            direction="column"
+            className="hyperled-layout-split"
+            style={{
+              width: "100%",
+              padding: "12px 10px 10px 10px",
+              borderRadius: "10px",
+              backgroundColor: "rgba(0, 0, 0, 0.24)",
+              border: "1px solid rgba(255, 255, 255, 0.09)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: "10px",
+              boxSizing: "border-box",
+            }}
+          >
+            <NumberStepper
+              label="Top"
+              value={layout.top}
+              min={0}
+              max={200}
+              step={1}
+              coarseStep={5}
+              orientation="horizontal"
+              onChange={(v) => setLayout((prev) => ({ ...prev, top: v }))}
+              onFocusChange={(f) =>
+                setActiveEdge((prev) => (f ? "top" : prev === "top" ? null : prev))
+              }
+            />
 
-        <Row>
-          <div ref={pickerTriggerRef} style={{ display: "flex", width: "100%" }}>
-            <Button
-              variant="primary"
-              onClick={() => setPickerOpen(true)}
-              disabled={previewLeds.length === 0}
+            <FocusGroup
+              direction="row"
+              style={{
+                width: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "10px",
+              }}
             >
-              Open Full-Screen LED Picker (Controller)
-            </Button>
-          </div>
+              <NumberStepper
+                label="Left"
+                value={layout.left}
+                min={0}
+                max={150}
+                step={1}
+                coarseStep={5}
+                orientation="vertical"
+                onChange={(v) => setLayout((prev) => ({ ...prev, left: v }))}
+                onFocusChange={(f) =>
+                  setActiveEdge((prev) => (f ? "left" : prev === "left" ? null : prev))
+                }
+              />
+
+              <div
+                style={{
+                  flex: "1 1 220px",
+                  maxWidth: "420px",
+                  minWidth: "180px",
+                }}
+              >
+                <LedPerimeterSvg
+                  fillContainer
+                  leds={previewLeds}
+                  direction={layout.direction}
+                  liveColors={liveColors}
+                  selectedIndex={blinkingLedIndex}
+                  activeEdge={activeEdge}
+                  hint="Tap or click an LED to blink"
+                  onSelectLed={(idx) => void handleBlinkSingleLed(idx)}
+                />
+              </div>
+
+              <NumberStepper
+                label="Right"
+                value={layout.right}
+                min={0}
+                max={150}
+                step={1}
+                coarseStep={5}
+                orientation="vertical"
+                onChange={(v) => setLayout((prev) => ({ ...prev, right: v }))}
+                onFocusChange={(f) =>
+                  setActiveEdge((prev) => (f ? "right" : prev === "right" ? null : prev))
+                }
+              />
+            </FocusGroup>
+
+            <NumberStepper
+              label="Bottom"
+              sublabel={layout.gap_count > 0 ? `+${layout.gap_count} gap` : undefined}
+              value={layout.bottom}
+              min={0}
+              max={200}
+              step={1}
+              coarseStep={5}
+              orientation="horizontal"
+              onChange={(v) => setLayout((prev) => ({ ...prev, bottom: v }))}
+              onFocusChange={(f) =>
+                setActiveEdge((prev) => (f ? "bottom" : prev === "bottom" ? null : prev))
+              }
+            />
+
+            <div
+              style={{
+                fontSize: "11px",
+                color: "rgba(255, 255, 255, 0.56)",
+                textAlign: "center",
+                lineHeight: 1.3,
+              }}
+            >
+              ±1 with buttons · L1 / R1 for ±5 · Select count to type directly
+            </div>
+          </FocusGroup>
         </Row>
 
         <Row>
-          <div style={{ display: "flex", gap: "8px", width: "100%", flexWrap: "wrap" }}>
+          <FocusGroup
+            direction="row"
+            className="hyperled-layout-split"
+            style={{
+              display: "flex",
+              gap: "8px",
+              width: "100%",
+              flexWrap: "wrap",
+            }}
+          >
+            <div ref={pickerTriggerRef} style={{ flex: "1 1 200px", display: "flex" }}>
+              <Button
+                variant="primary"
+                onClick={() => setPickerOpen(true)}
+                disabled={previewLeds.length === 0}
+              >
+                Full-Screen LED Picker
+              </Button>
+            </div>
             <Button
               onClick={() => void handleTestDirection()}
               disabled={!daemonRunning || previewLeds.length === 0}
             >
               {testingDirection
                 ? "Stop LED #1 Test"
-                : "Highlight Physical LED #1 & Direction"}
+                : "Highlight LED #1 & Direction"}
             </Button>
             <Button
-              onClick={() => setLivePreview((v) => !v)}
+              onClick={handleToggleLivePreview}
               disabled={!daemonRunning}
             >
               {livePreview ? "Pause Live LED Colors" : "Show Live LED Colors"}
             </Button>
-          </div>
+          </FocusGroup>
         </Row>
+        {renderFeedbackRow("layout")}
 
-        <Slider
-          label="Top LEDs"
-          value={layout.top}
-          min={0}
-          max={200}
-          step={1}
-          onChange={(v) => setLayout((prev) => ({ ...prev, top: v }))}
-        />
-        <Slider
-          label="Bottom LEDs (Physical Count)"
-          description="Actual number of LEDs mounted along the bottom edge"
-          value={layout.bottom}
-          min={0}
-          max={200}
-          step={1}
-          onChange={(v) => setLayout((prev) => ({ ...prev, bottom: v }))}
-        />
-        <Slider
-          label="Left LEDs"
-          value={layout.left}
-          min={0}
-          max={150}
-          step={1}
-          onChange={(v) => setLayout((prev) => ({ ...prev, left: v }))}
-        />
-        <Slider
-          label="Right LEDs"
-          value={layout.right}
-          min={0}
-          max={150}
-          step={1}
-          onChange={(v) => setLayout((prev) => ({ ...prev, right: v }))}
-        />
         <Slider
           label="Bottom Stand Gap (Skipped Slots)"
           description="Empty LED slots skipped in the bottom center for your monitor stand"
@@ -1085,27 +1673,19 @@ export function LedHardwareEditor({
         />
       </Section>
 
-      <Section>
-        <Row>
-          <Button
-            variant="primary"
-            disabled={saving || previewLeds.length === 0}
-            onClick={() => void handleSaveAll()}
-          >
-            {saving
-              ? "Saving LED Hardware & Layout..."
-              : `Save LED Hardware & ${previewLeds.length}-LED Layout`}
-          </Button>
-        </Row>
-      </Section>
-
       {pickerOpen && (
         <LedPickerOverlay
           leds={previewLeds}
           direction={layout.direction}
           liveColors={liveColors}
+          liveLedsEnabled={livePreview}
+          liveVideoEnabled={liveVideo}
+          liveVideoSrc={liveVideoSrc}
+          liveVideoStatusText={liveVideoStatusText}
           blinkingIndex={blinkingLedIndex}
           onBlinkLed={(idx) => void handleBlinkSingleLed(idx)}
+          onToggleLiveLeds={handlePickerToggleLiveLeds}
+          onToggleLiveVideo={handlePickerToggleLiveVideo}
           onClose={closePicker}
         />
       )}

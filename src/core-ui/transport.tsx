@@ -7,10 +7,20 @@
  */
 import { ReactNode, createContext, useContext } from "react";
 
+export type TransportNotificationTone = "success" | "info" | "error";
+
+export interface TransportNotificationOptions {
+  isError?: boolean;
+  tone?: TransportNotificationTone;
+  durationMs?: number;
+}
+
 export interface HyperledTransport {
   call: <TResult = unknown>(method: string, ...args: unknown[]) => Promise<TResult>;
   subscribe?: (event: string, handler: (payload: unknown) => void) => () => void;
   toast?: (title: string, body: string, isError?: boolean) => void;
+  notify?: (text: string, options?: TransportNotificationOptions) => void;
+  clearNotification?: () => void;
 }
 
 const TransportContext = createContext<HyperledTransport | null>(null);
