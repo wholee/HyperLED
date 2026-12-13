@@ -1,7 +1,7 @@
 {
   "name": "hyperled",
-  "version": "2.2.1",
-  "description": "HyperHDR and Gamescope to Flatbuffers service",
+  "version": "2.2.2",
+  "description": "Zero-copy ambilight capture & HyperHDR LED control for Gaming Mode and Desktop Mode on SteamOS and Linux.",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
@@ -15,9 +15,12 @@
   "keywords": [
     "decky",
     "plugin",
-    "plugin-template",
     "steam-deck",
-    "deck"
+    "steamos",
+    "linux",
+    "ambilight",
+    "hyperhdr",
+    "gamescope"
   ],
   "author": "wholee",
   "license": "MIT",
