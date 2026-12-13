@@ -25,6 +25,11 @@
     liveColorsEnabled: false,
     liveColors: null,
     liveTimer: null,
+    liveVideoEnabled: false,
+    liveVideoSrc: "",
+    liveVideoStatus: "",
+    liveVideoSeq: 0,
+    liveVideoTimer: null,
     testingDirection: false,
     blinkingLedIndex: null,
     ledCursor: 0,
@@ -36,6 +41,7 @@
     effects: [],
     currentProfileId: "default",
     currentProfile: null,
+    profileState: null,
     startupEffect: null,
     pluginConfig: null,
     hasInternalPanel: true,
@@ -177,16 +183,95 @@
     if (el) el.textContent = ledHintText();
   }
 
+  function escapeAttr(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function computeLedRectVisual(idx, isSelected, live, hasVideo) {
+    const isFirst = idx === 0;
+    const isTail = idx > 0 && idx <= 3;
+    const fill = isSelected
+      ? "#ff4081"
+      : live
+        ? `rgb(${live[0]},${live[1]},${live[2]})`
+        : isFirst
+          ? "#ffffff"
+          : isTail
+            ? "rgba(26,175,255,0.68)"
+            : hasVideo
+              ? "rgba(26,159,255,0.16)"
+              : "rgba(26,159,255,0.24)";
+    const stroke = isSelected
+      ? "#ffffff"
+      : isFirst
+        ? "#1a9fff"
+        : hasVideo
+          ? "rgba(191,227,255,0.52)"
+          : "rgba(255,255,255,0.28)";
+    return { fill, stroke };
+  }
+
+  /** Patch existing `<rect data-led-idx>` fills in place so 5 Hz polling never drops mid-click events. */
+  function patchLiveLedFillsInPlace() {
+    const rects = document.querySelectorAll("#led-svg rect[data-led-idx]");
+    const leds = computePreviewLeds(state.layout);
+    if (rects.length !== leds.length) {
+      renderLedSvg();
+      return;
+    }
+    const hasVideo = Boolean(state.liveVideoEnabled && state.liveVideoSrc);
+    rects.forEach((rect) => {
+      const idx = Number.parseInt(rect.getAttribute("data-led-idx"), 10);
+      if (!Number.isFinite(idx)) return;
+      const isSelected = state.blinkingLedIndex === idx;
+      const live = state.liveColors && state.liveColors[idx];
+      const { fill, stroke } = computeLedRectVisual(idx, isSelected, live, hasVideo);
+      rect.setAttribute("fill", fill);
+      rect.setAttribute("stroke", stroke);
+    });
+  }
+
+  /** Patch `<image data-live-video>` href in place when already mounted so 9 Hz video frames never disrupt clicks. */
+  function patchLiveVideoInPlace() {
+    const imgEl = document.querySelector("#led-svg image[data-live-video]");
+    if (state.liveVideoEnabled && state.liveVideoSrc && imgEl) {
+      imgEl.setAttribute("href", state.liveVideoSrc);
+      return;
+    }
+    renderLedSvg();
+  }
+
   function renderLedSvg() {
     const svg = $("led-svg");
     const leds = computePreviewLeds(state.layout);
     const padX = 28, padY = 22, scrW = 584, scrH = 336;
+    const hasVideo = Boolean(state.liveVideoEnabled && state.liveVideoSrc);
     const parts = [
-      `<rect x="${padX}" y="${padY}" width="${scrW}" height="${scrH}" rx="8" fill="#0d141c" stroke="rgba(255,255,255,0.22)" stroke-width="2" />`,
-      `<text x="320" y="175" text-anchor="middle" fill="rgba(255,255,255,0.88)" font-size="16" font-weight="700">${leds.length} LEDs</text>`,
-      `<text x="320" y="196" text-anchor="middle" fill="rgba(255,255,255,0.56)" font-size="12">Front View · ${state.layout.direction === "cw" ? "Clockwise (CW)" : "Counter-Clockwise (CCW)"}</text>`,
-      `<text data-led-hint="1" x="320" y="215" text-anchor="middle" fill="rgba(255,213,79,0.78)" font-size="11">${ledHintText()}</text>`,
+      `<rect x="${padX}" y="${padY}" width="${scrW}" height="${scrH}" rx="8" fill="${hasVideo ? "#000000" : "#0d141c"}" stroke="rgba(255,255,255,0.22)" stroke-width="2" />`,
     ];
+
+    if (hasVideo) {
+      parts.push(
+        `<defs><clipPath id="led-svg-screen-clip"><rect x="${padX}" y="${padY}" width="${scrW}" height="${scrH}" rx="8" /></clipPath></defs>`,
+        `<image data-live-video="1" href="${escapeAttr(state.liveVideoSrc)}" x="${padX}" y="${padY}" width="${scrW}" height="${scrH}" preserveAspectRatio="none" clip-path="url(#led-svg-screen-clip)" style="pointer-events:none" />`
+      );
+    } else {
+      parts.push(
+        `<text x="320" y="170" text-anchor="middle" fill="rgba(255,255,255,0.88)" font-size="16" font-weight="700">${leds.length} LEDs</text>`,
+        `<text x="320" y="191" text-anchor="middle" fill="rgba(255,255,255,0.56)" font-size="12">Front View · ${state.layout.direction === "cw" ? "Clockwise (CW)" : "Counter-Clockwise (CCW)"}</text>`,
+        `<text data-led-hint="1" x="320" y="210" text-anchor="middle" fill="rgba(255,213,79,0.78)" font-size="11">${ledHintText()}</text>`
+      );
+      if (state.liveVideoEnabled && state.liveVideoStatus) {
+        parts.push(
+          `<text x="320" y="232" text-anchor="middle" fill="#80d8ff" font-size="11.5" font-weight="600">${escapeAttr(state.liveVideoStatus)}</text>`
+        );
+      }
+    }
+
     if (state.ledCursor >= leds.length) state.ledCursor = Math.max(0, leds.length - 1);
     if (leds.length === 0) state.ledPicking = false;
 
@@ -197,18 +282,8 @@
       const h = Math.max(2, (led.vmax - led.vmin) * scrH);
       const isSelected = state.blinkingLedIndex === idx;
       const isFirst = idx === 0;
-      const isTail = idx > 0 && idx <= 3;
       const live = state.liveColors && state.liveColors[idx];
-      const fill = isSelected
-        ? "#ff4081"
-        : live
-          ? `rgb(${live[0]},${live[1]},${live[2]})`
-          : isFirst
-            ? "#ffffff"
-            : isTail
-              ? "rgba(26,175,255,0.68)"
-              : "rgba(26,159,255,0.24)";
-      const stroke = isSelected ? "#ffffff" : isFirst ? "#1a9fff" : "rgba(255,255,255,0.28)";
+      const { fill, stroke } = computeLedRectVisual(idx, isSelected, live, hasVideo);
       parts.push(`<rect data-led-idx="${idx}" style="cursor:pointer" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="${isSelected || isFirst ? 2 : 0.8}"><title>LED #${idx + 1} — Click to blink physical LED</title></rect>`);
       if (isSelected || isFirst || leds.length <= 48 || idx % Math.ceil(leds.length / 24) === 0) {
         parts.push(`<text style="pointer-events:none" x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + 3).toFixed(1)}" text-anchor="middle" fill="${isFirst && !isSelected ? "#0b1016" : "rgba(255,255,255,0.88)"}" font-size="${isFirst || isSelected ? 10 : 8.5}" font-weight="700">${isFirst ? "#1" : idx + 1}</text>`);
@@ -222,7 +297,14 @@
       const w = Math.max(2, (led.hmax - led.hmin) * scrW) + 6;
       const h = Math.max(2, (led.vmax - led.vmin) * scrH) + 6;
       parts.push(`<rect style="pointer-events:none" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="none" stroke="#ffffff" stroke-width="2.6"><animate attributeName="stroke-opacity" values="1;0.35;1" dur="1.1s" repeatCount="indefinite" /></rect>`);
-      parts.push(`<text style="pointer-events:none" x="320" y="234" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">LED #${state.ledCursor + 1}</text>`);
+      if (hasVideo) {
+        parts.push(
+          `<rect style="pointer-events:none" x="256" y="302" width="128" height="24" rx="12" fill="rgba(10,15,22,0.76)" stroke="rgba(255,255,255,0.24)" stroke-width="1" />`,
+          `<text style="pointer-events:none" x="320" y="318" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">LED #${state.ledCursor + 1} / ${leds.length}</text>`
+        );
+      } else {
+        parts.push(`<text style="pointer-events:none" x="320" y="250" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">LED #${state.ledCursor + 1}</text>`);
+      }
     }
     svg.classList.toggle("led-picking", state.ledPicking);
 
@@ -236,28 +318,56 @@
     container.innerHTML = "";
     const drvType = String(state.deviceCfg.type || "wled");
     const desc = state.drivers.find((d) => d.type === drvType) || null;
-    const isNet = desc?.category === "network" || ["wled", "ddp", "udpraw", "philipshue", "nanoleaf", "cololight"].includes(drvType);
-    const isSer = desc?.category === "serial" || ["adalight", "skydimo", "tpm2", "karate", "atmo"].includes(drvType);
+    const isNet = desc?.category === "network" || ["wled", "ddp", "hyperk", "udpraw", "philipshue", "nanoleaf", "cololight"].includes(drvType);
+    const isSer = desc?.category === "serial" || ["adalight", "skydimo", "tpm2", "karate", "atmo", "sedu"].includes(drvType);
 
     $("btn-hw-discover").disabled = !state.running || !(desc ? desc.supports_discover : true);
     $("btn-hw-identify").disabled =
       drvType === "file" ||
       desc?.supports_identify === false ||
-      !(state.running || ["wled", "ddp", "udpraw"].includes(drvType));
+      !(state.running || ["wled", "ddp", "hyperk", "udpraw"].includes(drvType));
 
-    const addTextField = (key, label, placeholder = "", isInt = false) => {
+    const addTextField = (key, label, placeholder = "", numMode = "") => {
       const wrap = document.createElement("label");
       wrap.className = "field";
       const sp = document.createElement("span");
       sp.textContent = label;
       const inp = document.createElement("input");
-      inp.type = isInt ? "number" : "text";
+      inp.type = numMode ? "number" : "text";
+      if (numMode === "float") inp.step = "any";
       inp.placeholder = placeholder;
       inp.value = state.deviceCfg[key] ?? "";
       inp.addEventListener("input", () => {
-        state.deviceCfg[key] = isInt ? (parseInt(inp.value, 10) || 0) : inp.value.trim();
+        if (numMode === "int") {
+          state.deviceCfg[key] = parseInt(inp.value, 10) || 0;
+        } else if (numMode === "float") {
+          const num = parseFloat(inp.value);
+          state.deviceCfg[key] = Number.isFinite(num) ? num : 0;
+        } else {
+          state.deviceCfg[key] = inp.value.trim();
+        }
       });
       wrap.append(sp, inp);
+      container.appendChild(wrap);
+    };
+
+    const addSelectField = (key, label, enumVals, defVal, isInt = false) => {
+      const wrap = document.createElement("label");
+      wrap.className = "field";
+      const sp = document.createElement("span");
+      sp.textContent = label;
+      const sel = document.createElement("select");
+      enumVals.forEach((val) => {
+        const opt = document.createElement("option");
+        opt.value = String(val);
+        opt.textContent = String(val);
+        sel.appendChild(opt);
+      });
+      sel.value = String(state.deviceCfg[key] ?? defVal ?? enumVals[0]);
+      sel.addEventListener("change", () => {
+        state.deviceCfg[key] = isInt ? (parseInt(sel.value, 10) || 0) : sel.value;
+      });
+      wrap.append(sp, sel);
       container.appendChild(wrap);
     };
 
@@ -282,9 +392,9 @@
       addTextField("clientkey", "Hue Entertainment Client Key");
     } else if (isNet) {
       addTextField("host", "Controller Hostname or IP", "192.168.1.50 or wled.local");
-      if ("port" in state.deviceCfg || ["wled", "ddp", "udpraw"].includes(drvType)) {
-        if (state.deviceCfg.port == null) state.deviceCfg.port = drvType === "ddp" ? 4048 : 19446;
-        addTextField("port", "Streaming Port", "19446", true);
+      if ("port" in state.deviceCfg || ["wled", "ddp", "hyperk", "udpraw"].includes(drvType)) {
+        if (state.deviceCfg.port == null) state.deviceCfg.port = ["ddp", "hyperk"].includes(drvType) ? 4048 : drvType === "udpraw" ? 5568 : 19446;
+        addTextField("port", "Streaming Port", "19446", "int");
       }
       if (drvType === "wled") addBoolField("restoreOriginalState", "Restore WLED State When Stopped", true);
       if (drvType === "nanoleaf") addTextField("token", "Nanoleaf Auth Token");
@@ -292,7 +402,7 @@
       if (!state.deviceCfg.output) state.deviceCfg.output = "auto";
       if (!state.deviceCfg.rate) state.deviceCfg.rate = 1000000;
       addTextField("output", "Serial Device Path", "auto or /dev/ttyACM0");
-      addTextField("rate", "Baud Rate (bps)", "1000000", true);
+      addTextField("rate", "Baud Rate (bps)", "1000000", "int");
       if (drvType === "adalight") addBoolField("awa_mode", "HyperHDR AWA Checksum Protocol", false);
     } else if (drvType !== "file" && Array.isArray(desc?.fields)) {
       desc.fields
@@ -300,7 +410,8 @@
         .slice(0, 8)
         .forEach((f) => {
           if (f.type === "boolean") addBoolField(f.key, f.title, Boolean(f.default));
-          else addTextField(f.key, f.title, String(f.default ?? ""), f.type === "integer");
+          else if (Array.isArray(f.enum) && f.enum.length > 0) addSelectField(f.key, f.title, f.enum, f.default, f.type === "integer");
+          else addTextField(f.key, f.title, String(f.default ?? ""), f.type === "integer" ? "int" : f.type === "number" ? "float" : "");
         });
     }
   }
@@ -366,14 +477,118 @@
     if (!selectEl.value) selectEl.value = solidOpt.value;
   }
 
+  function parseCsvList(raw) {
+    return String(raw || "")
+      .split(/[,\n;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function appendCsvToken(inputEl, token) {
+    const clean = String(token || "").trim();
+    if (!clean) return;
+    const list = parseCsvList(inputEl.value);
+    if (!list.some((item) => item.toLowerCase() === clean.toLowerCase())) {
+      list.push(clean);
+      inputEl.value = list.join(", ");
+    }
+  }
+
+  function renderProfileModeBar() {
+    const ps = state.profileState;
+    if (!ps) return;
+    const isPinned = ps.mode === "pinned";
+    const badge = $("prof-mode-badge");
+    badge.textContent = isPinned ? "Pinned" : "Auto";
+    badge.classList.toggle("pinned", isPinned);
+    let txt = `Active: ${ps.active_profile_name || "Global profile"}`;
+    if (!isPinned && ps.auto_match_reason) {
+      txt += ` · Matched via ${ps.auto_match_reason}`;
+    } else if (isPinned && ps.auto_match_reason) {
+      txt += ` · (Auto would match ${ps.auto_match_reason})`;
+    }
+    $("prof-mode-text").textContent = txt;
+    $("btn-prof-auto").classList.toggle("hidden", !isPinned);
+  }
+
+  async function loadDetectedApps() {
+    const sel = $("detected-app-select");
+    sel.innerHTML = "";
+    const loadingOpt = document.createElement("option");
+    loadingOpt.value = "";
+    loadingOpt.textContent = "Scanning running apps...";
+    sel.appendChild(loadingOpt);
+    try {
+      const data = await rpc("list_detected_apps");
+      sel.innerHTML = "";
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "Select a running app or media player...";
+      sel.appendChild(placeholder);
+
+      const addGroup = (label, items) => {
+        if (!Array.isArray(items) || items.length === 0) return;
+        const grp = document.createElement("optgroup");
+        grp.label = label;
+        items.forEach(({ value, text }) => {
+          const opt = document.createElement("option");
+          opt.value = value;
+          opt.textContent = text;
+          grp.appendChild(opt);
+        });
+        sel.appendChild(grp);
+      };
+
+      addGroup(
+        "Steam Games",
+        (data?.steam_games || []).map((g) => ({
+          value: `steam:${g.app_id}`,
+          text: g.label || `Steam App ${g.app_id}`,
+        }))
+      );
+      addGroup(
+        "Media Players (MPRIS)",
+        (data?.mpris_players || []).map((m) => ({
+          value: `mpris:${m.id}`,
+          text: `${m.id} (${m.status || "Running"})`,
+        }))
+      );
+      addGroup(
+        "Focused X11 Window",
+        (data?.wm_classes || []).map((cls) => ({
+          value: `wm:${cls}`,
+          text: cls,
+        }))
+      );
+      addGroup(
+        "Running Executables",
+        (data?.executables || []).map((exe) => ({
+          value: `exe:${exe}`,
+          text: exe,
+        }))
+      );
+    } catch (e) {
+      sel.innerHTML = "";
+      const errOpt = document.createElement("option");
+      errOpt.value = "";
+      errOpt.textContent = "Unable to scan running apps";
+      sel.appendChild(errOpt);
+    }
+  }
+
   async function loadProfileListAndCurrent(appId = state.currentProfileId) {
-    const [profiles, effects, fg] = await Promise.all([
+    const [profiles, effects, fg, profState] = await Promise.all([
       rpc("list_game_profiles"),
       rpc("get_available_effects"),
       rpc("get_startup_effect"),
+      rpc("get_profile_state").catch(() => null),
     ]);
     state.effects = Array.isArray(effects) ? effects : [];
     state.startupEffect = fg || {};
+    if (profState) {
+      state.profileState = profState;
+      renderProfileModeBar();
+    }
 
     const sel = $("prof-select");
     sel.innerHTML = "";
@@ -382,7 +597,12 @@
     allProfs.forEach((p) => {
       const opt = document.createElement("option");
       opt.value = p.app_id;
-      opt.textContent = p.app_id === "default" ? "Global profile" : `${p.name} (${p.app_id})`;
+      if (p.app_id === "default") {
+        opt.textContent = "Global profile";
+      } else {
+        const tag = p.has_rules ? "Auto" : "Manual";
+        opt.textContent = `${p.name} [${tag}]`;
+      }
       sel.appendChild(opt);
     });
     state.currentProfileId = allProfs.some((p) => p.app_id === appId) ? appId : "default";
@@ -390,7 +610,18 @@
 
     const prof = await rpc("get_game_profile", state.currentProfileId);
     state.currentProfile = prof;
-    $("btn-delete-prof").classList.toggle("hidden", state.currentProfileId === "default");
+    const isDefault = state.currentProfileId === "default";
+    $("btn-delete-prof").classList.toggle("hidden", isDefault);
+    $("card-match-rules").classList.toggle("hidden", isDefault);
+
+    const matchCfg = prof.match || {};
+    $("match-steam-ids").value = (matchCfg.steam_app_ids || []).join(", ");
+    $("match-executables").value = (matchCfg.executables || []).join(", ");
+    $("match-mpris").value = (matchCfg.mpris_players || []).join(", ");
+    $("match-wm-classes").value = (matchCfg.wm_classes || []).join(", ");
+    if (!isDefault) {
+      void loadDetectedApps();
+    }
 
     const ch0 = (prof.color?.channelAdjustment && prof.color.channelAdjustment[0]) || {};
     $("prof-enabled").checked = prof.enabled !== false;
@@ -478,6 +709,7 @@
     $("cfg-desktop-cap").checked = cfg.desktop_mode_capture !== false;
     $("cfg-auto-hdr").checked = cfg.auto_hdr !== false;
     $("cfg-tray").checked = cfg.desktop_tray_icon !== false;
+    $("cfg-auto-profiles").checked = cfg.auto_profile_switching !== false;
     $("cfg-debug").checked = Boolean(cfg.debug_logging);
   }
 
@@ -488,6 +720,10 @@
     const br = snap.bridge || {};
     state.bridgeRunning = Boolean(br.running);
     state.bridgePaused = Boolean(br.paused);
+    if (snap.profile) {
+      state.profileState = snap.profile;
+      renderProfileModeBar();
+    }
 
     $("hdr-dot").className = "status-dot " + (state.running ? "on" : "off");
     $("btn-toggle-hyperhdr").textContent = state.running ? "Stop HyperHDR" : "Start HyperHDR";
@@ -495,7 +731,10 @@
 
     const sig = br.source && br.source !== "none" ? (br.hdr ? "HDR" : "SDR") : "Idle";
     const src = br.source && br.source !== "none" ? `${br.source}${br.monitor ? " (" + br.monitor + ")" : ""}` : "No active stream";
-    $("telemetry-line").textContent = `HyperHDR: ${state.running ? "Running" : "Stopped"} · Capture: ${state.bridgeRunning ? "Active" : state.bridgePaused ? "Paused" : "Stopped"} · Signal: ${sig} · Source: ${src}`;
+    const profSummary = state.profileState
+      ? ` · Profile: ${state.profileState.active_profile_name || "Global profile"} (${state.profileState.mode === "pinned" ? "Pinned" : "Auto"})`
+      : "";
+    $("telemetry-line").textContent = `HyperHDR: ${state.running ? "Running" : "Stopped"} · Capture: ${state.bridgeRunning ? "Active" : state.bridgePaused ? "Paused" : "Stopped"} · Signal: ${sig} · Source: ${src}${profSummary}`;
   }
 
   function startEventsStream() {
@@ -558,6 +797,16 @@
       state.deviceCfg.colorOrder = e.target.value;
     });
 
+    const resolveDiscoveryTargetKey = (desc, drvType) => {
+      if (drvType === "philipshue" || desc?.category === "serial") return "output";
+      const keys = new Set((desc?.fields || []).map((f) => f.key));
+      if (keys.has("host")) return "host";
+      if (keys.has("output")) return "output";
+      if (keys.has("homeAssistantHost")) return "homeAssistantHost";
+      if (keys.has("serial")) return "serial";
+      return "host";
+    };
+
     $("btn-hw-discover").addEventListener("click", async () => {
       try {
         const list = await rpc("discover_led_devices", state.deviceCfg.type);
@@ -572,7 +821,7 @@
           });
           $("hw-discovered-wrap").classList.remove("hidden");
           const desc = state.drivers.find((d) => d.type === state.deviceCfg.type);
-          const key = desc?.category === "serial" ? "output" : "host";
+          const key = resolveDiscoveryTargetKey(desc, state.deviceCfg.type);
           state.deviceCfg[key] = list[0].value;
           renderDriverFields();
           showBanner(`Discovered ${list.length} ${state.deviceCfg.type.toUpperCase()} device(s)`, "ok");
@@ -586,7 +835,7 @@
 
     $("hw-discovered-select").addEventListener("change", (e) => {
       const desc = state.drivers.find((d) => d.type === state.deviceCfg.type);
-      const key = desc?.category === "serial" ? "output" : "host";
+      const key = resolveDiscoveryTargetKey(desc, state.deviceCfg.type);
       state.deviceCfg[key] = e.target.value;
       renderDriverFields();
     });
@@ -889,24 +1138,147 @@
       requestAnimationFrame(tick);
     }
 
+    let liveColorsInFlight = false;
     $("btn-live-colors").addEventListener("click", () => {
+      // If live LEDs are already toggled on while a single-LED blink or direction
+      // chase is masking the physical strip, clear the test mask immediately.
+      if (state.liveColorsEnabled && (state.blinkingLedIndex !== null || state.testingDirection)) {
+        if (state.testTimer) { clearTimeout(state.testTimer); state.testTimer = null; }
+        state.blinkingLedIndex = null;
+        state.testingDirection = false;
+        $("btn-test-direction").textContent = "Highlight Physical LED #1 & Direction";
+        void rpc("enable_live_leds_output").catch(() => {});
+        renderLedSvg();
+        return;
+      }
+
       state.liveColorsEnabled = !state.liveColorsEnabled;
       $("btn-live-colors").textContent = state.liveColorsEnabled ? "Pause Live LED Colors" : "Show Live LED Colors";
+      $("btn-live-colors").classList.toggle("btn-primary", state.liveColorsEnabled);
       if (state.liveTimer) { clearInterval(state.liveTimer); state.liveTimer = null; }
       if (!state.liveColorsEnabled) {
         state.liveColors = null;
         renderLedSvg();
         return;
       }
-      state.liveTimer = setInterval(async () => {
+
+      if (state.testTimer) { clearTimeout(state.testTimer); state.testTimer = null; }
+      state.blinkingLedIndex = null;
+      state.testingDirection = false;
+      $("btn-test-direction").textContent = "Highlight Physical LED #1 & Direction";
+      void rpc("enable_live_leds_output").catch(() => {});
+      renderLedSvg();
+
+      const pollColors = async () => {
+        if (!state.liveColorsEnabled || liveColorsInFlight || document.hidden) return;
+        if ($("tab-led-hardware").classList.contains("hidden")) return;
+        liveColorsInFlight = true;
         try {
           const res = await rpc("sample_live_led_colors");
-          if (Array.isArray(res?.colors) && res.colors.length > 0) {
+          if (state.liveColorsEnabled && Array.isArray(res?.colors) && res.colors.length > 0) {
             state.liveColors = res.colors;
-            renderLedSvg();
+            patchLiveLedFillsInPlace();
           }
-        } catch (_) {}
-      }, 300);
+        } catch (_) {
+        } finally {
+          liveColorsInFlight = false;
+        }
+      };
+      void pollColors();
+      state.liveTimer = setInterval(() => { void pollColors(); }, 200);
+    });
+
+    let liveVideoInFlight = false;
+    function stopLiveVideoPreview() {
+      state.liveVideoEnabled = false;
+      state.liveVideoSrc = "";
+      state.liveVideoStatus = "";
+      state.liveVideoSeq = 0;
+      if (state.liveVideoTimer) {
+        clearInterval(state.liveVideoTimer);
+        state.liveVideoTimer = null;
+      }
+      $("btn-live-video").textContent = "Show Live Streamed Video";
+      $("btn-live-video").classList.remove("btn-primary");
+      void rpc("stop_live_video_stream").catch(() => {});
+      renderLedSvg();
+    }
+
+    $("btn-live-video").addEventListener("click", () => {
+      if (state.liveVideoEnabled) {
+        stopLiveVideoPreview();
+        return;
+      }
+      state.liveVideoEnabled = true;
+      state.liveVideoSrc = "";
+      state.liveVideoStatus = "Connecting to live video stream...";
+      state.liveVideoSeq = 0;
+      $("btn-live-video").textContent = "Hide Live Streamed Video";
+      $("btn-live-video").classList.add("btn-primary");
+      renderLedSvg();
+
+      const pollVideo = async () => {
+        if (!state.liveVideoEnabled || liveVideoInFlight || document.hidden) return;
+        if ($("tab-led-hardware").classList.contains("hidden")) return;
+        liveVideoInFlight = true;
+        try {
+          const res = await rpc("sample_live_video_frame", state.liveVideoSeq);
+          if (!state.liveVideoEnabled || !res) return;
+          if (!res.running) {
+            const hadVideo = Boolean(state.liveVideoSrc);
+            const nextStatus = "HyperHDR is stopped — start HyperHDR & Capture to stream video";
+            if (hadVideo || state.liveVideoStatus !== nextStatus) {
+              state.liveVideoSeq = 0;
+              state.liveVideoSrc = "";
+              state.liveVideoStatus = nextStatus;
+              renderLedSvg();
+            }
+          } else if (!res.bridge_running) {
+            const hadVideo = Boolean(state.liveVideoSrc);
+            const nextStatus = "Screen Capture is paused or stopped — start Capture to see live video";
+            if (hadVideo || state.liveVideoStatus !== nextStatus) {
+              state.liveVideoSeq = 0;
+              state.liveVideoSrc = "";
+              state.liveVideoStatus = nextStatus;
+              renderLedSvg();
+            }
+          } else if (res.unchanged) {
+            state.liveVideoStatus = "";
+          } else if (typeof res.frame === "string" && res.frame.startsWith("data:image/")) {
+            const wasEmpty = !state.liveVideoSrc;
+            if (typeof res.seq === "number") state.liveVideoSeq = res.seq;
+            state.liveVideoSrc = res.frame;
+            state.liveVideoStatus = "";
+            if (wasEmpty) renderLedSvg();
+            else patchLiveVideoInPlace();
+          } else if (!state.liveVideoSrc) {
+            const nextStatus = "Waiting for live video frames...";
+            if (state.liveVideoStatus !== nextStatus) {
+              state.liveVideoStatus = nextStatus;
+              renderLedSvg();
+            }
+          }
+        } catch (_) {
+          if (state.liveVideoEnabled && !state.liveVideoSrc) {
+            const nextStatus = "Unable to read live video stream";
+            if (state.liveVideoStatus !== nextStatus) {
+              state.liveVideoStatus = nextStatus;
+              renderLedSvg();
+            }
+          }
+        } finally {
+          liveVideoInFlight = false;
+        }
+      };
+
+      void pollVideo();
+      state.liveVideoTimer = setInterval(() => { void pollVideo(); }, 110);
+    });
+
+    window.addEventListener("pagehide", () => {
+      if (state.liveVideoEnabled) {
+        void rpc("stop_live_video_stream").catch(() => {});
+      }
     });
 
     $("btn-save-hardware").addEventListener("click", async () => {
@@ -936,20 +1308,62 @@
 
     $("prof-select").addEventListener("change", (e) => loadProfileListAndCurrent(e.target.value));
 
+    $("btn-prof-auto").addEventListener("click", async () => {
+      try {
+        const msg = await rpc("set_profile_auto_mode");
+        const ps = await rpc("get_profile_state").catch(() => null);
+        if (ps) {
+          state.profileState = ps;
+          renderProfileModeBar();
+        }
+        showBanner(msg || "Returned to Auto profile mode", "ok");
+      } catch (e) {
+        showBanner(e.message, "error");
+      }
+    });
+
+    $("btn-prof-pin").addEventListener("click", async () => {
+      try {
+        const msg = await rpc("apply_game_profile", state.currentProfileId, null, false, true);
+        const ps = await rpc("get_profile_state").catch(() => null);
+        if (ps) {
+          state.profileState = ps;
+          renderProfileModeBar();
+        }
+        showBanner(`Pinned profile (${msg || state.currentProfileId})`, "ok");
+      } catch (e) {
+        showBanner(e.message, "error");
+      }
+    });
+
+    $("btn-refresh-apps").addEventListener("click", () => {
+      void loadDetectedApps();
+    });
+
+    $("btn-add-detected-app").addEventListener("click", () => {
+      const raw = $("detected-app-select").value;
+      if (!raw || !raw.includes(":")) return;
+      const idx = raw.indexOf(":");
+      const kind = raw.slice(0, idx);
+      const val = raw.slice(idx + 1);
+      if (kind === "steam") appendCsvToken($("match-steam-ids"), val);
+      else if (kind === "exe") appendCsvToken($("match-executables"), val);
+      else if (kind === "mpris") appendCsvToken($("match-mpris"), val);
+      else if (kind === "wm") appendCsvToken($("match-wm-classes"), val);
+      showBanner(`Added ${val} — click Save & Apply Profile to persist`, "ok");
+    });
+
     $("btn-create-prof").addEventListener("click", async () => {
-      const appId = $("new-prof-id").value.trim();
-      const name = $("new-prof-name").value.trim() || `App ${appId}`;
-      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(appId)) {
-        showBanner("Enter a valid numeric Steam App ID (e.g. 1091500)", "error");
+      const name = $("new-prof-name").value.trim();
+      if (!name) {
+        showBanner("Enter a profile name (e.g. Cinema, Night, or Cyberpunk 2077)", "error");
         return;
       }
       try {
-        const base = state.currentProfile || (await rpc("get_game_profile", "default"));
-        await rpc("save_game_profile", appId, name, base.color, base.blackborderdetector, null, true, base.smoothing, base.backgroundEffect, false);
-        $("new-prof-id").value = "";
+        const created = await rpc("create_named_profile", name, null, null, state.currentProfileId);
         $("new-prof-name").value = "";
-        await loadProfileListAndCurrent(appId);
-        showBanner(`Created custom profile for ${name}`, "ok");
+        await loadProfileListAndCurrent(created.app_id);
+        showBanner(`Created profile "${created.name}"`, "ok");
       } catch (e) {
         showBanner(e.message, "error");
       }
@@ -960,7 +1374,7 @@
       try {
         await rpc("delete_game_profile", state.currentProfileId);
         await loadProfileListAndCurrent("default");
-        showBanner("Deleted custom game profile", "ok");
+        showBanner("Deleted custom profile", "ok");
       } catch (e) {
         showBanner(e.message, "error");
       }
@@ -1019,21 +1433,35 @@
           duration_ms: Number($("fg-duration").value) || 3000,
         };
 
+        const matchCfg =
+          state.currentProfileId === "default"
+            ? null
+            : {
+                steam_app_ids: parseCsvList($("match-steam-ids").value),
+                executables: parseCsvList($("match-executables").value),
+                mpris_players: parseCsvList($("match-mpris").value),
+                wm_classes: parseCsvList($("match-wm-classes").value),
+              };
+
         await rpc(
           "save_game_profile",
           state.currentProfileId,
-          base.name || (state.currentProfileId === "default" ? "Global profile" : `App ${state.currentProfileId}`),
+          base.name || (state.currentProfileId === "default" ? "Global profile" : state.currentProfileId),
           color,
           blackborder,
           state.currentProfileId === "default" ? foregroundEffect : null,
           $("prof-enabled").checked,
           smoothing,
           backgroundEffect,
-          Boolean(base.hdr)
+          Boolean(base.hdr),
+          base.capture_width ?? null,
+          base.capture_height ?? null,
+          matchCfg
         );
         await rpc("save_startup_effect", foregroundEffect, state.startupEffect);
         state.startupEffect = foregroundEffect;
         const msg = await rpc("apply_game_profile", state.currentProfileId);
+        await loadProfileListAndCurrent(state.currentProfileId);
         showBanner(msg || "Saved and applied profile", "ok");
       } catch (e) {
         showBanner(e.message, "error");
@@ -1056,6 +1484,7 @@
           desktop_mode_capture: $("cfg-desktop-cap").checked,
           auto_hdr: $("cfg-auto-hdr").checked,
           desktop_tray_icon: $("cfg-tray").checked,
+          auto_profile_switching: $("cfg-auto-profiles").checked,
           debug_logging: $("cfg-debug").checked,
         };
         await rpc("set_config", nextCfg);
