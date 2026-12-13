@@ -10,9 +10,14 @@ without needing HyperHDR's retired ``:8090`` WebServer.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
+import stat
+import struct
 import time
+import zlib
+from pathlib import Path
 from typing import Any
 
 import decky
@@ -20,6 +25,8 @@ import decky
 from hyperled_core import (
     DEFAULT_LAYOUT_PARAMS,
     NATIVE_HYPERHDR_IDENTIFY_DRIVERS,
+    OPTIONAL_LEGACY_LED_CONTROLLERS,
+    POPULAR_LED_CONTROLLERS,
     WIZARD_PRIORITY,
     blink_ddp_or_udpraw_direct,
     blink_wled_direct,
@@ -31,6 +38,7 @@ from hyperled_core import (
     normalize_color_order,
     normalize_discovered_devices,
     normalize_layout_params,
+    resolve_driver_label,
     resolve_rgb_byte_order,
     sanitize_hyperhdr_leds_array,
 )
@@ -105,19 +113,23 @@ class LedSetupMixin:
                 return value.strip().lower() in ("1", "true", "yes", "on")
             return bool(value)
         if stype == "integer":
+            raw_def = prop_schema.get("default")
+            fallback_int = 0 if raw_def is None else int(raw_def)
             if isinstance(value, bool):
-                return int(prop_schema.get("default", 0) or 0)
+                return fallback_int
             try:
                 return int(round(float(value)))
             except (TypeError, ValueError):
-                return prop_schema.get("default", 0)
+                return fallback_int
         if stype == "number":
+            raw_def = prop_schema.get("default")
+            fallback_num = 0.0 if raw_def is None else float(raw_def)
             if isinstance(value, bool):
-                return float(prop_schema.get("default", 0.0) or 0.0)
+                return fallback_num
             try:
                 return float(value)
             except (TypeError, ValueError):
-                return prop_schema.get("default", 0.0)
+                return fallback_num
         if stype == "string":
             return "" if value is None else str(value)
         return value
@@ -148,6 +160,15 @@ class LedSetupMixin:
             "refreshTime": 0,
         }
 
+        # Seed curated driver defaults first so offline staging (when `schema_info` is
+        # unavailable) still includes all `required: true` HyperHDR schema properties.
+        for item in (*POPULAR_LED_CONTROLLERS, *OPTIONAL_LEGACY_LED_CONTROLLERS):
+            if item["type"] == drv_type:
+                for k, v in item["defaults"].items():
+                    if v is not None:
+                        merged[k] = v
+                break
+
         prop_schemas: dict[str, dict[str, Any]] = {}
         if isinstance(schema_info, dict):
             root_props = schema_info.get("properties")
@@ -157,7 +178,7 @@ class LedSetupMixin:
                     for k, ps in base_dev["properties"].items():
                         if isinstance(ps, dict):
                             prop_schemas[k] = ps
-                            if "default" in ps:
+                            if ps.get("default") is not None:
                                 merged[k] = ps["default"]
                 alldevices = root_props.get("alldevices")
                 if isinstance(alldevices, dict) and isinstance(alldevices.get(drv_type), dict):
@@ -166,7 +187,7 @@ class LedSetupMixin:
                         for k, ps in drv_props.items():
                             if isinstance(ps, dict):
                                 prop_schemas[k] = ps
-                                if "default" in ps:
+                                if ps.get("default") is not None:
                                     merged[k] = ps["default"]
 
         # Preserve same-driver advanced fields already present in HyperHDR's config.
@@ -234,7 +255,21 @@ class LedSetupMixin:
                 str(device_cfg.get("output") or "").strip()
                 and str(device_cfg.get("username") or "").strip()
             )
-        if drv_type in ("wled", "ddp", "udpraw", "nanoleaf", "cololight") or "host" in device_cfg:
+        if (
+            drv_type
+            in (
+                "wled",
+                "ddp",
+                "hyperk",
+                "udpraw",
+                "tpm2net",
+                "udpe131",
+                "udpartnet",
+                "nanoleaf",
+                "cololight",
+            )
+            or "host" in device_cfg
+        ):
             host = str(device_cfg.get("host") or "").strip()
             if host:
                 return True
@@ -260,14 +295,27 @@ class LedSetupMixin:
             act_user = str(active_dev.get("username") or "").strip()
             return bool(req_out and req_user and req_out == act_out and req_user == act_user)
 
-        if clean_type in ("wled", "ddp", "udpraw", "nanoleaf", "cololight") or (
+        if clean_type in (
+            "wled",
+            "ddp",
+            "hyperk",
+            "udpraw",
+            "tpm2net",
+            "udpe131",
+            "udpartnet",
+            "nanoleaf",
+            "cololight",
+        ) or (
             "host" in clean_params and str(clean_params.get("host") or "").strip()
         ):
             req_host = str(clean_params.get("host") or "").strip().lower()
             act_host = str(active_dev.get("host") or "").strip().lower()
             if not req_host or req_host != act_host:
                 return False
-            if clean_type in ("ddp", "udpraw") and clean_params.get("port") is not None:
+            if (
+                clean_type in ("ddp", "hyperk", "udpraw", "tpm2net", "udpe131", "udpartnet")
+                and clean_params.get("port") is not None
+            ):
                 try:
                     if int(clean_params["port"]) != int(active_dev.get("port") or 0):
                         return False
@@ -292,6 +340,7 @@ class LedSetupMixin:
             }
             leds: list[dict[str, Any]] = []
             schema_info: dict[str, Any] | None = None
+            available_types: set[str] | None = None
             led_device_enabled = True
             daemon_ok = False
 
@@ -329,6 +378,15 @@ class LedSetupMixin:
                             expected_tan=32,
                         )
                         led_device_enabled = self._is_leddevice_enabled_in_serverinfo(srv_resp)
+                        srv_info = srv_resp.get("info") if isinstance(srv_resp, dict) else None
+                        led_devs = srv_info.get("ledDevices") if isinstance(srv_info, dict) else None
+                        avail_list = led_devs.get("available") if isinstance(led_devs, dict) else None
+                        if isinstance(avail_list, list) and avail_list:
+                            available_types = {
+                                str(entry.get("name") or "").strip().lower()
+                                for entry in avail_list
+                                if isinstance(entry, dict) and str(entry.get("name") or "").strip()
+                            }
                     except Exception as e:
                         decky.logger.debug(f"[HyperLED] get_led_hardware_state RPC read error: {e}")
                     finally:
@@ -353,7 +411,20 @@ class LedSetupMixin:
             layout_params = self._load_saved_layout_params(existing_led_count=len(leds))
             if not leds:
                 leds = generate_led_layout(layout_params)["leds"]
-            drivers = extract_driver_schemas(schema_info)
+            drivers = extract_driver_schemas(schema_info, available_types=available_types)
+            saved_type = str(device_cfg.get("type") or "").strip()
+            if saved_type and not any(d.get("type") == saved_type for d in drivers):
+                drivers.append(
+                    {
+                        "type": saved_type,
+                        "label": resolve_driver_label(saved_type),
+                        "category": "other",
+                        "supports_discover": True,
+                        "supports_identify": saved_type != "file",
+                        "defaults": {"type": saved_type, "colorOrder": "rgb"},
+                        "fields": [],
+                    }
+                )
 
             return {
                 "running": bool(daemon_ok),
@@ -554,8 +625,8 @@ class LedSetupMixin:
             ok, msg = await asyncio.to_thread(blink_wled_direct, raw_host, led_count_hint)
             return {"ok": ok, "message": msg}
 
-        # 3. Direct LAN blink for DDP / UDP-Raw (works even before saving)
-        if clean_type in ("ddp", "udpraw"):
+        # 3. Direct LAN blink for DDP / Hyperk / UDP-Raw (works even before saving)
+        if clean_type in ("ddp", "hyperk", "udpraw"):
             raw_host = str(clean_params.get("host") or "").strip()
             try:
                 port = int(clean_params.get("port") or 0)
@@ -1190,3 +1261,501 @@ class LedSetupMixin:
 
         colors = await asyncio.to_thread(_sample)
         return {"colors": colors}
+
+    async def enable_live_leds_output(self) -> dict[str, Any]:
+        """Frontend/Web RPC: clear any single-LED blink/wizard mask and ensure ``LEDDEVICE`` is live."""
+        await self._cancel_led_test_task()
+        if not await self._can_use_hyperhdr_rpc():
+            return {"ok": False, "running": False}
+
+        def _activate_live() -> bool:
+            sock = self._open_rpc_socket(timeout=2.0)
+            if sock is None:
+                return False
+            try:
+                # Reset any active `_blinkIndex` mask and release `WIZARD_PRIORITY`
+                # without pulsing black so live capture / effect output shows immediately.
+                self._rpc_call(
+                    sock,
+                    build_led_blink_index_payload(-2, tan=185),
+                    expected_command="leddevice-identify",
+                    expected_tan=185,
+                )
+                self._rpc_call(
+                    sock,
+                    {"command": "clear", "priority": WIZARD_PRIORITY, "tan": 186},
+                    expected_command="clear",
+                    expected_tan=186,
+                )
+                srv_resp = self._rpc_call(
+                    sock,
+                    {"command": "serverinfo", "tan": 187},
+                    expected_command="serverinfo",
+                    expected_tan=187,
+                )
+                if not self._is_leddevice_enabled_in_serverinfo(srv_resp):
+                    self._rpc_call(
+                        sock,
+                        {
+                            "command": "componentstate",
+                            "componentstate": {"component": "LEDDEVICE", "state": True},
+                            "tan": 188,
+                        },
+                        expected_command="componentstate",
+                        expected_tan=188,
+                    )
+                return True
+            finally:
+                sock.close()
+
+        ok = await asyncio.to_thread(_activate_live)
+        return {"ok": ok, "running": ok}
+
+    # ---------------------------------------------------
+    # On-demand FlatBuffers live video tap (fullscreen LED picker)
+    # ---------------------------------------------------
+
+    def _init_video_tap_state(self) -> None:
+        self._video_tap_lock: asyncio.Lock | None = None
+        self._video_tap_server: asyncio.AbstractServer | None = None
+        self._video_tap_sock_path: str = ""
+        self._video_tap_active: bool = False
+        self._video_tap_last_poll_mono: float = 0.0
+        self._video_tap_watchdog_task: asyncio.Task | None = None
+        self._video_tap_client_tasks: set[asyncio.Task] = set()
+        self._video_tap_frame_event: asyncio.Event | None = None
+        self._video_tap_seq: int = 0
+        self._video_tap_latest_frame: tuple[int, float, int, int, bytes] | None = None
+
+    def _ensure_video_tap_locks(self) -> None:
+        if getattr(self, "_video_tap_lock", None) is None:
+            self._video_tap_lock = asyncio.Lock()
+        if getattr(self, "_video_tap_frame_event", None) is None:
+            self._video_tap_frame_event = asyncio.Event()
+
+    @staticmethod
+    def _extract_flatbuf_raw_image(payload: bytes | bytearray | memoryview) -> tuple[int, int, bytes] | None:
+        """Extract ``(width, height, rgb24_bytes)`` from a ``hyperionnet.Request`` FlatBuffer if it carries ``RawImage``."""
+        n = len(payload)
+        if n < 28:
+            return None
+
+        def _vtable(table_off: int) -> tuple[int, int] | None:
+            if table_off < 4 or table_off + 4 > n:
+                return None
+            soff = struct.unpack_from("<i", payload, table_off)[0]
+            vt_off = table_off - soff
+            if vt_off < 0 or vt_off + 4 > n:
+                return None
+            vt_len = struct.unpack_from("<H", payload, vt_off)[0]
+            if vt_len < 4 or vt_off + vt_len > n:
+                return None
+            return vt_off, vt_len
+
+        def _field(table_off: int, vt_off: int, vt_len: int, slot: int) -> int:
+            pos = 4 + slot * 2
+            if pos + 2 > vt_len:
+                return 0
+            rel = struct.unpack_from("<H", payload, vt_off + pos)[0]
+            return (table_off + rel) if rel else 0
+
+        root_off = struct.unpack_from("<I", payload, 0)[0]
+        req_vt = _vtable(root_off)
+        if req_vt is None:
+            return None
+        f_cmd_type = _field(root_off, req_vt[0], req_vt[1], 0)
+        # Command union: Color=1, Image=2, Clear=3, Register=4
+        if not f_cmd_type or f_cmd_type + 1 > n or payload[f_cmd_type] != 2:
+            return None
+        f_cmd = _field(root_off, req_vt[0], req_vt[1], 1)
+        if not f_cmd or f_cmd + 4 > n:
+            return None
+        img_off = f_cmd + struct.unpack_from("<I", payload, f_cmd)[0]
+
+        img_vt = _vtable(img_off)
+        if img_vt is None:
+            return None
+        f_dtype = _field(img_off, img_vt[0], img_vt[1], 0)
+        # ImageType union: RawImage=1, NV12Image=2
+        if not f_dtype or f_dtype + 1 > n or payload[f_dtype] != 1:
+            return None
+        f_data = _field(img_off, img_vt[0], img_vt[1], 1)
+        if not f_data or f_data + 4 > n:
+            return None
+        raw_off = f_data + struct.unpack_from("<I", payload, f_data)[0]
+
+        raw_vt = _vtable(raw_off)
+        if raw_vt is None:
+            return None
+        f_vec = _field(raw_off, raw_vt[0], raw_vt[1], 0)
+        f_w = _field(raw_off, raw_vt[0], raw_vt[1], 1)
+        f_h = _field(raw_off, raw_vt[0], raw_vt[1], 2)
+        if not (f_vec and f_w and f_h):
+            return None
+        if f_vec + 4 > n or f_w + 4 > n or f_h + 4 > n:
+            return None
+
+        width = struct.unpack_from("<i", payload, f_w)[0]
+        height = struct.unpack_from("<i", payload, f_h)[0]
+        if width <= 0 or height <= 0 or width > 4096 or height > 4096:
+            return None
+
+        vec_off = f_vec + struct.unpack_from("<I", payload, f_vec)[0]
+        if vec_off < 0 or vec_off + 4 > n:
+            return None
+        vec_len = struct.unpack_from("<I", payload, vec_off)[0]
+        expected_len = width * height * 3
+        if vec_len < expected_len or vec_off + 4 + expected_len > n:
+            return None
+
+        return width, height, bytes(payload[vec_off + 4 : vec_off + 4 + expected_len])
+
+    @staticmethod
+    def _encode_rgb24_to_png_data_uri(
+        rgb: bytes,
+        width: int,
+        height: int,
+        max_width: int = 320,
+        max_height: int = 180,
+    ) -> tuple[str, int, int]:
+        """Encode an RGB24 frame into a ``data:image/png;base64,...`` URI using stdlib ``zlib``."""
+        out_w = width
+        out_h = height
+        if width > max_width or height > max_height:
+            scale = max(width / float(max_width), height / float(max_height))
+            out_w = max(1, int(round(width / scale)))
+            out_h = max(1, int(round(height / scale)))
+            x_byte_offs = [(x * width // out_w) * 3 for x in range(out_w)]
+            in_stride = width * 3
+            rows: list[bytes] = []
+            for y in range(out_h):
+                src_row_off = (y * height // out_h) * in_stride
+                line = bytearray(1 + out_w * 3)
+                dst = 1
+                for xb in x_byte_offs:
+                    s = src_row_off + xb
+                    line[dst : dst + 3] = rgb[s : s + 3]
+                    dst += 3
+                rows.append(bytes(line))
+            raw_scanlines = b"".join(rows)
+        else:
+            stride = width * 3
+            raw_scanlines = b"".join(
+                b"\x00" + rgb[row_off : row_off + stride]
+                for row_off in range(0, height * stride, stride)
+            )
+
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+        ihdr = struct.pack(">IIBBBBB", out_w, out_h, 8, 2, 0, 0, 0)
+        compressed = zlib.compress(raw_scanlines, level=1)
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", ihdr)
+            + _chunk(b"IDAT", compressed)
+            + _chunk(b"IEND", b"")
+        )
+        return f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}", out_w, out_h
+
+    async def _open_video_tap_upstream(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        if self.config.get("connection_type") == "socket":
+            real_sock = self._get_active_flatbuf_socket_path()
+            return await asyncio.wait_for(
+                asyncio.open_unix_connection(real_sock),
+                timeout=2.0,
+            )
+        host = self._strip_host_brackets(str(self.config.get("host") or "127.0.0.1").strip()) or "127.0.0.1"
+        port = int(self.config.get("port", 19400))
+        return await asyncio.wait_for(
+            asyncio.open_connection(host, port),
+            timeout=2.0,
+        )
+
+    async def _handle_video_tap_client(
+        self,
+        bridge_reader: asyncio.StreamReader,
+        bridge_writer: asyncio.StreamWriter,
+    ) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._video_tap_client_tasks.add(task)
+        up_writer: asyncio.StreamWriter | None = None
+        try:
+            up_reader, up_writer = await self._open_video_tap_upstream()
+
+            async def _pump_bridge_to_upstream() -> None:
+                frame_buf = bytearray()
+                parse_ok = True
+                while True:
+                    chunk = await bridge_reader.read(65536)
+                    if not chunk:
+                        break
+                    # Forward immediately to HyperHDR before parsing so LED latency is unaffected.
+                    up_writer.write(chunk)
+                    await up_writer.drain()
+
+                    if not parse_ok:
+                        continue
+                    frame_buf.extend(chunk)
+                    while len(frame_buf) >= 4:
+                        pkt_len = struct.unpack_from(">I", frame_buf, 0)[0]
+                        if pkt_len <= 0 or pkt_len > 16 * 1024 * 1024:
+                            parse_ok = False
+                            frame_buf.clear()
+                            break
+                        if len(frame_buf) < 4 + pkt_len:
+                            break
+                        mv = memoryview(frame_buf)[4 : 4 + pkt_len]
+                        extracted = self._extract_flatbuf_raw_image(mv)
+                        del mv
+                        del frame_buf[: 4 + pkt_len]
+                        if extracted is not None:
+                            w, h, rgb_bytes = extracted
+                            self._video_tap_seq += 1
+                            self._video_tap_latest_frame = (
+                                self._video_tap_seq,
+                                time.monotonic(),
+                                w,
+                                h,
+                                rgb_bytes,
+                            )
+                            if self._video_tap_frame_event is not None:
+                                self._video_tap_frame_event.set()
+
+            async def _pump_upstream_to_bridge() -> None:
+                while True:
+                    reply = await up_reader.read(4096)
+                    if not reply:
+                        break
+                    bridge_writer.write(reply)
+                    await bridge_writer.drain()
+
+            done, pending = await asyncio.wait(
+                [
+                    asyncio.create_task(_pump_bridge_to_upstream()),
+                    asyncio.create_task(_pump_upstream_to_bridge()),
+                ],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for p in pending:
+                p.cancel()
+            await asyncio.gather(*pending, *done, return_exceptions=True)
+        except (asyncio.CancelledError, ConnectionError, OSError, asyncio.TimeoutError):
+            pass
+        except Exception as e:
+            decky.logger.debug(f"[HyperLED] Video tap proxy connection ended: {e}")
+        finally:
+            if task is not None:
+                self._video_tap_client_tasks.discard(task)
+            for w_stream in (up_writer, bridge_writer):
+                if w_stream is not None:
+                    try:
+                        w_stream.close()
+                        await w_stream.wait_closed()
+                    except Exception:
+                        pass
+
+    async def _video_tap_watchdog_loop(self) -> None:
+        """Tear down the FlatBuffers video tap automatically once the picker stops polling."""
+        try:
+            while not getattr(self, "_shutting_down", False) and self._video_tap_active:
+                await asyncio.sleep(1.0)
+                if not self._video_tap_active:
+                    break
+                if (time.monotonic() - self._video_tap_last_poll_mono) > 3.5:
+                    await self._stop_video_tap(restore_bridge=True)
+                    break
+        except asyncio.CancelledError:
+            pass
+
+    async def _ensure_video_tap_started(self) -> None:
+        self._ensure_locks()
+        self._ensure_video_tap_locks()
+        async with self._video_tap_lock:
+            self._video_tap_last_poll_mono = time.monotonic()
+            if self._video_tap_active and self._video_tap_server is not None:
+                return
+
+            sock_path = self._resolve_private_ipc_dir() / "video-tap.sock"
+            try:
+                st = os.lstat(sock_path)
+                if stat.S_ISSOCK(st.st_mode):
+                    sock_path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+
+            uid, gid, _, _ = self._resolve_user_identity()
+            srv = await asyncio.start_unix_server(
+                self._handle_video_tap_client,
+                path=str(sock_path),
+            )
+            try:
+                os.chmod(sock_path, 0o600)
+                if os.geteuid() == 0 and (uid != 0 or gid != 0):
+                    os.chown(sock_path, uid, gid)
+            except OSError as e:
+                decky.logger.debug(f"[HyperLED] chmod/chown video-tap.sock skipped: {e}")
+
+            self._video_tap_server = srv
+            self._video_tap_sock_path = str(sock_path)
+            self._video_tap_active = True
+            self._video_tap_latest_frame = None
+            if self._video_tap_frame_event is not None:
+                self._video_tap_frame_event.clear()
+
+            if self._video_tap_watchdog_task is None or self._video_tap_watchdog_task.done():
+                self._video_tap_watchdog_task = asyncio.create_task(
+                    self._video_tap_watchdog_loop()
+                )
+
+            await self._send_bridge_ctl_socket(
+                f"SET unix_sock={sock_path} dedup=0",
+                timeout=2.0,
+            )
+
+    async def _stop_video_tap(self, restore_bridge: bool = True) -> None:
+        self._ensure_video_tap_locks()
+        if self._video_tap_lock is None:
+            return
+        async with self._video_tap_lock:
+            was_active = self._video_tap_active or (self._video_tap_server is not None)
+            self._video_tap_active = False
+            if not was_active:
+                return
+
+            if (
+                restore_bridge
+                and not getattr(self, "_shutting_down", False)
+                and getattr(self, "pipe_active", False)
+                and self._bridge_process_alive()
+            ):
+                if self.config.get("connection_type") == "socket":
+                    real_sock = self._get_active_flatbuf_socket_path()
+                    await self._send_bridge_ctl_socket(
+                        f"SET unix_sock={real_sock} dedup=auto",
+                        timeout=1.5,
+                    )
+                else:
+                    host = str(self.config.get("host") or "127.0.0.1").strip() or "127.0.0.1"
+                    port = int(self.config.get("port", 19400))
+                    await self._send_bridge_ctl_socket(
+                        f"SET unix_sock=- host={host} port={port} dedup=auto",
+                        timeout=1.5,
+                    )
+
+            watchdog = self._video_tap_watchdog_task
+            self._video_tap_watchdog_task = None
+            if watchdog is not None and watchdog is not asyncio.current_task() and not watchdog.done():
+                watchdog.cancel()
+
+            if self._video_tap_server is not None:
+                self._video_tap_server.close()
+                try:
+                    await asyncio.wait_for(self._video_tap_server.wait_closed(), timeout=1.5)
+                except Exception:
+                    pass
+                self._video_tap_server = None
+
+            client_tasks = list(self._video_tap_client_tasks)
+            self._video_tap_client_tasks.clear()
+            for t in client_tasks:
+                t.cancel()
+            if client_tasks:
+                await asyncio.gather(*client_tasks, return_exceptions=True)
+
+            if self._video_tap_sock_path:
+                try:
+                    Path(self._video_tap_sock_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                self._video_tap_sock_path = ""
+
+            self._video_tap_latest_frame = None
+            if self._video_tap_frame_event is not None:
+                self._video_tap_frame_event.clear()
+
+    async def sample_live_video_frame(self, last_seq: int = 0) -> dict[str, Any]:
+        """Frontend/Web RPC: sample the latest streamed FlatBuffers video frame as a PNG data URI."""
+        daemon_ok = await self._can_use_hyperhdr_rpc()
+        if not daemon_ok:
+            await self._stop_video_tap(restore_bridge=True)
+            return {
+                "ok": False,
+                "running": False,
+                "bridge_running": False,
+                "frame": None,
+                "reason": "hyperhdr_stopped",
+            }
+
+        bridge_ok = await self.status_pipe()
+        if not bridge_ok:
+            await self._stop_video_tap(restore_bridge=False)
+            return {
+                "ok": False,
+                "running": True,
+                "bridge_running": False,
+                "frame": None,
+                "reason": "bridge_stopped",
+            }
+
+        await self._ensure_video_tap_started()
+        self._video_tap_last_poll_mono = time.monotonic()
+
+        if self._video_tap_latest_frame is None and self._video_tap_frame_event is not None:
+            try:
+                await asyncio.wait_for(self._video_tap_frame_event.wait(), timeout=0.35)
+            except asyncio.TimeoutError:
+                pass
+
+        snap = self._video_tap_latest_frame
+        if snap is None or (time.monotonic() - snap[1]) > 4.0:
+            return {
+                "ok": True,
+                "running": True,
+                "bridge_running": True,
+                "frame": None,
+                "reason": "waiting_for_frames",
+            }
+
+        seq, _, width, height, rgb_bytes = snap
+        try:
+            prev_seq = int(last_seq or 0)
+        except (TypeError, ValueError):
+            prev_seq = 0
+
+        if prev_seq > 0 and prev_seq == seq:
+            return {
+                "ok": True,
+                "running": True,
+                "bridge_running": True,
+                "unchanged": True,
+                "seq": seq,
+                "width": width,
+                "height": height,
+            }
+
+        data_uri, out_w, out_h = await asyncio.to_thread(
+            self._encode_rgb24_to_png_data_uri,
+            rgb_bytes,
+            width,
+            height,
+        )
+        return {
+            "ok": True,
+            "running": True,
+            "bridge_running": True,
+            "unchanged": False,
+            "seq": seq,
+            "width": out_w,
+            "height": out_h,
+            "source_width": width,
+            "source_height": height,
+            "frame": data_uri,
+        }
+
+    async def stop_live_video_stream(self) -> dict[str, Any]:
+        """Frontend/Web RPC: stop the on-demand video tap and restore direct bridge streaming."""
+        await self._stop_video_tap(restore_bridge=True)
+        return {"ok": True}
