@@ -56,6 +56,7 @@ from hyperled.hyperhdr_rpc import HyperhdrRpcMixin
 from hyperled.led_setup import LedSetupMixin
 from hyperled.network_db import HyperhdrDatabaseMixin
 from hyperled.processes import ProcessBridgeMixin
+from hyperled.profile_watcher import ProfileWatcherMixin
 from hyperled.profiles import ProfilesMixin
 from hyperled.updater import UpdaterMixin
 from hyperled.web_tray import WebTrayMixin
@@ -66,6 +67,7 @@ class Plugin(
     HyperhdrRpcMixin,
     LedSetupMixin,
     ProfilesMixin,
+    ProfileWatcherMixin,
     ConfigDockMixin,
     ProcessBridgeMixin,
     UpdaterMixin,
@@ -135,6 +137,10 @@ class Plugin(
 
         self._active_game_app_id = ""
         self._active_applied_profile = ""
+        self._manual_pinned_profile = ""
+        self._auto_matched_profile = ""
+        self._auto_match_reason = ""
+        self._decky_game_active = False
         self._profile_apply_lock = None
         # Runtime caches keyed by _current_hyperhdr_state_key() ("local:<pid>"
         # or "remote:<host>:<port>") so profile diffs know what HyperHDR is
@@ -179,6 +185,8 @@ class Plugin(
         self.bridge = self.plugin_dir / "bin/hyperled-bridge"
         self.tray = self.plugin_dir / "bin/hyperled-tray"
         self._init_web_tray_state()
+        self._init_profile_watcher_state()
+        self._init_video_tap_state()
 
         appimage = self._get_hyperhdr_appimage()
         if appimage.exists():
@@ -279,6 +287,7 @@ class Plugin(
         if self._update_lock is None:
             self._update_lock = asyncio.Lock()
         self._ensure_web_tray_locks()
+        self._ensure_video_tap_locks()
 
     def _reset_hyperhdr_runtime_state(self) -> None:
         """Invalidate cached live and DB-baseline HyperHDR state snapshots."""
@@ -298,10 +307,12 @@ class Plugin(
             running = await self.status_running()
             bridge = await self.get_bridge_status()
             bg_effect = await self.get_background_effect_status()
+            profile_state = await self.get_profile_state()
             payload = {
                 "running": bool(running),
                 "bridge": bridge,
                 "bg_effect": bg_effect,
+                "profile": profile_state,
             }
             if not force and payload == self._last_emitted_status:
                 return
@@ -455,6 +466,7 @@ class Plugin(
                 "[HyperLED] No internal panel detected; skipping DRM dock hotplug monitor"
             )
         self._cpu_monitor_task = asyncio.create_task(self._cpu_monitor_loop())
+        await self._sync_profile_watcher_state()
         await self._start_web_and_tray_services()
         self._handle_startup_update_boot()
         self._update_startup_task = asyncio.create_task(self._startup_update_check_loop())
@@ -498,7 +510,13 @@ class Plugin(
             await self._finish_task(self._cpu_monitor_task, timeout=1.0)
             self._cpu_monitor_task = None
 
+        if self._profile_watcher_task is not None:
+            self._profile_watcher_task.cancel()
+            await self._finish_task(self._profile_watcher_task, timeout=1.0)
+            self._profile_watcher_task = None
+
         await self._cancel_led_test_task()
+        await self._stop_video_tap(restore_bridge=False)
         await self._stop_web_and_tray_services()
 
         results = await asyncio.gather(
