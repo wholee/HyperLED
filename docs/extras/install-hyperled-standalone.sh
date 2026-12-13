@@ -204,7 +204,7 @@ else
 
   cat > "${SYSTEMD_USER_DIR}/hyperled-bridge.service" <<EOF
 [Unit]
-Description=HyperLED Gamescope PipeWire Capture Bridge (Remote HyperHDR)
+Description=HyperLED Capture Bridge (Remote HyperHDR)
 After=pipewire.service network-online.target
 
 [Service]
@@ -234,13 +234,14 @@ if [[ "${USE_REMOTE}" == false ]]; then
   PIN_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hyperled/webui-pin.txt"
   sleep 1
   echo "HyperLED Local Web UI: http://127.0.0.1:8095"
-  echo "  - In SteamOS Desktop Mode: click the HyperLED system tray icon for 1-click browser login."
+  echo "  - In Desktop Mode: click the HyperLED system tray icon for 1-click browser login."
   if [[ -f "${PIN_FILE}" ]]; then
     echo "  - Local 6-digit setup PIN: $(cat "${PIN_FILE}") (from ${PIN_FILE})"
   else
     echo "  - Local 6-digit setup PIN file: ${PIN_FILE}"
   fi
-  echo "  - Over SSH from another PC: ssh -L 8095:127.0.0.1:8095 $(whoami)@<steamos-ip>"
+  echo "  - Over SSH from another PC: ssh -L 8095:127.0.0.1:8095 $(whoami)@<host-ip>"
+  echo "  - For Desktop Mode capture (Wayland/X11): sudo setcap cap_sys_admin+ep \"${INSTALL_DIR}/bin/hyperled-bridge\" && systemctl --user restart hyperled.service"
 else
   echo "Streaming to remote HyperHDR at ${REMOTE_IP}:${REMOTE_PORT}"
 fi

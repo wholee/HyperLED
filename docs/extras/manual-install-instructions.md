@@ -1,13 +1,15 @@
-# How to Operate HyperLED on SteamOS Without Decky Loader
+# How to Operate HyperLED on SteamOS & Linux Without Decky Loader
 
-This guide explains how to run **HyperLED** directly on SteamOS as standalone **systemd user services**—with no Decky Loader, GStreamer, `steamos-readonly disable`, or SteamOS system file changes required.
+This guide explains how to run **HyperLED** directly on SteamOS and other systemd Linux distributions (such as Bazzite, CachyOS, Arch, or Fedora) as standalone **systemd user services**—with no Decky Loader, GStreamer, `steamos-readonly disable`, or OS system file changes required.
 
-Starting in HyperLED `v2.0.0`, the bundled `HyperHDR-custom.AppImage` is a **100% headless** build (zero LAN ports—`:8090`/`:8092`, `:1900`, and TCP `:19400` are disabled). Standalone local installs run HyperLED's pure-stdlib Python controller (`main.py --standalone`), which manages both the headless HyperHDR daemon and `hyperled-bridge` (including automatic 10-bit HDR 3D LUT switching) and provides the **SteamOS Desktop Mode system tray menu** plus the **authenticated Local Web UI (`http://127.0.0.1:8095`)** for LED hardware, 2D perimeter layout, and profile setup.
+Starting in HyperLED `v2.0.0`, the bundled `HyperHDR-custom.AppImage` is a **100% headless** build (zero LAN ports—`:8090`/`:8092`, `:1900`, and TCP `:19400` are disabled). Standalone local installs run HyperLED's pure-stdlib Python controller (`main.py --standalone`), which manages both the headless HyperHDR daemon and `hyperled-bridge` (including automatic 10-bit HDR 3D LUT switching) and provides the **Desktop Mode system tray menu** plus the **authenticated Local Web UI (`http://127.0.0.1:8095`)** for LED hardware, 2D perimeter layout, and profile setup.
 
 Follow the [Manual Installation](#manual-installation-step-by-step) steps below, or use the [Automated Setup Script](#automated-setup-script) at the end of this guide.
 
 > [!IMPORTANT]
-> - Run all installation commands as your regular SteamOS user (`deck`). Do **not** use `sudo` (except optionally for `sudo setcap` if enabling [Direct DRM/KMS Desktop Mode Capture](#enable-direct-drmkms-desktop-mode-capture-optional)).
+> - Run all installation commands as your regular desktop user (e.g., `deck` on SteamOS). Do **not** use `sudo` (except for `sudo setcap` if enabling [Direct DRM/KMS Desktop Mode Capture](#enable-direct-drmkms-desktop-mode-capture-optional)).
+> - **Desktop-only Linux users (Option A):** `hyperled.service` disables Desktop Mode capture (`-D`) until `cap_sys_admin+ep` is granted to `~/hyperled/bin/hyperled-bridge`—see [Enable Direct DRM/KMS Desktop Mode Capture](#enable-direct-drmkms-desktop-mode-capture-optional) after installing.
+> - **USB serial LED controllers** (Adalight, Skydimo, TPM2, etc.) require your user to belong to the serial device group (`uucp` on SteamOS/Arch, `dialout` on Fedora/Bazzite/Debian/Ubuntu).
 > - Do not move or delete `~/hyperled/` after installation; the systemd user service points directly to files in that directory.
 > - Report issues with `HyperLED` or its bundled `HyperHDR-custom.AppImage` to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
 
@@ -15,7 +17,7 @@ Follow the [Manual Installation](#manual-installation-step-by-step) steps below,
 
 ## Choose Your Standalone Mode
 
-- **Option A — Local Headless HyperHDR + HyperLED Controller (`hyperled.service`, recommended):** Runs `HyperHDR-custom.AppImage`, `hyperled-bridge`, the Desktop Mode KDE system tray icon (`hyperled-tray`), and the Local Web UI (`127.0.0.1:8095`) locally on SteamOS.
+- **Option A — Local Headless HyperHDR + HyperLED Controller (`hyperled.service`, recommended):** Runs `HyperHDR-custom.AppImage`, `hyperled-bridge`, the Desktop Mode system tray icon (`hyperled-tray`), and the Local Web UI (`127.0.0.1:8095`) locally.
 - **Option B — Remote HyperHDR Server (`hyperled-bridge.service` only):** Unpacks only `bin/hyperled-bridge` and streams downscaled GPU frames (with automatic GLES2 HDR-to-SDR tone-mapping) over TCP (`:19400`) to a HyperHDR server on another machine.
 
 > [!NOTE]
@@ -26,7 +28,7 @@ Follow the [Manual Installation](#manual-installation-step-by-step) steps below,
 ## Manual Installation (Step by Step)
 
 ### 1. Open a terminal
-Open **Konsole** in **SteamOS Desktop Mode**, or connect through **SSH** as `deck`.
+Open a terminal (e.g., **Konsole** in Desktop Mode), or connect through **SSH** as your regular user (e.g., `deck` on SteamOS).
 
 ### 2. Create the required directories
 
@@ -76,7 +78,10 @@ mkdir -p ~/hyperled/settings ~/hyperled/data ~/.config/systemd/user
    EOF
    ```
 
-2. Create `~/.config/systemd/user/hyperled.service` (adjust `/home/deck/hyperled` if using a different path):
+   > [!NOTE]
+   > Keep `"desktop_tray_icon": true` in **Option A**—turning off **Desktop Mode Tray Icon** in the Local Web UI causes `main.py --standalone` to exit cleanly on the next service restart.
+
+2. Create `~/.config/systemd/user/hyperled.service` (`%h` automatically expands to your home directory):
    ```bash
    cat > ~/.config/systemd/user/hyperled.service <<'EOF'
    [Unit]
@@ -86,11 +91,11 @@ mkdir -p ~/hyperled/settings ~/hyperled/data ~/.config/systemd/user
 
    [Service]
    Type=simple
-   WorkingDirectory=/home/deck/hyperled
-   Environment=DECKY_PLUGIN_DIR=/home/deck/hyperled
-   Environment=DECKY_PLUGIN_SETTINGS_DIR=/home/deck/hyperled/settings
-   Environment=DECKY_PLUGIN_RUNTIME_DIR=/home/deck/hyperled/data
-   ExecStart=/usr/bin/python3 /home/deck/hyperled/main.py --standalone
+   WorkingDirectory=%h/hyperled
+   Environment=DECKY_PLUGIN_DIR=%h/hyperled
+   Environment=DECKY_PLUGIN_SETTINGS_DIR=%h/hyperled/settings
+   Environment=DECKY_PLUGIN_RUNTIME_DIR=%h/hyperled/data
+   ExecStart=/usr/bin/python3 %h/hyperled/main.py --standalone
    Restart=on-failure
    RestartSec=3
 
@@ -112,13 +117,13 @@ mkdir -p ~/hyperled/settings ~/hyperled/data ~/.config/systemd/user
    ```bash
    cat > ~/.config/systemd/user/hyperled-bridge.service <<'EOF'
    [Unit]
-   Description=HyperLED Gamescope PipeWire Capture Bridge (Remote HyperHDR)
+   Description=HyperLED Capture Bridge (Remote HyperHDR)
    After=pipewire.service network-online.target
 
    [Service]
    Type=simple
-   WorkingDirectory=/home/deck/hyperled
-   ExecStart=/home/deck/hyperled/bin/hyperled-bridge -i <REMOTE_IP> -p 19400 -w 128 -h 72 -f 30
+   WorkingDirectory=%h/hyperled
+   ExecStart=%h/hyperled/bin/hyperled-bridge -i <REMOTE_IP> -p 19400 -w 128 -h 72 -f 30
    Restart=always
    RestartSec=3
 
@@ -142,8 +147,8 @@ mkdir -p ~/hyperled/settings ~/hyperled/data ~/.config/systemd/user
 
 With `hyperled.service` running:
 
-- **From SteamOS Desktop Mode (1-click via System Tray):**
-  1. Click the **HyperLED** icon in the KDE Plasma system tray and select **LED Hardware & Layout Setup...** (launches your browser automatically signed in).
+- **From Desktop Mode (1-click via System Tray):**
+  1. Click the **HyperLED** icon in the system tray and select **LED Hardware & Layout Setup...** (launches your browser automatically signed in).
   2. Pick your **Controller Type** (WLED, Adalight/USB Serial, DDP, Hyperk, Skydimo, Nanoleaf, etc.), scan or enter your device address, optionally run the **2-Click RGB Byte-Order Wizard**, set your 2D perimeter LED counts, and click **Save LED Hardware & `<N>`-LED Layout**.
   3. You can also tune color calibration, smoothing, blackbar detection, effects, profiles, FPS, and capture resolution under the **Profiles & Calibration** and **Plugin Settings** tabs.
 
@@ -152,29 +157,38 @@ With `hyperled.service` running:
      ```bash
      cat "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hyperled/webui-pin.txt"
      ```
-  2. Open `http://127.0.0.1:8095` in a browser on SteamOS—or forward the loopback port over SSH from another computer:
+  2. Open `http://127.0.0.1:8095` in a local browser—or forward the loopback port over SSH from another computer:
      ```bash
-     ssh -L 8095:127.0.0.1:8095 deck@<steamos-ip>
+     ssh -L 8095:127.0.0.1:8095 <user>@<host-ip>
      ```
      and open `http://127.0.0.1:8095` on that computer, then enter the 6-digit PIN to unlock setup.
 
-Switch back to **Gaming Mode** anytime—`hyperled-bridge` automatically attaches to the Gamescope PipeWire stream.
+Switch to **Gaming Mode** anytime (on SteamOS / Gamescope setups)—`hyperled-bridge` automatically attaches to the Gamescope PipeWire stream.
 
 ---
 
 ## Update Manually
 
-To update an **Option A** install to the latest release while keeping `~/hyperled/settings/` and `~/hyperled/data/` intact:
+- **Option A (`hyperled.service`):** Keeps `~/hyperled/settings/` and `~/hyperled/data/` intact:
+  ```bash
+  systemctl --user stop hyperled.service
+  curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED.zip" -o /tmp/HyperLED.zip
+  rm -rf /tmp/hyperled-unpack && unzip -qo /tmp/HyperLED.zip -d /tmp/hyperled-unpack
+  cp -a /tmp/hyperled-unpack/HyperLED/. ~/hyperled/
+  rm -rf /tmp/HyperLED.zip /tmp/hyperled-unpack
+  chmod +x ~/hyperled/bin/hyperled-bridge ~/hyperled/bin/hyperled-tray ~/hyperled/bin/HyperHDR-custom.AppImage
+  systemctl --user start hyperled.service
+  ```
 
-```bash
-systemctl --user stop hyperled.service
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED.zip" -o /tmp/HyperLED.zip
-rm -rf /tmp/hyperled-unpack && unzip -qo /tmp/HyperLED.zip -d /tmp/hyperled-unpack
-cp -a /tmp/hyperled-unpack/HyperLED/. ~/hyperled/
-rm -rf /tmp/HyperLED.zip /tmp/hyperled-unpack
-chmod +x ~/hyperled/bin/hyperled-bridge ~/hyperled/bin/hyperled-tray ~/hyperled/bin/HyperHDR-custom.AppImage
-systemctl --user start hyperled.service
-```
+- **Option B (`hyperled-bridge.service`):**
+  ```bash
+  systemctl --user stop hyperled-bridge.service
+  curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED.zip" -o /tmp/HyperLED.zip
+  unzip -jo /tmp/HyperLED.zip "HyperLED/bin/hyperled-bridge" -d ~/hyperled/bin
+  rm -f /tmp/HyperLED.zip
+  chmod +x ~/hyperled/bin/hyperled-bridge
+  systemctl --user start hyperled-bridge.service
+  ```
 
 *(If you enabled [Direct DRM/KMS Desktop Mode Capture](#enable-direct-drmkms-desktop-mode-capture-optional), re-run `sudo setcap cap_sys_admin+ep ~/hyperled/bin/hyperled-bridge` before starting the service.)*
 
@@ -219,8 +233,12 @@ systemctl --user restart hyperled-bridge.service
 
 To capture **Wayland and X11 Desktop Mode directly without screen-sharing prompts** (GPU zero-copy via DRM/KMS):
 
+> [!NOTE]
+> - **Option A (`hyperled.service`):** Required for **all** Desktop Mode capture (both Wayland and X11), because `main.py` disables Desktop Mode capture (`-D`) when `cap_sys_admin+ep` is absent. Gaming Mode (Gamescope) capture works without `setcap`.
+> - **Option B (`hyperled-bridge.service`):** Runs `hyperled-bridge` directly without `-D` or `-N`, so X11 and Wayland `xdg-desktop-portal` ScreenCast work without `setcap`; adding `setcap` upgrades Desktop Mode capture to silent zero-copy DRM/KMS.
+
 **Requirements:**
-- `setcap` installed (`/usr/bin/setcap`, pre-installed on SteamOS).
+- `setcap` installed (`/usr/bin/setcap`, pre-installed on SteamOS and most Linux distros).
 - `hyperled-bridge` stored on a filesystem that supports file capabilities and is **not** mounted `nosuid` (SteamOS `/home` is `ext4` without `nosuid`).
 - A DRM/KMS GPU driver supporting `drmModeGetFB2` + `drmPrimeHandleToFD` DMA-BUF export with EGL (works out of the box on AMD and Intel Mesa, including Steam Deck / SteamOS).
 
@@ -236,7 +254,7 @@ To capture **Wayland and X11 Desktop Mode directly without screen-sharing prompt
    # or:
    systemctl --user restart hyperled-bridge.service   # Option B
    ```
-3. In **Option A**, you can toggle **Desktop Mode Capture** and pick your **Desktop Mode Monitor** (labeled with EDID display names) directly from the KDE system tray **Monitor** submenu or in the Local Web UI under **Plugin Settings**. In **Option B**, add `-N` (block Wayland portal prompts), `-m <connector>` (select monitor), or `-D` (disable Desktop Mode capture) to `ExecStart` as needed.
+3. In **Option A**, you can toggle **Desktop Mode Capture** and pick your **Desktop Mode Monitor** (labeled with EDID display names) directly from the system tray **Monitor** submenu or in the Local Web UI under **Plugin Settings**. In **Option B**, add `-N` (block Wayland portal prompts), `-m <connector>` (select monitor), or `-D` (disable Desktop Mode capture) to `ExecStart` as needed.
 
 ---
 
@@ -275,10 +293,10 @@ If you prefer automating the steps above, you can use [`install-hyperled-standal
 4. Enables the service for **autostart**, starts it immediately, and prints the **Local Web UI (`http://127.0.0.1:8095`)** + 6-digit PIN location for LED hardware setup.
 
 ### How to download and run the script
-1. Open **Konsole** in SteamOS Desktop Mode or connect over **SSH** as `deck` (do **not** use `sudo`):
+1. Open a terminal in Desktop Mode or connect over **SSH** as your regular user (do **not** use `sudo`):
    ```bash
    cd ~
-   wget -O install-hyperled-standalone.sh https://raw.githubusercontent.com/wholee/HyperLED/main/docs/extras/install-hyperled-standalone.sh
+   curl -fsSL -o install-hyperled-standalone.sh https://raw.githubusercontent.com/wholee/HyperLED/main/docs/extras/install-hyperled-standalone.sh
    ```
 2. Review the script before executing it:
    ```bash
@@ -289,7 +307,7 @@ If you prefer automating the steps above, you can use [`install-hyperled-standal
    chmod +x install-hyperled-standalone.sh
    ./install-hyperled-standalone.sh
    ```
-4. For **local** installs, click the **HyperLED** icon in the SteamOS Desktop Mode system tray (or open `http://127.0.0.1:8095` using the 6-digit PIN printed by the script) to configure your **LED Hardware & 2D Perimeter Layout**, then switch to **Gaming Mode**.
+4. For **local** installs, click the **HyperLED** icon in the Desktop Mode system tray (or open `http://127.0.0.1:8095` using the 6-digit PIN printed by the script) to configure your **LED Hardware & 2D Perimeter Layout**.
 
 > [!TIP]
 > Re-run `./install-hyperled-standalone.sh` from the same parent directory anytime to update binaries in place while keeping your saved `hyperled/settings/` profiles and `hyperled/data/` HyperHDR database intact.
