@@ -350,6 +350,7 @@ export function ColorMatrixOverlay({
                 fontSize: "15px",
                 fontWeight: 700,
                 color: "#ffffff",
+                flexShrink: 0,
               }}
             >
               Color Calibration Matrix

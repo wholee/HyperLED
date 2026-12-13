@@ -245,9 +245,14 @@ export interface BackgroundEffectStatus {
   is_default: boolean;
 }
 
+export type StatusBannerTone = "success" | "info" | "error";
+
 export interface StatusBanner {
+  id?: number;
   text: string;
   isError: boolean;
+  tone?: StatusBannerTone;
+  durationMs?: number;
 }
 
 
