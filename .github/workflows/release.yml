@@ -237,11 +237,8 @@ jobs:
             out/${{ env.PLUGIN_NAME }}-root.zip
           body: |
             ### Highlights
-            - **Desktop Automatic Profile Switching & Named Presets:** Automatically switch profiles in Desktop Mode and standalone Linux based on running Steam games, Linux/Proton `.exe` executables, playing MPRIS2 media players, and focused X11 windows (`WM_CLASS`), with a "Quick-Add from Currently Running Apps" picker in the Local Web UI and **Auto / Pinned** overrides in both the Web UI and system tray.
-            - **Live Streamed Video Preview in LED Layout & Full-Screen Picker:** Stream the live captured video directly inside the 2D LED perimeter preview via an on-demand FlatBuffers video tap (`Y` in the Gaming Mode full-screen LED picker, or **Show Live Streamed Video** in the Local Web UI), alongside an `X` toggle for live LED output.
-            - **Expanded Curated LED Hardware Catalog:** Curated 18-driver LED hardware setup with human-readable driver and schema field labels, adding Hyperk, TPM2.net, E1.31/sACN, Art-Net, DMX, SEDU-Board, FadeCandy, and AtmoOrb, plus automatic surfacing of optional legacy drivers when compiled in.
-            - **Interactive Edge Steppers & Scrolling Notifications in Gaming Mode:** Adjust top, bottom, left, and right LED counts directly around the 2D perimeter preview with edge-highlighting `-`/`+` steppers, and view long game titles and auto-dismissing notifications cleanly via GPU-composited scrolling labels.
-            - **Updated Standalone Installer & Documentation:** Streamlined `install-hyperled-standalone.sh` and manual setup docs for the unified headless HyperHDR + Local Web UI service, plus refreshed screenshots across the README.
+            <!-- Replace or remove this section before publishing -->
+            - _Add release highlights here._
 
             ### Release Builds
             - **`HyperLED.zip`** — Standard unprivileged Decky plugin (Gaming Mode capture; no root required).
