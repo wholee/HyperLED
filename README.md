@@ -34,7 +34,7 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin (with
 | Platform / Use Case | Repository / Guide | Status |
 | :--- | :--- | :--- |
 | **SteamOS / Gamescope (Decky Loader)**<br>*Steam Deck, Steam Machine, Bazzite/CachyOS Gaming Mode* | [**`wholee/HyperLED-decky`**](https://github.com/wholee/HyperLED-decky) | **Active** (`HyperLED.zip` & `HyperLED-root.zip`) |
-| **Linux Desktop (Standalone, no Decky)**<br>*Bazzite, CachyOS, Arch, Fedora, Ubuntu, SteamOS Desktop* | [**Standalone Linux Install Guide**](docs/extras/manual-install-instructions.md) | **Active** *(dedicated `HyperLED-desktop` packages coming next)* |
+| **Linux Desktop (Standalone, no Decky)**<br>*Bazzite, CachyOS, Arch, Fedora, Ubuntu, SteamOS Desktop* | [**`wholee/HyperLED-desktop`**](https://github.com/wholee/HyperLED-desktop) · [Manual Guide](docs/extras/manual-install-instructions.md) | **Active** (`.deb`, `.rpm`, AUR, portable `.tar.gz`) |
 | **Remote HyperHDR Capture Bridge Only**<br>*Stream PipeWire/KMS/X11/Portal frames to an existing HyperHDR server* | [**`wholee/HyperLED-bridge`**](https://github.com/wholee/HyperLED-bridge) · [CLI & Socket Docs](docs/hyperled-bridge-cli-and-sockets.md) | **Active** (`x86_64` & `aarch64`) |
 | **Batocera Linux / Retro Appliances** | *Planned (`HyperLED-batocera`)* | **Planned** |
 
