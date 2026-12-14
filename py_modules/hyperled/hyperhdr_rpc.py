@@ -29,7 +29,6 @@ import asyncio
 import json
 import socket
 
-import decky
 
 from .constants import (
     ALLOWED_TEMP_SETTINGS,
@@ -138,7 +137,7 @@ class HyperhdrRpcMixin:
                 if not resp.get("success", False):
                     sock.close()
                     sock = None
-                    decky.logger.warning(
+                    self.host.logger.warning(
                         f"[HyperLED] HyperHDR JSONServer login failed on {target_host}:{rpc_port}: {resp}"
                     )
                     return None
@@ -246,7 +245,7 @@ class HyperhdrRpcMixin:
 
             return color_cfg, smoothing_cfg, bb_cfg, fg_cfg, bg_cfg, hdr_enabled
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] RPC serverinfo read failed: {e}")
+            self.host.logger.debug(f"[HyperLED] RPC serverinfo read failed: {e}")
             return db_fallback
         finally:
             sock.close()
@@ -409,7 +408,7 @@ class HyperhdrRpcMixin:
             }
             return live_state, mem_state
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] RPC active state read failed: {e}")
+            self.host.logger.debug(f"[HyperLED] RPC active state read failed: {e}")
             return None
         finally:
             sock.close()
@@ -453,7 +452,7 @@ class HyperhdrRpcMixin:
             if fg_resp.get("success", False):
                 self._last_applied_fg = dict(clean_fg)
                 return True
-            decky.logger.warning(f"[HyperLED] foregroundEffect activate failed: {fg_resp}")
+            self.host.logger.warning(f"[HyperLED] foregroundEffect activate failed: {fg_resp}")
             return False
         elif not clean_fg["enable"] and (prev_enabled or fg_changed):
             clr_fg_resp = self._rpc_call(
@@ -487,7 +486,7 @@ class HyperhdrRpcMixin:
         fg_changed = clean_prev_fg is None or clean_fg != clean_prev_fg
         sock = self._open_rpc_socket(host=target_host, port=rpc_port)
         if sock is None:
-            decky.logger.warning(
+            self.host.logger.warning(
                 f"[HyperLED] HyperHDR JSONServer RPC connection failed on {target_host}:{rpc_port}"
             )
             return {
@@ -537,7 +536,7 @@ class HyperhdrRpcMixin:
                 "setconfig_applied": setconfig_applied,
             }
         except Exception as e:
-            decky.logger.warning(
+            self.host.logger.warning(
                 f"[HyperLED] HyperHDR foregroundEffect RPC failed on {target_host}:{rpc_port}: {e}"
             )
             return {
@@ -704,7 +703,7 @@ class HyperhdrRpcMixin:
 
         sock = self._open_rpc_socket(host=target_host, port=rpc_port)
         if sock is None:
-            decky.logger.warning(
+            self.host.logger.warning(
                 f"[HyperLED] HyperHDR JSONServer RPC connection failed on {target_host}:{rpc_port}"
             )
             return {
@@ -765,7 +764,7 @@ class HyperhdrRpcMixin:
                         if temp_val in ALLOWED_TEMP_SETTINGS:
                             adj_payload["temperatureSetting"] = temp_val
                         else:
-                            decky.logger.warning(
+                            self.host.logger.warning(
                                 f"[HyperLED] Ignoring invalid temperatureSetting {ch0['temperatureSetting']!r}"
                             )
                     for float_key in (
@@ -958,9 +957,9 @@ class HyperhdrRpcMixin:
                         any_ok = True
                         setconfig_applied = True
                     else:
-                        decky.logger.warning(f"[HyperLED] setconfig returned failure: {set_resp}")
+                        self.host.logger.warning(f"[HyperLED] setconfig returned failure: {set_resp}")
                 else:
-                    decky.logger.warning(f"[HyperLED] getconfig failed before setconfig: {get_resp}")
+                    self.host.logger.warning(f"[HyperLED] getconfig failed before setconfig: {get_resp}")
 
             # 3b. Live HDR tone mapping state (only when HDR changed)
             if do_hdr and hdr is not None:
@@ -1067,7 +1066,7 @@ class HyperhdrRpcMixin:
                     if act_resp.get("success", False):
                         any_ok = True
                     else:
-                        decky.logger.warning(f"[HyperLED] backgroundEffect activate returned failure: {act_resp}")
+                        self.host.logger.warning(f"[HyperLED] backgroundEffect activate returned failure: {act_resp}")
                 else:
                     clr_resp = self._rpc_call(
                         sock,
@@ -1089,7 +1088,7 @@ class HyperhdrRpcMixin:
                 "hdr_live_ok": hdr_live_ok,
             }
         except Exception as e:
-            decky.logger.warning(
+            self.host.logger.warning(
                 f"[HyperLED] HyperHDR JSONServer RPC failed on {target_host}:{rpc_port}: {e}"
             )
             return {
@@ -1153,7 +1152,7 @@ class HyperhdrRpcMixin:
             )
             return bool(hdr_resp.get("success", False) or comp_resp.get("success", False))
         except Exception as e:
-            decky.logger.warning(f"[HyperLED] Live HDR RPC toggle failed: {e}")
+            self.host.logger.warning(f"[HyperLED] Live HDR RPC toggle failed: {e}")
             return False
         finally:
             sock.close()
@@ -1212,7 +1211,7 @@ class HyperhdrRpcMixin:
             if already_locked:
                 if await self.status_pipe():
                     self._resume_bridge_on_bg_off = True
-                    decky.logger.debug(
+                    self.host.logger.debug(
                         f"[HyperLED] Stopping bridge because backgroundEffect is enabled for '{label}'"
                     )
                     await self._stop_pipe_locked(apply_bg_effect=False)
@@ -1220,7 +1219,7 @@ class HyperhdrRpcMixin:
                 async with self._pipe_lock:
                     if await self.status_pipe():
                         self._resume_bridge_on_bg_off = True
-                        decky.logger.debug(
+                        self.host.logger.debug(
                             f"[HyperLED] Stopping bridge because backgroundEffect is enabled for '{label}'"
                         )
                         await self._stop_pipe_locked(apply_bg_effect=False)
@@ -1240,27 +1239,27 @@ class HyperhdrRpcMixin:
                 self._resume_bridge_on_dock = False
                 if already_locked:
                     if not await self.status_pipe():
-                        decky.logger.debug(
+                        self.host.logger.debug(
                             f"[HyperLED] Starting bridge because backgroundEffect is disabled for '{label}'"
                         )
                         try:
                             res = await self._start_pipe_locked()
-                            decky.logger.debug(f"[HyperLED] Bridge restore result: {res}")
+                            self.host.logger.debug(f"[HyperLED] Bridge restore result: {res}")
                         except Exception as e:
-                            decky.logger.error(
+                            self.host.logger.error(
                                 f"[HyperLED] Failed starting bridge after disabling backgroundEffect: {e}"
                             )
                 else:
                     async with self._pipe_lock:
                         if not await self.status_pipe():
-                            decky.logger.debug(
+                            self.host.logger.debug(
                                 f"[HyperLED] Starting bridge because backgroundEffect is disabled for '{label}'"
                             )
                             try:
                                 res = await self._start_pipe_locked()
-                                decky.logger.debug(f"[HyperLED] Bridge restore result: {res}")
+                                self.host.logger.debug(f"[HyperLED] Bridge restore result: {res}")
                             except Exception as e:
-                                decky.logger.error(
+                                self.host.logger.error(
                                     f"[HyperLED] Failed starting bridge after disabling backgroundEffect: {e}"
                                 )
 

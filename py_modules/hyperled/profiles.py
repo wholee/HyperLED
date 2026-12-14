@@ -28,7 +28,6 @@ import os
 import re
 from pathlib import Path
 
-import decky
 
 from .constants import (
     ALLOWED_BLACKBORDER_MODES,
@@ -525,12 +524,12 @@ class ProfilesMixin:
             if ok:
                 if isinstance(self._live_applied_state, dict):
                     self._live_applied_state["hdr"] = desired_hdr
-                decky.logger.info(
+                self.host.logger.info(
                     f"[HyperLED] Synced live HyperHDR HDR tone-mapping -> {desired_hdr} "
                     f"(profile={active_id}, wants_hdr={wants_hdr}, bridge_hdr={self._bridge_hdr_detected})"
                 )
             elif desired_hdr and self._bridge_process_alive():
-                decky.logger.info(
+                self.host.logger.info(
                     "[HyperLED] HyperHDR live videomodehdr unavailable; falling back to bridge GLES2 HDR tone-mapping"
                 )
                 await self._send_bridge_ctl_socket("HDR auto", timeout=2.0)
@@ -607,7 +606,7 @@ class ProfilesMixin:
                             game_data, global_w, global_h
                         )
                 except Exception as e:
-                    decky.logger.warning(
+                    self.host.logger.warning(
                         f"[HyperLED] Failed reading capture resolution from {game_path}: {e}"
                     )
 
@@ -960,10 +959,10 @@ class ProfilesMixin:
                 tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
                 self._chown_to_user(tmp_file)
                 os.replace(tmp_file, path)
-                decky.logger.debug(f"[HyperLED] Seeded baseline Global profile at {path}")
+                self.host.logger.debug(f"[HyperLED] Seeded baseline Global profile at {path}")
             except Exception as e:
                 tmp_file.unlink(missing_ok=True)
-                decky.logger.warning(f"[HyperLED] Failed seeding baseline Global profile: {e}")
+                self.host.logger.warning(f"[HyperLED] Failed seeding baseline Global profile: {e}")
 
     async def get_available_effects(self) -> list[str]:
         """Return available HyperHDR effect names from serverinfo or fallback list (excluding 'Music:' effects)."""
@@ -1060,10 +1059,10 @@ class ProfilesMixin:
                 tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
                 self._chown_to_user(tmp_file)
                 os.replace(tmp_file, path)
-                decky.logger.debug(f"[HyperLED] Saved startup effect to {path}")
+                self.host.logger.debug(f"[HyperLED] Saved startup effect to {path}")
             except Exception as e:
                 tmp_file.unlink(missing_ok=True)
-                decky.logger.error(f"[HyperLED] Failed saving startup effect to {path}: {e}")
+                self.host.logger.error(f"[HyperLED] Failed saving startup effect to {path}: {e}")
                 raise Exception(f"Failed saving startup effect: {e}")
 
 
@@ -1117,7 +1116,7 @@ class ProfilesMixin:
                 if res:
                     target_id = res
             except Exception as e:
-                decky.logger.debug(f"[HyperLED] Desktop auto-profile evaluation failed: {e}")
+                self.host.logger.debug(f"[HyperLED] Desktop auto-profile evaluation failed: {e}")
 
         msg = await self.apply_game_profile(target_id, manual_override=False)
         await self._emit_status_update(force=True)
@@ -1263,7 +1262,7 @@ class ProfilesMixin:
                         "match": self._effective_profile_match(path.stem, data.get("match")),
                     }
             except Exception as e:
-                decky.logger.error(f"[HyperLED] Failed reading game profile {path}: {e}")
+                self.host.logger.error(f"[HyperLED] Failed reading game profile {path}: {e}")
                 raise Exception(f"Corrupt game profile JSON: {e}")
 
         # Fall back to saved default.json if loading a new game profile
@@ -1431,10 +1430,10 @@ class ProfilesMixin:
             await asyncio.to_thread(_write_profile)
             if hasattr(self, "_invalidate_profile_match_cache"):
                 self._invalidate_profile_match_cache()
-            decky.logger.debug(f"[HyperLED] Saved game profile {path}")
+            self.host.logger.debug(f"[HyperLED] Saved game profile {path}")
             return "saved"
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Failed saving game profile {path}: {e}")
+            self.host.logger.error(f"[HyperLED] Failed saving game profile {path}: {e}")
             raise Exception(f"Failed saving game profile: {e}")
 
     async def get_startup_effect(self) -> dict:
@@ -1509,7 +1508,7 @@ class ProfilesMixin:
         path = self._game_profile_path(app_id)
         try:
             path.unlink(missing_ok=True)
-            decky.logger.debug(f"[HyperLED] Deleted game profile {path}")
+            self.host.logger.debug(f"[HyperLED] Deleted game profile {path}")
         except OSError as e:
             raise Exception(f"Failed deleting game profile: {e}")
 
@@ -1526,7 +1525,7 @@ class ProfilesMixin:
             try:
                 await self.apply_game_profile("default")
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Failed restoring Global profile after deleting {path.stem}: {e}"
                 )
         await self._emit_status_update()
@@ -1576,7 +1575,7 @@ class ProfilesMixin:
                 and self._active_applied_profile in ("", self._active_game_app_id)
                 and self._game_profile_path(self._active_game_app_id).is_file()
             ):
-                decky.logger.debug(
+                self.host.logger.debug(
                     f"[HyperLED] Saved Global profile without applying over active custom profile '{self._active_game_app_id}'"
                 )
                 return "Saved Global profile"
@@ -1669,7 +1668,7 @@ class ProfilesMixin:
                         False,
                         False,
                     )
-                decky.logger.info(
+                self.host.logger.info(
                     f"[HyperLED] Saved HyperHDR profile {target['app_id']} (daemon stopped)"
                 )
                 await self._emit_status_update()
@@ -1680,7 +1679,7 @@ class ProfilesMixin:
             if state_key != self._hyperhdr_state_key or self._live_applied_state is None:
                 init_state = await asyncio.to_thread(self._read_active_hyperhdr_state_rpc)
                 if init_state is None:
-                    decky.logger.warning(
+                    self.host.logger.warning(
                         f"[HyperLED] Live JSON-RPC state unavailable while applying {target['app_id']}"
                     )
                     return f"Saved {target['name']} profile (live RPC unavailable)"
@@ -1714,7 +1713,7 @@ class ProfilesMixin:
                     target,
                     runtime_hdr=runtime_hdr,
                 )
-                decky.logger.debug(
+                self.host.logger.debug(
                     f"[HyperLED] Global vs '{clean_id}' diff: {vs_global_diff['changed_labels']}"
                 )
 
@@ -1728,13 +1727,13 @@ class ProfilesMixin:
 
             if not diff["any_changed"] and not fg_needed:
                 self._active_applied_profile = target["app_id"]
-                decky.logger.debug(
+                self.host.logger.debug(
                     f"[HyperLED] Profile '{target['app_id']}' matches '{prev_prof_label}'; no changes to apply"
                 )
                 await self._emit_status_update()
                 return f"Applied {state_label} settings"
 
-            decky.logger.debug(
+            self.host.logger.debug(
                 f"[HyperLED] Applying profile diff ({prev_prof_label} -> {target['app_id']}): "
                 f"changed={diff['changed_labels']}"
             )
@@ -1804,14 +1803,14 @@ class ProfilesMixin:
                     live_target,
                     bool(led_enabled and bg_enabled),
                 )
-                decky.logger.info(
+                self.host.logger.info(
                     f"[HyperLED] Applied HyperHDR settings for {target['app_id']} "
                     f"(enabled={led_enabled}, hdr={runtime_hdr}, wants_hdr={wants_hdr}, setconfig={setconfig_applied})"
                 )
                 await self._emit_status_update()
                 return f"Applied {state_label} settings"
 
-            decky.logger.warning(
+            self.host.logger.warning(
                 f"[HyperLED] Live JSON-RPC update failed for {target['app_id']}"
             )
             await self._emit_status_update()
@@ -1933,19 +1932,19 @@ class ProfilesMixin:
                 self._auto_match_reason = ""
 
             if getattr(self, "_manual_pinned_profile", ""):
-                decky.logger.debug(
+                self.host.logger.debug(
                     f"[HyperLED] Game state changed to '{clean_id}' while profile "
                     f"'{self._manual_pinned_profile}' is manually pinned; keeping pinned profile"
                 )
                 result = "pinned"
             elif clean_id:
                 if matched_profile:
-                    decky.logger.info(
+                    self.host.logger.info(
                         f"[HyperLED] Game {clean_id} ({app_name}) started; applying saved profile '{matched_profile}'"
                     )
                     result = await self.apply_game_profile(matched_profile)
                 else:
-                    decky.logger.debug(
+                    self.host.logger.debug(
                         f"[HyperLED] Game {clean_id} ({app_name}) started; no custom profile found"
                     )
                     if self._active_applied_profile and self._active_applied_profile != "default":
@@ -1953,7 +1952,7 @@ class ProfilesMixin:
                     else:
                         result = "no_profile"
             else:
-                decky.logger.info("[HyperLED] Game exited; switching back to Steam UI")
+                self.host.logger.info("[HyperLED] Game exited; switching back to Steam UI")
                 if self._active_applied_profile and self._active_applied_profile != "default":
                     result = await self.apply_game_profile("default")
 

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import sys
-import types
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,48 +15,12 @@ PY_MODULES = REPO_ROOT / "py_modules"
 if str(PY_MODULES) not in sys.path:
     sys.path.insert(0, str(PY_MODULES))
 
-
-def _ensure_stub_decky() -> None:
-    """Install a lightweight in-memory stub ``decky`` module for pure-Python imports."""
-    if "decky" in sys.modules:
-        return
-    stub = types.ModuleType("decky")
-
-    class _NoopLogger:
-        def debug(self, *_args, **_kwargs):
-            pass
-
-        def info(self, *_args, **_kwargs):
-            pass
-
-        def warning(self, *_args, **_kwargs):
-            pass
-
-        def error(self, *_args, **_kwargs):
-            pass
-
-    stub.logger = _NoopLogger()  # type: ignore[attr-defined]
-    stub.DECKY_PLUGIN_DIR = str(REPO_ROOT)  # type: ignore[attr-defined]
-    stub.DECKY_PLUGIN_SETTINGS_DIR = str(REPO_ROOT / ".tmp-test-settings")  # type: ignore[attr-defined]
-    stub.DECKY_PLUGIN_RUNTIME_DIR = str(REPO_ROOT / ".tmp-test-runtime")  # type: ignore[attr-defined]
-    stub.DECKY_PLUGIN_VERSION = "2.2.2"  # type: ignore[attr-defined]
-    stub.DECKY_VERSION = "test"  # type: ignore[attr-defined]
-    stub.DECKY_USER_HOME = "/tmp"  # type: ignore[attr-defined]
-    stub.DECKY_USER = "deck"  # type: ignore[attr-defined]
-
-    async def _noop_emit(*_args, **_kwargs):
-        pass
-
-    stub.emit = _noop_emit  # type: ignore[attr-defined]
-    sys.modules["decky"] = stub
-
-
-_ensure_stub_decky()
-
 import hyperled_core  # noqa: E402
 from hyperled.config import ConfigDockMixin  # noqa: E402
 from hyperled.constants import DEFAULT_CONFIG  # noqa: E402
+from hyperled.controller import HyperledController, build_standalone_arg_parser  # noqa: E402
 from hyperled.profiles import ProfilesMixin  # noqa: E402
+from hyperled.runtime import RuntimeHost  # noqa: E402
 from hyperled.updater import UpdaterMixin  # noqa: E402
 
 
@@ -190,6 +155,60 @@ class ProfilesAndConfigTests(unittest.TestCase):
         self.assertTrue(UpdaterMixin._is_newer_version("2.2.0", "2.2.0-beta.1"))
         self.assertFalse(UpdaterMixin._is_newer_version("2.2.2", "2.2.2"))
         self.assertFalse(UpdaterMixin._is_newer_version("2.1.4", "2.2.2"))
+
+
+class RuntimeHostTests(unittest.TestCase):
+    def test_zero_decky_imports_needed_and_cli_flags(self) -> None:
+        self.assertNotIn("decky", sys.modules)
+        parser = build_standalone_arg_parser()
+        args = parser.parse_args(
+            ["--standalone", "--config-dir", "/tmp/cfg", "--runtime-dir", "/tmp/run", "--plugin-dir", "/tmp/plug"]
+        )
+        self.assertTrue(args.standalone)
+        self.assertEqual(args.config_dir, Path("/tmp/cfg"))
+        self.assertEqual(args.runtime_dir, Path("/tmp/run"))
+        self.assertEqual(args.plugin_dir, Path("/tmp/plug"))
+
+    def test_desktop_mode_omits_no_portal_when_unprivileged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            host = RuntimeHost.from_standalone(
+                plugin_dir=REPO_ROOT,
+                settings_dir=root / "cfg",
+                runtime_dir=root / "run",
+                user_home=root,
+                platform_mode="desktop",
+            )
+            ctrl = HyperledController(host=host)
+            ctrl._is_desktop_capture_supported = lambda: False  # type: ignore[method-assign]
+            args = ctrl._build_bridge_cfg_args()
+            self.assertNotIn("-N", args)
+            self.assertNotIn("-D", args)
+
+            # In Decky mode without KMS cap, -N and -D are both passed.
+            ctrl.host.platform_mode = "decky"
+            decky_args = ctrl._build_bridge_cfg_args()
+            self.assertIn("-N", decky_args)
+            self.assertIn("-D", decky_args)
+
+    def test_updater_disabled_outside_decky_mode(self) -> None:
+        class _DummyUpdater(HyperledController, UpdaterMixin):
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            host = RuntimeHost.from_standalone(
+                plugin_dir=REPO_ROOT,
+                settings_dir=root / "cfg",
+                runtime_dir=root / "run",
+                user_home=root,
+                platform_mode="desktop",
+            )
+            ctrl = _DummyUpdater(host=host)
+            res_apply = asyncio.run(ctrl.apply_update())
+            res_restart = asyncio.run(ctrl.restart_decky())
+            self.assertFalse(res_apply["success"])
+            self.assertFalse(res_restart["success"])
 
 
 if __name__ == "__main__":

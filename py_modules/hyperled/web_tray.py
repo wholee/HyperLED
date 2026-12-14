@@ -31,7 +31,6 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-import decky
 
 from hyperled_core import (
     SESSION_COOKIE_NAME,
@@ -162,7 +161,7 @@ class WebTrayMixin:
         try:
             self._write_local_pin_file()
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] PIN file creation skipped: {e}")
+            self.host.logger.debug(f"[HyperLED] PIN file creation skipped: {e}")
 
         for candidate_port in (preferred_port, 0):
             try:
@@ -176,17 +175,17 @@ class WebTrayMixin:
                 self._active_web_ui_port = (
                     int(sockets[0].getsockname()[1]) if sockets else preferred_port
                 )
-                decky.logger.info(
+                self.host.logger.info(
                     f"[HyperLED] Local Web UI listening on http://127.0.0.1:{self._active_web_ui_port}"
                 )
                 return
             except OSError as e:
                 if candidate_port == preferred_port:
-                    decky.logger.warning(
+                    self.host.logger.warning(
                         f"[HyperLED] Port 127.0.0.1:{preferred_port} busy ({e}); falling back to ephemeral loopback port"
                     )
                 else:
-                    decky.logger.error(f"[HyperLED] Failed starting Local Web UI server: {e}")
+                    self.host.logger.error(f"[HyperLED] Failed starting Local Web UI server: {e}")
 
     async def _stop_local_web_server(self) -> None:
         for q in list(self._web_sse_queues):
@@ -381,7 +380,7 @@ class WebTrayMixin:
                             "ok": True,
                             "authenticated": is_authed,
                             "pin_hint_path": pin_hint,
-                            "version": str(getattr(decky, "DECKY_PLUGIN_VERSION", "2.2.2")),
+                            "version": str(self.host.version),
                         }
                     ).encode("utf-8"),
                 )
@@ -547,7 +546,7 @@ class WebTrayMixin:
         except (asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, OSError):
             pass
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] Local Web UI request error: {e}")
+            self.host.logger.debug(f"[HyperLED] Local Web UI request error: {e}")
         finally:
             try:
                 writer.close()
@@ -595,7 +594,7 @@ class WebTrayMixin:
             if os.geteuid() == 0 and (uid != 0 or gid != 0):
                 os.chown(sock_path, uid, gid)
         except OSError as e:
-            decky.logger.debug(f"[HyperLED] chmod/chown tray.sock skipped: {e}")
+            self.host.logger.debug(f"[HyperLED] chmod/chown tray.sock skipped: {e}")
         self._tray_ipc_server = srv
 
     async def _stop_tray_ipc_server(self) -> None:
@@ -842,7 +841,7 @@ class WebTrayMixin:
             writer.write(b"ERR unknown command\n")
             await writer.drain()
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] Tray IPC error: {e}")
+            self.host.logger.debug(f"[HyperLED] Tray IPC error: {e}")
         finally:
             try:
                 writer.close()
@@ -978,7 +977,7 @@ class WebTrayMixin:
         if not dbus_addr:
             return None
 
-        resolved_user = str(username or getattr(decky, "DECKY_USER", "") or "deck")
+        resolved_user = str(username or self.host.user or "deck")
         env: dict[str, str] = dict(harvested)
         env["HOME"] = str(self.user_home)
         env["USER"] = resolved_user
@@ -1173,7 +1172,7 @@ class WebTrayMixin:
             return False
         base_kwargs = self._get_desktop_session_popen_kwargs(capture_output=False)
         if base_kwargs is None:
-            decky.logger.warning("[HyperLED] Cannot open browser: desktop D-Bus session unavailable")
+            self.host.logger.warning("[HyperLED] Cannot open browser: desktop D-Bus session unavailable")
             return False
 
         env = base_kwargs["env"]
@@ -1186,7 +1185,7 @@ class WebTrayMixin:
             try:
                 proc = await asyncio.create_subprocess_exec(*argv, **exec_kwargs)
             except Exception as e:
-                decky.logger.debug(f"[HyperLED] Browser opener '{label}' exec failed: {e}")
+                self.host.logger.debug(f"[HyperLED] Browser opener '{label}' exec failed: {e}")
                 continue
 
             try:
@@ -1199,7 +1198,7 @@ class WebTrayMixin:
                     except Exception:
                         pass
                 asyncio.create_task(self._reap_detached_proc(proc))
-                decky.logger.info(f"[HyperLED] Opened Local Web UI via {label}")
+                self.host.logger.info(f"[HyperLED] Opened Local Web UI via {label}")
                 return True
 
             err_text = ""
@@ -1210,13 +1209,13 @@ class WebTrayMixin:
                 except Exception:
                     pass
             if rc == 0:
-                decky.logger.info(f"[HyperLED] Opened Local Web UI via {label}")
+                self.host.logger.info(f"[HyperLED] Opened Local Web UI via {label}")
                 return True
-            decky.logger.debug(
+            self.host.logger.debug(
                 f"[HyperLED] Browser opener '{label}' exited with code {rc}: {err_text}"
             )
 
-        decky.logger.warning(
+        self.host.logger.warning(
             "[HyperLED] Failed opening Local Web UI automatically; open http://127.0.0.1:"
             f"{self._active_web_ui_port or 8095} manually in a browser"
         )
@@ -1271,7 +1270,7 @@ class WebTrayMixin:
             try:
                 desktop_file.unlink(missing_ok=True)
             except OSError as e:
-                decky.logger.debug(f"[HyperLED] Removing autostart desktop entry skipped: {e}")
+                self.host.logger.debug(f"[HyperLED] Removing autostart desktop entry skipped: {e}")
             return
 
         main_py = self.plugin_dir / "main.py"
@@ -1304,7 +1303,7 @@ class WebTrayMixin:
             self._chown_to_user(tmp)
             os.replace(tmp, desktop_file)
         except OSError as e:
-            decky.logger.debug(f"[HyperLED] Syncing autostart desktop entry skipped: {e}")
+            self.host.logger.debug(f"[HyperLED] Syncing autostart desktop entry skipped: {e}")
 
     def _write_tray_pid_file(self, pid: int) -> None:
         try:
@@ -1381,11 +1380,11 @@ class WebTrayMixin:
             try:
                 ps_proc = psutil.Process(pid)
                 await self._terminate_proc(ps_proc, "stale hyperled-tray", timeout=1.5)
-                decky.logger.info(f"[HyperLED] Terminated stale Desktop Mode tray process PID {pid}")
+                self.host.logger.info(f"[HyperLED] Terminated stale Desktop Mode tray process PID {pid}")
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
             except Exception as e:
-                decky.logger.debug(f"[HyperLED] Failed terminating stale tray PID {pid}: {e}")
+                self.host.logger.debug(f"[HyperLED] Failed terminating stale tray PID {pid}: {e}")
 
     async def _start_tray_process_if_needed(self) -> None:
         self._ensure_web_tray_locks()
@@ -1420,11 +1419,11 @@ class WebTrayMixin:
                         self._forward_process_logs(proc.stdout, "Tray")
                     )
                 self._write_tray_pid_file(proc.pid)
-                decky.logger.info(
+                self.host.logger.info(
                     f"[HyperLED] Started SteamOS Desktop Mode tray icon PID {proc.pid}"
                 )
             except Exception as e:
-                decky.logger.warning(f"[HyperLED] Failed starting hyperled-tray: {e}")
+                self.host.logger.warning(f"[HyperLED] Failed starting hyperled-tray: {e}")
 
     async def _stop_tray_process(self) -> None:
         self._ensure_web_tray_locks()
@@ -1435,7 +1434,7 @@ class WebTrayMixin:
             try:
                 if self._is_proc_alive(proc):
                     await self._terminate_proc(proc, "hyperled-tray", timeout=2.0)
-                    decky.logger.info("[HyperLED] Stopped SteamOS Desktop Mode tray icon")
+                    self.host.logger.info("[HyperLED] Stopped SteamOS Desktop Mode tray icon")
                 await self._finish_task(self._tray_log_task)
                 self._tray_log_task = None
                 await self._kill_stale_tray_processes()

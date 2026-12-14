@@ -22,7 +22,6 @@ import socket
 import sqlite3
 import time
 
-import decky
 from .proc_compat import psutil
 
 from .constants import (
@@ -184,7 +183,7 @@ class HyperhdrDatabaseMixin:
                 if isinstance(raw_type, str):
                     controller_type = raw_type.strip().lower()
         except Exception as e:
-            decky.logger.debug(
+            self.host.logger.debug(
                 f"[HyperLED] Failed reading device from HyperHDR DB: {e}"
             )
         return controller_type
@@ -413,11 +412,11 @@ class HyperhdrDatabaseMixin:
                     conn.close()
 
             if settings_updated:
-                decky.logger.info(
+                self.host.logger.info(
                     "[HyperLED] Seeded required HyperHDR database settings (network/jsonServer/flatbufServer)"
                 )
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Failed bootstrapping HyperHDR SQLite database: {e}")
+            self.host.logger.error(f"[HyperLED] Failed bootstrapping HyperHDR SQLite database: {e}")
 
         return {"settings_updated": settings_updated}
 
@@ -472,7 +471,7 @@ class HyperhdrDatabaseMixin:
                 finally:
                     conn.close()
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] Failed reading sections from HyperHDR DB: {e}")
+            self.host.logger.debug(f"[HyperLED] Failed reading sections from HyperHDR DB: {e}")
             return None
 
         if all(x is None for x in (raw_color, raw_sm, raw_bb, raw_fg, raw_bg, raw_fbs)):
@@ -673,11 +672,11 @@ class HyperhdrDatabaseMixin:
                 finally:
                     conn.close()
             if any_changed:
-                decky.logger.debug(
+                self.host.logger.debug(
                     f"[HyperLED] Staged settings update to HyperHDR SQLite database"
                 )
             return {"ok": True, "changed": any_changed, "restart_needed": restart_needed}
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Failed updating HyperHDR SQLite database: {e}")
+            self.host.logger.error(f"[HyperLED] Failed updating HyperHDR SQLite database: {e}")
             return {"ok": False, "changed": False, "restart_needed": False}
 

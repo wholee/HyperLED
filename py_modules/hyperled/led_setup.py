@@ -20,7 +20,6 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-import decky
 
 from hyperled_core import (
     DEFAULT_LAYOUT_PARAMS,
@@ -70,7 +69,7 @@ class LedSetupMixin:
                 if isinstance(raw, dict):
                     return normalize_layout_params(raw)
             except Exception as e:
-                decky.logger.warning(f"[HyperLED] Failed reading {path}: {e}")
+                self.host.logger.warning(f"[HyperLED] Failed reading {path}: {e}")
 
         if existing_led_count > 1:
             # Distribute an existing HyperHDR LED count across a 16:9 perimeter
@@ -388,7 +387,7 @@ class LedSetupMixin:
                                 if isinstance(entry, dict) and str(entry.get("name") or "").strip()
                             }
                     except Exception as e:
-                        decky.logger.debug(f"[HyperLED] get_led_hardware_state RPC read error: {e}")
+                        self.host.logger.debug(f"[HyperLED] get_led_hardware_state RPC read error: {e}")
                     finally:
                         sock.close()
 
@@ -406,7 +405,7 @@ class LedSetupMixin:
                     if isinstance(db_leds, list):
                         leds = sanitize_hyperhdr_leds_array(db_leds)
                 except Exception as e:
-                    decky.logger.debug(f"[HyperLED] get_led_hardware_state DB fallback error: {e}")
+                    self.host.logger.debug(f"[HyperLED] get_led_hardware_state DB fallback error: {e}")
 
             layout_params = self._load_saved_layout_params(existing_led_count=len(leds))
             if not leds:
@@ -1108,7 +1107,7 @@ class LedSetupMixin:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] LED direction chase interrupted: {e}")
+            self.host.logger.debug(f"[HyperLED] LED direction chase interrupted: {e}")
         finally:
             if not getattr(self, "_shutting_down", False) and await self._can_use_hyperhdr_rpc():
                 await asyncio.to_thread(self._clear_hyperhdr_blink_and_wizard_sync)
@@ -1124,7 +1123,7 @@ class LedSetupMixin:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] Single-LED blink interrupted: {e}")
+            self.host.logger.debug(f"[HyperLED] Single-LED blink interrupted: {e}")
         finally:
             if not getattr(self, "_shutting_down", False) and await self._can_use_hyperhdr_rpc():
                 await asyncio.to_thread(self._clear_hyperhdr_blink_and_wizard_sync)
@@ -1545,7 +1544,7 @@ class LedSetupMixin:
         except (asyncio.CancelledError, ConnectionError, OSError, asyncio.TimeoutError):
             pass
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] Video tap proxy connection ended: {e}")
+            self.host.logger.debug(f"[HyperLED] Video tap proxy connection ended: {e}")
         finally:
             if task is not None:
                 self._video_tap_client_tasks.discard(task)
@@ -1596,7 +1595,7 @@ class LedSetupMixin:
                 if os.geteuid() == 0 and (uid != 0 or gid != 0):
                     os.chown(sock_path, uid, gid)
             except OSError as e:
-                decky.logger.debug(f"[HyperLED] chmod/chown video-tap.sock skipped: {e}")
+                self.host.logger.debug(f"[HyperLED] chmod/chown video-tap.sock skipped: {e}")
 
             self._video_tap_server = srv
             self._video_tap_sock_path = str(sock_path)

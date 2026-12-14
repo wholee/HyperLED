@@ -27,7 +27,6 @@ import time
 from collections import deque
 from pathlib import Path
 
-import decky
 from .proc_compat import psutil
 
 from .constants import (
@@ -74,7 +73,7 @@ class ProcessBridgeMixin:
 
         Strips NUL bytes and ANSI escape sequences, then maps HyperHDR severity
         tags (``<ERROR>``/``<WARNING>``) and Bridge error keywords (ignoring
-        benign counters like ``errors=0``) to matching ``decky.logger`` levels.
+        benign counters like ``errors=0``) to matching ``self.host.logger`` levels.
         """
         try:
             while True:
@@ -87,22 +86,22 @@ class ProcessBridgeMixin:
                     continue
                 if tag == "HyperHDR-Daemon":
                     if HYPERHDR_ERROR_LOG_RE.search(msg):
-                        decky.logger.error(f"[{tag}] {msg}")
+                        self.host.logger.error(f"[{tag}] {msg}")
                     elif HYPERHDR_WARN_LOG_RE.search(msg):
-                        decky.logger.warning(f"[{tag}] {msg}")
+                        self.host.logger.warning(f"[{tag}] {msg}")
                     else:
-                        decky.logger.debug(f"[{tag}] {msg}")
+                        self.host.logger.debug(f"[{tag}] {msg}")
                 elif tag == "Bridge":
                     if BRIDGE_ERROR_LOG_RE.search(msg) and not BRIDGE_BENIGN_ERROR_RE.search(msg):
-                        decky.logger.warning(f"[{tag}] {msg}")
+                        self.host.logger.warning(f"[{tag}] {msg}")
                     else:
-                        decky.logger.debug(f"[{tag}] {msg}")
+                        self.host.logger.debug(f"[{tag}] {msg}")
                 else:
-                    decky.logger.debug(f"[{tag}] {msg}")
+                    self.host.logger.debug(f"[{tag}] {msg}")
         except asyncio.CancelledError:
             pass
         except Exception as e:
-            decky.logger.error(f"[HyperLED] {tag} log reader error: {e}")
+            self.host.logger.error(f"[HyperLED] {tag} log reader error: {e}")
 
     async def _watch_process_exit(self, proc, attr_name: str, stopping_attr: str, label: str, on_exit=None):
         """Wait for a child process to terminate and clear state on unexpected exit.
@@ -122,11 +121,11 @@ class ProcessBridgeMixin:
                 if not is_expected:
                     await self._emit_status_update()
             if not is_expected:
-                decky.logger.warning(f"[HyperLED] {label} exited unexpectedly with code {rc}")
+                self.host.logger.warning(f"[HyperLED] {label} exited unexpectedly with code {rc}")
         except asyncio.CancelledError:
             pass
         except Exception as e:
-            decky.logger.error(f"[HyperLED] {label} watcher error: {e}")
+            self.host.logger.error(f"[HyperLED] {label} watcher error: {e}")
 
     @staticmethod
     def _send_signal_to_proc(proc, sig: int, kill_pg: bool):
@@ -167,7 +166,7 @@ class ProcessBridgeMixin:
             try:
                 await asyncio.wait_for(proc.wait(), timeout=timeout)
             except asyncio.TimeoutError:
-                decky.logger.warning(f"[HyperLED] {label} did not exit after SIGTERM, forcing kill")
+                self.host.logger.warning(f"[HyperLED] {label} did not exit after SIGTERM, forcing kill")
                 try:
                     self._send_signal_to_proc(proc, signal.SIGKILL, kill_pg)
                 except ProcessLookupError:
@@ -180,7 +179,7 @@ class ProcessBridgeMixin:
             try:
                 await asyncio.to_thread(proc.wait, timeout)
             except psutil.TimeoutExpired:
-                decky.logger.warning(f"[HyperLED] {label} did not exit after SIGTERM, forcing kill")
+                self.host.logger.warning(f"[HyperLED] {label} did not exit after SIGTERM, forcing kill")
                 try:
                     self._send_signal_to_proc(proc, signal.SIGKILL, kill_pg)
                 except psutil.NoSuchProcess:
@@ -263,7 +262,7 @@ class ProcessBridgeMixin:
                 self._flatbuf_socket_path = self._resolve_private_flatbuf_socket_path()
                 return self._flatbuf_socket_path
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Failed resolving private FlatBuffers socket directory: {e}"
                 )
         return str(self.config.get("socket_path") or "/tmp/hyperhdr-domain")
@@ -280,7 +279,7 @@ class ProcessBridgeMixin:
         One-shot bridge CLI control invocations (``-P``, ``-R``, ``-S``, ``-q``) are
         excluded so we only attach to the resident bridge daemon.
         """
-        decky.logger.debug("[HyperLED] Checking existing processes")
+        self.host.logger.debug("[HyperLED] Checking existing processes")
         userdata_str = str(self.hyperhdr_dir)
 
         for proc in psutil.process_iter(["pid", "cmdline", "status"]):
@@ -312,7 +311,7 @@ class ProcessBridgeMixin:
 
                 if is_matching_hyperhdr:
                     if not self.hyperhdr_proc:
-                        decky.logger.info(
+                        self.host.logger.info(
                             f"[HyperLED] Attached to existing process PID {proc.pid}"
                         )
                         self.hyperhdr_proc = psutil.Process(proc.pid)
@@ -330,7 +329,7 @@ class ProcessBridgeMixin:
                     and exe_name == self.bridge.name
                     and not any(flag in cmdline[1:] for flag in ("-P", "-R", "-S", "-q"))
                 ):
-                    decky.logger.info(
+                    self.host.logger.info(
                         f"[HyperLED] Attached to existing bridge PID {proc.pid}"
                     )
                     self.pipe_proc = psutil.Process(proc.pid)
@@ -340,7 +339,7 @@ class ProcessBridgeMixin:
                 pass
 
         if not self.hyperhdr_proc:
-            decky.logger.debug("[HyperLED] No existing HyperHDR process found")
+            self.host.logger.debug("[HyperLED] No existing HyperHDR process found")
 
     # ---------------------------------------------------
     # HyperHDR control
@@ -386,7 +385,7 @@ class ProcessBridgeMixin:
                 if isinstance(raw, dict):
                     profile_data = raw
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Could not read profile {target_path} before HyperHDR start: {e}"
                 )
         elif isinstance(default_data, dict):
@@ -545,17 +544,17 @@ class ProcessBridgeMixin:
                     trigger_foreground=trigger_foreground,
                 )
                 if res.startswith("Applied "):
-                    decky.logger.debug(
+                    self.host.logger.debug(
                         f"[HyperLED] Applied startup profile '{target_id}' on attempt {attempt + 1}"
                     )
                     return
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Startup profile apply attempt {attempt + 1} failed: {e}"
                 )
             await asyncio.sleep(0.4)
 
-        decky.logger.warning(
+        self.host.logger.warning(
             f"[HyperLED] Could not apply startup profile '{target_id}' after HyperHDR start"
         )
 
@@ -568,10 +567,10 @@ class ProcessBridgeMixin:
         AppImage in a new session for clean process-group teardown, and checks
         for immediate startup crashes after a 200 ms grace period.
         """
-        decky.logger.debug("[HyperLED] start_hyperhdr called")
+        self.host.logger.debug("[HyperLED] start_hyperhdr called")
 
         if self._shutting_down:
-            decky.logger.warning("[HyperLED] Ignoring start_hyperhdr during shutdown")
+            self.host.logger.warning("[HyperLED] Ignoring start_hyperhdr during shutdown")
             return "Plugin shutting down"
 
         if await self.status_running():
@@ -598,7 +597,7 @@ class ProcessBridgeMixin:
 
         env = {
             "HOME": str(self.user_home),
-            "USER": str(getattr(decky, "DECKY_USER", "") or username or "deck"),
+            "USER": str(self.host.user or username or "deck"),
             "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
             "LANG": "en_US.UTF-8",
             "HYPERLED_RPC_SECRET": self._rpc_secret,
@@ -614,7 +613,7 @@ class ProcessBridgeMixin:
         ]
 
         try:
-            decky.logger.debug(f"[HyperLED] Launching {' '.join(cmd)}")
+            self.host.logger.debug(f"[HyperLED] Launching {' '.join(cmd)}")
 
             popen_kwargs = {
                 "cwd": str(self.hyperhdr_dir),
@@ -636,7 +635,7 @@ class ProcessBridgeMixin:
                         for f_name in files:
                             os.chown(os.path.join(root_dir, f_name), uid, gid)
                 except OSError as e:
-                    decky.logger.debug(f"[HyperLED] chown hyperhdr_dir skipped: {e}")
+                    self.host.logger.debug(f"[HyperLED] chown hyperhdr_dir skipped: {e}")
                 popen_kwargs["user"] = uid
                 popen_kwargs["group"] = gid
                 if extra_groups is not None:
@@ -665,7 +664,7 @@ class ProcessBridgeMixin:
 
             proc = await _spawn_and_check(popen_kwargs)
             if proc.returncode is not None and str(appimage).endswith(".AppImage"):
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] {appimage.name} exited immediately (rc={proc.returncode}); "
                     "retrying with APPIMAGE_EXTRACT_AND_RUN=1 (FUSE fallback)"
                 )
@@ -691,14 +690,14 @@ class ProcessBridgeMixin:
             self._live_applied_state = boot_live_state
             self._memory_db_state = boot_mem_state
 
-            decky.logger.info(
+            self.host.logger.info(
                 f"[HyperLED] Started HyperHDR ({appimage.name}) PID {proc.pid}"
             )
             await self._emit_status_update()
             return "HyperHDR started"
 
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Failed to start: {e}")
+            self.host.logger.error(f"[HyperLED] Failed to start: {e}")
             raise
 
     async def stop_hyperhdr(self):
@@ -713,7 +712,7 @@ class ProcessBridgeMixin:
         Sets ``_hyperhdr_stopping = True`` around termination so the exit
         watcher knows the shutdown is intentional and does not log a crash.
         """
-        decky.logger.debug("[HyperLED] stop_hyperhdr called")
+        self.host.logger.debug("[HyperLED] stop_hyperhdr called")
 
         if not await self.status_running():
             self._rpc_secret = ""
@@ -736,7 +735,7 @@ class ProcessBridgeMixin:
             await self._emit_status_update()
             return "HyperHDR stopped"
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Stop error: {e}")
+            self.host.logger.error(f"[HyperLED] Stop error: {e}")
             raise
         finally:
             self._hyperhdr_stopping = False
@@ -748,7 +747,7 @@ class ProcessBridgeMixin:
             self.hyperhdr_proc = None
             if self._is_local_host(self.config.get("host", "127.0.0.1")):
                 self._reset_hyperhdr_runtime_state()
-        decky.logger.debug(f"[HyperLED] status_running: {alive}")
+        self.host.logger.debug(f"[HyperLED] status_running: {alive}")
         return alive
 
     # ---------------------------------------------------
@@ -986,9 +985,9 @@ class ProcessBridgeMixin:
         """Frontend RPC: return True if ``hyperled-bridge`` is alive and actively capturing (not paused)."""
         if not self._bridge_process_alive():
             self.pipe_active = False
-            decky.logger.debug("[HyperLED] status_pipe: bridge process not alive")
+            self.host.logger.debug("[HyperLED] status_pipe: bridge process not alive")
             return False
-        decky.logger.debug(f"[HyperLED] status_pipe: {self.pipe_active}")
+        self.host.logger.debug(f"[HyperLED] status_pipe: {self.pipe_active}")
         return self.pipe_active
 
     async def toggle_pipe(self):
@@ -996,10 +995,10 @@ class ProcessBridgeMixin:
         self._ensure_locks()
         async with self._pipe_lock:
             if self._shutting_down:
-                decky.logger.warning("[HyperLED] Ignoring toggle_pipe during shutdown")
+                self.host.logger.warning("[HyperLED] Ignoring toggle_pipe during shutdown")
                 return "Plugin shutting down"
             is_running = await self.status_pipe()
-            decky.logger.debug(f"[HyperLED] toggle_pipe called, currently running: {is_running}")
+            self.host.logger.debug(f"[HyperLED] toggle_pipe called, currently running: {is_running}")
             if is_running:
                 return await self._stop_pipe_locked()
             return await self._start_pipe_locked()
@@ -1043,15 +1042,22 @@ class ProcessBridgeMixin:
         if appid != "0":
             cfg_args.extend(["-a", appid])
 
+        allow_portal = (
+            self.host.platform_mode == "desktop"
+            and not self._is_desktop_capture_supported()
+        )
         desktop_enabled = (
-            self._is_desktop_capture_supported()
+            (self._is_desktop_capture_supported() or allow_portal)
             and bool(self.config.get("desktop_mode_capture", True))
         )
         if not desktop_enabled:
             cfg_args.append("-D")
 
-        # Decky plugin always uses silent Desktop Mode capture (KMS/X11) and never prompts via portal
-        cfg_args.append("-N")
+        # Decky and privileged/Batocera modes always use silent capture (KMS/X11)
+        # and never prompt via portal; unprivileged Linux desktop mode omits -N so
+        # hyperled-bridge can fall back to Wayland xdg-desktop-portal ScreenCast.
+        if not allow_portal:
+            cfg_args.append("-N")
 
         kms_monitor = self._get_effective_kms_monitor()
         if kms_monitor and kms_monitor.lower() not in ("auto", "next"):
@@ -1066,7 +1072,7 @@ class ProcessBridgeMixin:
                 "-i", str(self.config["host"]),
                 "-p", str(int(self.config["port"])),
             ])
-        decky.logger.debug(f"[HyperLED] Built bridge args: {' '.join(cfg_args)}")
+        self.host.logger.debug(f"[HyperLED] Built bridge args: {' '.join(cfg_args)}")
         return cfg_args
 
     async def _reconfigure_running_bridge(self, force: bool = False):
@@ -1081,15 +1087,15 @@ class ProcessBridgeMixin:
                 return
             cfg_args = self._build_bridge_cfg_args()
             if not force and cfg_args == self._active_bridge_args:
-                decky.logger.debug(
+                self.host.logger.debug(
                     "[HyperLED] Effective bridge args unchanged; skipping reconfigure"
                 )
                 return
-            decky.logger.debug(
+            self.host.logger.debug(
                 f"[HyperLED] Sending reconfigure to running bridge: {' '.join(cfg_args)}"
             )
             if not await self._run_bridge_ctl(self._build_bridge_resume_cmd()):
-                decky.logger.warning(
+                self.host.logger.warning(
                     "[HyperLED] Bridge reconfigure failed, restarting bridge"
                 )
                 await self._quit_pipe_locked()
@@ -1103,7 +1109,7 @@ class ProcessBridgeMixin:
                         f"SET unix_sock={self._video_tap_sock_path} dedup=0",
                         timeout=2.0,
                     )
-                decky.logger.info("[HyperLED] Bridge reconfigured successfully")
+                self.host.logger.info("[HyperLED] Bridge reconfigured successfully")
 
     def _resolve_user_identity(self) -> tuple[int, int, str, list[int] | None]:
         """Resolve ``(uid, gid, username, extra_groups)`` for the desktop user owning ``user_home``.
@@ -1165,7 +1171,7 @@ class ProcessBridgeMixin:
 
         env = {
             "HOME": str(self.user_home),
-            "USER": str(getattr(decky, "DECKY_USER", "") or username or "deck"),
+            "USER": str(self.host.user or username or "deck"),
             "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/bin/vendor_perl:/usr/bin/core_perl",
             "LANG": "en_US.UTF-8",
         }
@@ -1399,10 +1405,10 @@ class ProcessBridgeMixin:
             data = await asyncio.wait_for(reader.read(1024), timeout=timeout)
             return data.decode("utf-8", errors="replace").strip()
         except asyncio.TimeoutError:
-            decky.logger.warning(f"[HyperLED] Bridge socket command '{cmd_str.split()[0]}' timed out")
+            self.host.logger.warning(f"[HyperLED] Bridge socket command '{cmd_str.split()[0]}' timed out")
             return None
         except Exception as e:
-            decky.logger.debug(f"[HyperLED] Bridge socket command '{cmd_str.split()[0]}' failed: {e}")
+            self.host.logger.debug(f"[HyperLED] Bridge socket command '{cmd_str.split()[0]}' failed: {e}")
             return None
         finally:
             if writer is not None:
@@ -1414,12 +1420,12 @@ class ProcessBridgeMixin:
 
     async def _run_bridge_ctl(self, cmd_str: str) -> bool:
         """Send a control command (``RESUME``/``PAUSE``/``QUIT``) and interpret its ``OK``/``ERR`` reply."""
-        decky.logger.debug(f"[HyperLED] Sending bridge socket command: {cmd_str.split()[0]}")
+        self.host.logger.debug(f"[HyperLED] Sending bridge socket command: {cmd_str.split()[0]}")
         resp = await self._send_bridge_ctl_socket(cmd_str, timeout=5.0)
         if resp is None:
             return False
         if resp:
-            decky.logger.debug(f"[Bridge] {resp}")
+            self.host.logger.debug(f"[Bridge] {resp}")
         if cmd_str.upper().startswith("QUIT"):
             # Bridge may close the socket immediately on QUIT with an empty reply.
             return not resp.startswith("ERR")
@@ -1594,7 +1600,7 @@ class ProcessBridgeMixin:
                         try:
                             await self._sync_hdr_from_bridge_signal(False)
                         except Exception as e:
-                            decky.logger.debug(f"[HyperLED] HDR reset on pause skipped: {e}")
+                            self.host.logger.debug(f"[HyperLED] HDR reset on pause skipped: {e}")
                     if (
                         (self._pipe_lock is None or not self._pipe_lock.locked())
                         and not self._shutting_down
@@ -1610,21 +1616,21 @@ class ProcessBridgeMixin:
                         try:
                             await self._sync_hdr_from_bridge_signal(False)
                         except Exception as e:
-                            decky.logger.debug(f"[HyperLED] HDR reset on idle skipped: {e}")
+                            self.host.logger.debug(f"[HyperLED] HDR reset on idle skipped: {e}")
                     continue
 
                 hdr_now = bool(st.get("hdr", False))
                 hdr_changed = hdr_now != self._bridge_hdr_detected
                 if hdr_changed:
                     self._bridge_hdr_detected = hdr_now
-                    decky.logger.info(
+                    self.host.logger.info(
                         f"[HyperLED] Bridge HDR signal changed -> {'HDR' if hdr_now else 'SDR'} "
                         f"(source={st.get('source')}, hdr_mode={st.get('hdr_mode')})"
                     )
                     try:
                         await self._sync_hdr_from_bridge_signal(hdr_now)
                     except Exception as e:
-                        decky.logger.warning(f"[HyperLED] Auto-HDR sync failed: {e}")
+                        self.host.logger.warning(f"[HyperLED] Auto-HDR sync failed: {e}")
 
                 connected = bool(st.get("connected"))
                 if last_connected is None or connected != last_connected or hdr_changed:
@@ -1638,7 +1644,7 @@ class ProcessBridgeMixin:
                     self._bridge_disconnected_since = now
                 elif now - self._bridge_disconnected_since >= 180.0:
                     target = st.get("target") or self._get_configured_bridge_target()
-                    decky.logger.warning(
+                    self.host.logger.warning(
                         f"[HyperLED] Bridge could not connect to {target} for more than 3 minutes, stopping Gamescope Capture"
                     )
                     asyncio.create_task(self.stop_pipe())
@@ -1661,10 +1667,10 @@ class ProcessBridgeMixin:
         the latest arguments for instant startup; falls back to full quit +
         re-exec if the control socket does not respond.
         """
-        decky.logger.debug("[HyperLED] start_pipe called")
+        self.host.logger.debug("[HyperLED] start_pipe called")
 
         if self._shutting_down:
-            decky.logger.warning("[HyperLED] Ignoring start_pipe during shutdown")
+            self.host.logger.warning("[HyperLED] Ignoring start_pipe during shutdown")
             return "Plugin shutting down"
 
         if await self.status_pipe():
@@ -1690,7 +1696,7 @@ class ProcessBridgeMixin:
         cmd = [str(self.bridge), *cfg_args]
 
         try:
-            decky.logger.debug(f"[HyperLED] Launching {' '.join(cmd)}")
+            self.host.logger.debug(f"[HyperLED] Launching {' '.join(cmd)}")
 
             popen_kwargs = self._get_bridge_popen_kwargs()
             proc = await asyncio.create_subprocess_exec(*cmd, **popen_kwargs)
@@ -1729,12 +1735,12 @@ class ProcessBridgeMixin:
                 self._active_bridge_args = None
                 raise RuntimeError(f"Bridge exited immediately with code {proc.returncode}")
 
-            decky.logger.info(f"[HyperLED] Bridge started PID {proc.pid}")
+            self.host.logger.info(f"[HyperLED] Bridge started PID {proc.pid}")
             await self._emit_status_update()
             return "Pipe started"
 
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Failed to start bridge: {e}")
+            self.host.logger.error(f"[HyperLED] Failed to start bridge: {e}")
             raise
 
     async def pause_pipe(self, apply_bg_effect: bool = True):
@@ -1754,27 +1760,27 @@ class ProcessBridgeMixin:
         activates the current profile's HyperHDR background effect now that
         capture frames are no longer overriding priority 240.
         """
-        decky.logger.debug("[HyperLED] stop_pipe called")
+        self.host.logger.debug("[HyperLED] stop_pipe called")
         await self._stop_video_tap(restore_bridge=False)
 
         if not self._bridge_process_alive():
             self.pipe_active = False
             self._active_bridge_args = None
-            decky.logger.debug("[HyperLED] Bridge not alive, nothing to stop")
+            self.host.logger.debug("[HyperLED] Bridge not alive, nothing to stop")
             if apply_bg_effect:
                 await self._apply_active_background_effect(already_locked=True)
             return "Pipe not running"
 
-        decky.logger.debug("[HyperLED] Sending pause command to bridge")
+        self.host.logger.debug("[HyperLED] Sending pause command to bridge")
         if await self._run_bridge_ctl("PAUSE"):
             self.pipe_active = False
-            decky.logger.debug("[HyperLED] Bridge paused successfully")
+            self.host.logger.debug("[HyperLED] Bridge paused successfully")
             if apply_bg_effect:
                 await self._apply_active_background_effect(already_locked=True)
             await self._emit_status_update()
             return "Pipe paused"
 
-        decky.logger.warning("[HyperLED] Pause command failed, falling back to quit")
+        self.host.logger.warning("[HyperLED] Pause command failed, falling back to quit")
         res = await self._quit_pipe_locked()
         if apply_bg_effect:
             await self._apply_active_background_effect(already_locked=True)
@@ -1792,7 +1798,7 @@ class ProcessBridgeMixin:
         Caller must hold ``_pipe_lock``. Sets ``_pipe_stopping = True`` so the
         exit watcher suppresses unexpected-exit warnings during teardown.
         """
-        decky.logger.debug("[HyperLED] quit_pipe called")
+        self.host.logger.debug("[HyperLED] quit_pipe called")
         await self._stop_video_tap(restore_bridge=False)
 
         if not self._bridge_process_alive():
@@ -1810,7 +1816,7 @@ class ProcessBridgeMixin:
                     try:
                         await asyncio.wait_for(proc.wait(), timeout=3.0)
                     except asyncio.TimeoutError:
-                        decky.logger.warning(
+                        self.host.logger.warning(
                             "[HyperLED] Bridge did not exit after -q, sending SIGTERM"
                         )
                         await self._terminate_proc(proc, "Bridge", timeout=3.0, kill_pg=True)
@@ -1818,7 +1824,7 @@ class ProcessBridgeMixin:
                 try:
                     await asyncio.to_thread(proc.wait, 3)
                 except psutil.TimeoutExpired:
-                    decky.logger.warning(
+                    self.host.logger.warning(
                         "[HyperLED] Bridge did not exit after -q, sending SIGTERM"
                     )
                     await self._terminate_proc(proc, "Bridge", timeout=3.0, kill_pg=True)
@@ -1839,7 +1845,7 @@ class ProcessBridgeMixin:
             return "Pipe stopped"
 
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Bridge stop error: {e}")
+            self.host.logger.error(f"[HyperLED] Bridge stop error: {e}")
             raise
         finally:
             self._pipe_stopping = False

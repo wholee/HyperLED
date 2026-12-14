@@ -8,7 +8,7 @@ This module defines :class:`UpdaterMixin`, mixed into the main Decky
 - SemVer parsing and comparison (including prerelease precedence and
   variable-length numeric segments).
 - Startup boot-counter reminder throttling and dual push/pull toast delivery
-  (``decky.emit("hyperled_update_available", ...)`` plus
+  (``self.host.emit("hyperled_update_available", ...)`` plus
   ``consume_pending_update_toast`` for late-mounting UI).
 - Streaming archive download with size caps, zip-slip and symlink rejection,
   required-file validation, permission normalization, and an atomic
@@ -31,7 +31,6 @@ import uuid
 import zipfile
 from pathlib import Path
 
-import decky
 
 from .constants import (
     DEFAULT_GITHUB_REPO,
@@ -53,7 +52,7 @@ class UpdaterMixin:
 
     def _get_plugin_metadata(self) -> tuple[str, str]:
         """Return ``(installed_version, github_repo_slug)`` from ``package.json`` or Decky fallbacks."""
-        fallback_ver = str(getattr(decky, "DECKY_PLUGIN_VERSION", "") or "0.0.0").strip().lstrip("vV")
+        fallback_ver = str(self.host.version or "0.0.0").strip().lstrip("vV")
         version = fallback_ver or "0.0.0"
         repo_slug = DEFAULT_GITHUB_REPO
 
@@ -79,7 +78,7 @@ class UpdaterMixin:
                         if match:
                             repo_slug = match.group(1)
         except Exception as e:
-            decky.logger.warning(f"[HyperLED] Failed reading package.json metadata: {e}")
+            self.host.logger.warning(f"[HyperLED] Failed reading package.json metadata: {e}")
 
         return version, repo_slug
 
@@ -161,9 +160,9 @@ class UpdaterMixin:
         """Queue and immediately push an ``hyperled_update_available`` event to the Decky frontend."""
         payload = self._queue_update_toast(latest_version, current_version)
         try:
-            await decky.emit("hyperled_update_available", payload)
+            await self.host.emit("hyperled_update_available", payload)
         except Exception as e:
-            decky.logger.warning(f"[HyperLED] Failed emitting update toast event: {e}")
+            self.host.logger.warning(f"[HyperLED] Failed emitting update toast event: {e}")
 
     def _handle_startup_update_boot(self) -> None:
         """Reconcile stored update state on plugin startup and throttle boot reminders.
@@ -179,7 +178,7 @@ class UpdaterMixin:
 
         current_ver, _ = self._get_plugin_metadata()
         if not self._is_newer_version(stored_ver, current_ver):
-            decky.logger.info(
+            self.host.logger.info(
                 f"[HyperLED] Installed version v{current_ver} satisfies pending update v{stored_ver}; clearing state"
             )
             self.config["available_update_version"] = ""
@@ -194,14 +193,14 @@ class UpdaterMixin:
             self.config["update_boot_count"] = 0
             self._save_config()
             if self.config.get("notify_updates", True):
-                decky.logger.info(
+                self.host.logger.info(
                     f"[HyperLED] Bootup reminder #{UPDATE_BOOT_REMINDER_INTERVAL}: queuing update toast for v{stored_ver}"
                 )
                 self._queue_update_toast(stored_ver, current_ver)
         else:
             self.config["update_boot_count"] = next_count
             self._save_config()
-            decky.logger.debug(
+            self.host.logger.debug(
                 f"[HyperLED] Pending update v{stored_ver} bootup count: {next_count}/{UPDATE_BOOT_REMINDER_INTERVAL}"
             )
 
@@ -213,6 +212,8 @@ class UpdaterMixin:
         only if ``auto_check_updates`` is enabled and at least
         ``UPDATE_CHECK_INTERVAL_S`` (30 days) has elapsed since ``last_update_check``.
         """
+        if not self.host.is_decky:
+            return
         try:
             await asyncio.sleep(UPDATE_STARTUP_DELAY_S)
         except asyncio.CancelledError:
@@ -223,12 +224,12 @@ class UpdaterMixin:
 
         if self._pending_update_toast is not None and self.config.get("notify_updates", True):
             try:
-                await decky.emit("hyperled_update_available", self._pending_update_toast)
+                await self.host.emit("hyperled_update_available", self._pending_update_toast)
             except Exception as e:
-                decky.logger.warning(f"[HyperLED] Failed emitting bootup update toast: {e}")
+                self.host.logger.warning(f"[HyperLED] Failed emitting bootup update toast: {e}")
 
         if not self.config.get("auto_check_updates", True):
-            decky.logger.debug("[HyperLED] Automatic update check is disabled")
+            self.host.logger.debug("[HyperLED] Automatic update check is disabled")
             return
 
         now = time.time()
@@ -236,11 +237,11 @@ class UpdaterMixin:
         if last_check > 0.0 and (now - last_check) < UPDATE_CHECK_INTERVAL_S:
             return
 
-        decky.logger.info("[HyperLED] Running scheduled monthly update check")
+        self.host.logger.info("[HyperLED] Running scheduled monthly update check")
         try:
             await self._perform_update_check(notify=True, is_auto=True)
         except Exception as e:
-            decky.logger.warning(f"[HyperLED] Scheduled update check failed: {e}")
+            self.host.logger.warning(f"[HyperLED] Scheduled update check failed: {e}")
 
     @staticmethod
     def _create_ssl_context() -> ssl.SSLContext:
@@ -318,7 +319,7 @@ class UpdaterMixin:
         release_url = str(data.get("html_url") or f"https://github.com/{repo_slug}/releases").strip()
         assets = data.get("assets") if isinstance(data.get("assets"), list) else []
 
-        plugin_name = str(getattr(decky, "DECKY_PLUGIN_NAME", "") or "HyperLED").lower()
+        plugin_name = str(self.host.plugin_name or "HyperLED").lower()
         want_root_variant = self._is_root_plugin()
         preferred_name = f"{plugin_name}-root.zip" if want_root_variant else f"{plugin_name}.zip"
         chosen_url = ""
@@ -454,7 +455,7 @@ class UpdaterMixin:
         try:
             return await self._perform_update_check(notify=bool(notify), is_auto=False)
         except Exception as e:
-            decky.logger.warning(f"[HyperLED] Manual update check failed: {e}")
+            self.host.logger.warning(f"[HyperLED] Manual update check failed: {e}")
             stored_ver = str(self.config.get("available_update_version", "") or "").strip()
             update_available = bool(stored_ver and self._is_newer_version(stored_ver, current_ver))
             return {
@@ -605,7 +606,7 @@ class UpdaterMixin:
                 try:
                     os.replace(backup_dir, self.plugin_dir)
                 except Exception as rollback_err:
-                    decky.logger.error(f"[HyperLED] Update rollback failed: {rollback_err}")
+                    self.host.logger.error(f"[HyperLED] Update rollback failed: {rollback_err}")
             shutil.rmtree(new_dir, ignore_errors=True)
             raise
 
@@ -623,9 +624,9 @@ class UpdaterMixin:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            decky.logger.info("[HyperLED] Requested plugin_loader restart for applied update")
+            self.host.logger.info("[HyperLED] Requested plugin_loader restart for applied update")
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Failed to restart plugin_loader: {e}")
+            self.host.logger.error(f"[HyperLED] Failed to restart plugin_loader: {e}")
 
     async def apply_update(self) -> dict:
         """Download, stage, and install the latest GitHub release in place.
@@ -637,6 +638,12 @@ class UpdaterMixin:
         restart to :meth:`restart_decky`.
         """
         self._ensure_locks()
+        if not self.host.is_decky:
+            return {
+                "success": False,
+                "restarting": False,
+                "message": "In-app Decky zip self-updates are only supported in Decky Loader mode.",
+            }
         if (self.plugin_dir / ".git").exists():
             return {
                 "success": False,
@@ -682,7 +689,7 @@ class UpdaterMixin:
 
             staging_dir: Path | None = None
             try:
-                decky.logger.info(f"[HyperLED] Downloading update v{target_ver} from {download_url}")
+                self.host.logger.info(f"[HyperLED] Downloading update v{target_ver} from {download_url}")
                 staging_dir, staged_root = await asyncio.to_thread(
                     self._download_and_stage_update, download_url, current_ver
                 )
@@ -696,7 +703,7 @@ class UpdaterMixin:
                 await asyncio.to_thread(self._swap_plugin_directory, staged_root)
                 await asyncio.to_thread(self._ensure_bridge_kms_capability)
             except Exception as e:
-                decky.logger.error(f"[HyperLED] Failed applying update v{target_ver}: {e}")
+                self.host.logger.error(f"[HyperLED] Failed applying update v{target_ver}: {e}")
                 return {
                     "success": False,
                     "restarting": False,
@@ -721,6 +728,12 @@ class UpdaterMixin:
 
     async def restart_decky(self) -> dict:
         """Schedule a detached ``systemctl restart plugin_loader`` if running as root with systemd."""
+        if not self.host.is_decky:
+            return {
+                "success": False,
+                "restarting": False,
+                "message": "Decky Loader restart is only available in Decky Loader mode.",
+            }
         can_restart = bool(shutil.which("systemctl")) and os.geteuid() == 0
         if not can_restart:
             return {

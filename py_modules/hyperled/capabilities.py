@@ -9,12 +9,11 @@ Both HyperHDR and ``hyperled-bridge`` themselves drop privileges and run as
 the unprivileged ``deck`` user.
 """
 
+import logging
 import os
 import shutil
 import subprocess
 from pathlib import Path
-
-import decky
 
 
 def has_bridge_kms_capability(bridge_path: Path) -> bool:
@@ -28,7 +27,10 @@ def has_bridge_kms_capability(bridge_path: Path) -> bool:
         return False
 
 
-def ensure_bridge_kms_capability(bridge_path: Path) -> None:
+def ensure_bridge_kms_capability(
+    bridge_path: Path,
+    logger: logging.Logger | None = None,
+) -> None:
     """Grant ``cap_sys_admin+ep`` to ``hyperled-bridge`` when running as root.
 
     The bridge is launched with privileges dropped to the Steam Deck user so
@@ -37,6 +39,7 @@ def ensure_bridge_kms_capability(bridge_path: Path) -> None:
     framebuffers silently in Desktop Mode without triggering an interactive
     xdg-desktop-portal screencast prompt.
     """
+    log = logger or logging.getLogger("hyperled")
     if os.geteuid() != 0 or not bridge_path.exists():
         return
     setcap_bin = (
@@ -45,7 +48,7 @@ def ensure_bridge_kms_capability(bridge_path: Path) -> None:
         or ("/usr/sbin/setcap" if os.path.exists("/usr/sbin/setcap") else None)
     )
     if not setcap_bin:
-        decky.logger.debug("[HyperLED] setcap not found; silent KMS desktop capture unavailable")
+        log.debug("[HyperLED] setcap not found; silent KMS desktop capture unavailable")
         return
     try:
         res = subprocess.run(
@@ -56,13 +59,13 @@ def ensure_bridge_kms_capability(bridge_path: Path) -> None:
             check=False,
         )
         if res.returncode == 0:
-            decky.logger.debug(
+            log.debug(
                 "[HyperLED] Applied cap_sys_admin+ep to bridge for silent KMS desktop capture"
             )
         else:
             err_txt = (res.stderr or res.stdout or "").strip()
-            decky.logger.debug(
+            log.debug(
                 f"[HyperLED] setcap cap_sys_admin+ep skipped (rc={res.returncode}): {err_txt}"
             )
     except Exception as e:
-        decky.logger.debug(f"[HyperLED] Failed applying cap_sys_admin+ep to bridge: {e}")
+        log.debug(f"[HyperLED] Failed applying cap_sys_admin+ep to bridge: {e}")

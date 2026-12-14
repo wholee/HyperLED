@@ -20,7 +20,6 @@ import socket
 import stat
 from pathlib import Path
 
-import decky
 
 from .constants import (
     BRIDGE_CONFIG_KEYS,
@@ -108,7 +107,7 @@ class ConfigDockMixin:
             self._resume_hyperhdr_on_dock = hyperhdr_running or self.config.get("autostart_hyperhdr", False)
 
         if pipe_running or hyperhdr_running:
-            decky.logger.info(
+            self.host.logger.info(
                 f"[HyperLED] Undocked: stopping services (bridge={pipe_running}, hyperhdr={hyperhdr_running})"
             )
             # Stop both processes concurrently; use no-op sleeps for already-stopped
@@ -120,7 +119,7 @@ class ConfigDockMixin:
             )
             for label, result in zip(("bridge", "HyperHDR"), results):
                 if isinstance(result, Exception):
-                    decky.logger.error(f"[HyperLED] Error stopping {label} on undock: {result}")
+                    self.host.logger.error(f"[HyperLED] Error stopping {label} on undock: {result}")
 
     async def _start_services_for_dock(self):
         """Start HyperHDR and/or the capture bridge after docking.
@@ -134,11 +133,11 @@ class ConfigDockMixin:
         hyperhdr_was_running = await self.status_running()
         if want_hyperhdr and not hyperhdr_was_running:
             self._resume_hyperhdr_on_dock = False
-            decky.logger.info("[HyperLED] Docked: starting HyperHDR")
+            self.host.logger.info("[HyperLED] Docked: starting HyperHDR")
             try:
                 await self.start_hyperhdr()
             except Exception as e:
-                decky.logger.error(f"[HyperLED] Docked HyperHDR start failed: {e}")
+                self.host.logger.error(f"[HyperLED] Docked HyperHDR start failed: {e}")
 
         if want_bridge and not await self.status_pipe():
             self._resume_bridge_on_dock = False
@@ -146,11 +145,11 @@ class ConfigDockMixin:
             # socket before the capture bridge attempts its initial connection.
             if want_hyperhdr and not hyperhdr_was_running:
                 await asyncio.sleep(1.5)
-            decky.logger.info("[HyperLED] Docked: starting bridge")
+            self.host.logger.info("[HyperLED] Docked: starting bridge")
             try:
                 await self.start_pipe()
             except Exception as e:
-                decky.logger.error(f"[HyperLED] Docked bridge start failed: {e}")
+                self.host.logger.error(f"[HyperLED] Docked bridge start failed: {e}")
 
     async def _handle_dock_state_change(self, delay: float = 0.5):
         """Re-evaluate dock state after a debounce delay and pause/resume services.
@@ -174,7 +173,7 @@ class ConfigDockMixin:
             self._was_docked = docked
 
             if prev_docked is None or docked != prev_docked:
-                decky.logger.info(
+                self.host.logger.info(
                     f"[HyperLED] Dock state changed: {'docked' if docked else 'undocked'}"
                 )
 
@@ -188,7 +187,7 @@ class ConfigDockMixin:
         except asyncio.CancelledError:
             pass
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Dock state evaluation error: {e}")
+            self.host.logger.error(f"[HyperLED] Dock state evaluation error: {e}")
 
     def _schedule_dock_check(self, delay: float = 0.5):
         """Schedule a debounced dock-state check, cancelling any pending one.
@@ -220,7 +219,7 @@ class ConfigDockMixin:
                     stderr=asyncio.subprocess.DEVNULL,
                 )
                 self._dock_monitor_proc = proc
-                decky.logger.info("[HyperLED] DRM udev monitor started")
+                self.host.logger.info("[HyperLED] DRM udev monitor started")
 
                 while not self._shutting_down:
                     line = await proc.stdout.readline()
@@ -232,12 +231,12 @@ class ConfigDockMixin:
             except asyncio.CancelledError:
                 break
             except FileNotFoundError:
-                decky.logger.warning(
+                self.host.logger.warning(
                     "[HyperLED] udevadm not found; DRM hotplug dock monitoring disabled"
                 )
                 break
             except Exception as e:
-                decky.logger.error(f"[HyperLED] DRM udev monitor error: {e}")
+                self.host.logger.error(f"[HyperLED] DRM udev monitor error: {e}")
             finally:
                 if proc is not None:
                     await self._terminate_proc(proc, "udevadm", timeout=1.0)
@@ -293,29 +292,29 @@ class ConfigDockMixin:
             except FileNotFoundError:
                 continue
             except OSError as e:
-                decky.logger.warning(f"[HyperLED] Could not inspect socket path {sock_path}: {e}")
+                self.host.logger.warning(f"[HyperLED] Could not inspect socket path {sock_path}: {e}")
                 continue
 
             if not stat.S_ISSOCK(st.st_mode):
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Path {sock_path} exists but is not a socket; leaving untouched"
                 )
                 continue
 
             is_stale, err_msg = await asyncio.to_thread(self._probe_unix_socket, str(sock_path))
             if err_msg is not None:
-                decky.logger.warning(f"[HyperLED] Socket check error on {sock_path}: {err_msg}")
+                self.host.logger.warning(f"[HyperLED] Socket check error on {sock_path}: {err_msg}")
                 if not await self.status_running():
                     is_stale = True
             elif not is_stale:
-                decky.logger.debug(f"[HyperLED] Socket {sock_path} is active")
+                self.host.logger.debug(f"[HyperLED] Socket {sock_path} is active")
 
             if is_stale and not await self.status_running():
                 try:
                     sock_path.unlink(missing_ok=True)
-                    decky.logger.debug(f"[HyperLED] Removed stale socket file at {sock_path}")
+                    self.host.logger.debug(f"[HyperLED] Removed stale socket file at {sock_path}")
                 except OSError as e:
-                    decky.logger.error(f"[HyperLED] Failed to remove stale socket {sock_path}: {e}")
+                    self.host.logger.error(f"[HyperLED] Failed to remove stale socket {sock_path}: {e}")
 
     # ---------------------------------------------------
     # Config
@@ -496,7 +495,7 @@ class ConfigDockMixin:
         ``settings.json`` manually can discover them.
         """
         if self.config_file.exists():
-            decky.logger.debug(f"[HyperLED] Loading config from {self.config_file}")
+            self.host.logger.debug(f"[HyperLED] Loading config from {self.config_file}")
             try:
                 raw = self.config_file.read_text(encoding="utf-8")
                 loaded = json.loads(raw)
@@ -519,15 +518,15 @@ class ConfigDockMixin:
                         or "per_profile_capture_resolution" not in loaded
                     ):
                         self._save_config()
-                    decky.logger.debug(f"[HyperLED] Config loaded successfully: {json.dumps(self.config)}")
+                    self.host.logger.debug(f"[HyperLED] Config loaded successfully: {json.dumps(self.config)}")
                 else:
-                    decky.logger.warning("[HyperLED] Config file did not contain a dict, using defaults")
+                    self.host.logger.warning("[HyperLED] Config file did not contain a dict, using defaults")
             except json.JSONDecodeError as e:
-                decky.logger.error(f"[HyperLED] Config file is not valid JSON: {e}")
+                self.host.logger.error(f"[HyperLED] Config file is not valid JSON: {e}")
             except Exception as e:
-                decky.logger.error(f"[HyperLED] Config load error: {e}")
+                self.host.logger.error(f"[HyperLED] Config load error: {e}")
         else:
-            decky.logger.debug(f"[HyperLED] No config file found at {self.config_file}, writing defaults: {json.dumps(self.config)}")
+            self.host.logger.debug(f"[HyperLED] No config file found at {self.config_file}, writing defaults: {json.dumps(self.config)}")
             self._save_config()
 
     def _refresh_config_from_disk_if_modified(self) -> bool:
@@ -553,12 +552,12 @@ class ConfigDockMixin:
                 self.config = self._validate_config(merged)
                 self._apply_log_level()
                 self._config_file_mtime_ns = mtime_ns
-                decky.logger.info(
+                self.host.logger.info(
                     f"[HyperLED] Reloaded externally modified config from {self.config_file}"
                 )
                 return True
         except Exception as e:
-            decky.logger.warning(
+            self.host.logger.warning(
                 f"[HyperLED] Ignoring invalid external edit to {self.config_file}: {e}"
             )
         return False
@@ -587,7 +586,7 @@ class ConfigDockMixin:
                     for f_name in files:
                         os.chown(os.path.join(root_dir, f_name), uid, gid)
         except OSError as e:
-            decky.logger.debug(f"[HyperLED] chown {path} skipped: {e}")
+            self.host.logger.debug(f"[HyperLED] chown {path} skipped: {e}")
 
     def _save_config(self):
         """Atomically persist ``self.config`` to ``settings.json`` via temp file + ``os.replace``.
@@ -605,9 +604,9 @@ class ConfigDockMixin:
                 self._config_file_mtime_ns = self.config_file.stat().st_mtime_ns
             except OSError:
                 pass
-            decky.logger.debug(f"[HyperLED] Config saved to {self.config_file}")
+            self.host.logger.debug(f"[HyperLED] Config saved to {self.config_file}")
         except Exception as e:
-            decky.logger.error(f"[HyperLED] Config save error: {e}")
+            self.host.logger.error(f"[HyperLED] Config save error: {e}")
             tmp_file.unlink(missing_ok=True)
 
     async def get_config(self):
@@ -617,7 +616,7 @@ class ConfigDockMixin:
         the active profile so HyperHDR clears HDR tone mapping instead of leaving
         it stuck on.
         """
-        decky.logger.debug("[HyperLED] get_config called")
+        self.host.logger.debug("[HyperLED] get_config called")
         prev_show_hdr = self._is_hdr_option_enabled()
         prev_auto_hdr = self._is_auto_hdr_enabled()
         reloaded = await asyncio.to_thread(self._refresh_config_from_disk_if_modified)
@@ -628,7 +627,7 @@ class ConfigDockMixin:
             try:
                 await self._sync_hdr_from_bridge_signal(self._bridge_hdr_detected)
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Failed syncing HDR after external config reload: {e}"
                 )
         return dict(self.config)
@@ -648,11 +647,11 @@ class ConfigDockMixin:
         """
         self._ensure_locks()
         await asyncio.to_thread(self._refresh_config_from_disk_if_modified)
-        decky.logger.debug(f"[HyperLED] set_config called with: {json.dumps(cfg, default=str)}")
+        self.host.logger.debug(f"[HyperLED] set_config called with: {json.dumps(cfg, default=str)}")
         try:
             validated = self._validate_config(cfg)
         except (KeyError, TypeError, ValueError) as e:
-            decky.logger.warning(f"[HyperLED] Config validation failed: {e}")
+            self.host.logger.warning(f"[HyperLED] Config validation failed: {e}")
             raise Exception(f"Invalid config value: {e}")
 
         changed_fields = []
@@ -661,14 +660,14 @@ class ConfigDockMixin:
             new_val = validated[key]
             if old_val != new_val:
                 changed_fields.append(key)
-                decky.logger.debug(
+                self.host.logger.debug(
                     f"[HyperLED] Config change: {key}: {old_val!r} -> {new_val!r}"
                 )
 
         if not changed_fields:
-            decky.logger.debug("[HyperLED] No config values changed")
+            self.host.logger.debug("[HyperLED] No config values changed")
         else:
-            decky.logger.debug(
+            self.host.logger.debug(
                 f"[HyperLED] {len(changed_fields)} field(s) changed: {', '.join(changed_fields)}"
             )
 
@@ -680,20 +679,20 @@ class ConfigDockMixin:
         self.config.update(validated)
         if "debug_logging" in changed_fields:
             self._apply_log_level()
-            decky.logger.info(
+            self.host.logger.info(
                 f"[HyperLED] Debug logging {'enabled' if self._is_debug_logging_enabled() else 'disabled'}"
             )
         self._save_config()
 
         if self._shutting_down:
-            decky.logger.debug("[HyperLED] Plugin shutting down, skipping runtime updates")
+            self.host.logger.debug("[HyperLED] Plugin shutting down, skipping runtime updates")
             return "saved"
 
         if "desktop_tray_icon" in changed_fields:
             try:
                 await self._sync_desktop_tray_state()
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Failed syncing Desktop Mode tray state: {e}"
                 )
 
@@ -701,7 +700,7 @@ class ConfigDockMixin:
             try:
                 await self._sync_profile_watcher_state()
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Failed syncing profile watcher state: {e}"
                 )
 
@@ -709,7 +708,7 @@ class ConfigDockMixin:
             try:
                 await self._start_local_web_server()
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Failed restarting Local Web UI on new port: {e}"
                 )
 
@@ -717,7 +716,7 @@ class ConfigDockMixin:
             try:
                 await self._sync_hdr_from_bridge_signal(self._bridge_hdr_detected)
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Failed syncing HDR after HDR config change: {e}"
                 )
 
@@ -725,10 +724,10 @@ class ConfigDockMixin:
             docked = self._is_docked()
             self._was_docked = docked
             if self.config["disable_when_undocked"] and not docked:
-                decky.logger.info("[HyperLED] disable_when_undocked enabled while undocked; stopping services")
+                self.host.logger.info("[HyperLED] disable_when_undocked enabled while undocked; stopping services")
                 await self._stop_services_for_undock(record_resume=True)
             elif not self.config["disable_when_undocked"] and not docked:
-                decky.logger.info("[HyperLED] disable_when_undocked disabled while undocked; resuming services")
+                self.host.logger.info("[HyperLED] disable_when_undocked disabled while undocked; resuming services")
                 await self._start_services_for_dock()
 
         # When the active profile has LEDs turned off, the capture bridge is normally
@@ -756,17 +755,17 @@ class ConfigDockMixin:
                             led_enabled=False,
                         )
             except Exception as e:
-                decky.logger.warning(
+                self.host.logger.warning(
                     f"[HyperLED] Failed syncing bridge for always_send_bridge_data change: {e}"
                 )
 
         if bridge_changed:
-            decky.logger.debug(
+            self.host.logger.debug(
                 "[HyperLED] Bridge-relevant settings changed, checking if bridge needs reconfiguration"
             )
             await self._reconfigure_running_bridge()
         else:
-            decky.logger.debug("[HyperLED] No bridge-relevant settings changed, skipping reconfigure")
+            self.host.logger.debug("[HyperLED] No bridge-relevant settings changed, skipping reconfigure")
 
         return "saved"
 

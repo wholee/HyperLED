@@ -47,15 +47,9 @@ else:
 
 
 def _read_plugin_version() -> str:
-    pkg_json = _PLUGIN_DIR / "package.json"
-    if pkg_json.is_file():
-        try:
-            data = json.loads(pkg_json.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("version"):
-                return str(data["version"])
-        except Exception:
-            pass
-    return "2.2.2"
+    from .runtime import resolve_plugin_version
+
+    return resolve_plugin_version(_PLUGIN_DIR)
 
 
 DECKY_PLUGIN_DIR = str(os.environ.get("DECKY_PLUGIN_DIR") or _PLUGIN_DIR)

@@ -25,7 +25,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import decky
 
 from .constants import APP_ID_SAFE_RE
 
@@ -598,7 +597,7 @@ class ProfileWatcherMixin:
 
         current_applied = str(self._active_applied_profile or "default")
         if target_id != current_applied:
-            decky.logger.info(
+            self.host.logger.info(
                 f"[HyperLED] Auto-switching profile: {current_applied} -> {target_id}"
                 + (f" ({reason})" if reason else " (no matching app)")
             )
@@ -614,7 +613,7 @@ class ProfileWatcherMixin:
 
     async def _profile_watcher_loop(self) -> None:
         """Background loop evaluating desktop profile match rules every few seconds."""
-        decky.logger.debug("[HyperLED] Desktop profile autodetection watcher started")
+        self.host.logger.debug("[HyperLED] Desktop profile autodetection watcher started")
         try:
             while not self._shutting_down:
                 try:
@@ -623,12 +622,12 @@ class ProfileWatcherMixin:
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
-                    decky.logger.debug(f"[HyperLED] Profile watcher tick error: {e}")
+                    self.host.logger.debug(f"[HyperLED] Profile watcher tick error: {e}")
                 await asyncio.sleep(_WATCHER_INTERVAL_S)
         except asyncio.CancelledError:
             pass
         finally:
-            decky.logger.debug("[HyperLED] Desktop profile autodetection watcher stopped")
+            self.host.logger.debug("[HyperLED] Desktop profile autodetection watcher stopped")
 
     async def _sync_profile_watcher_state(self) -> None:
         """Start or stop the background profile watcher according to ``auto_profile_switching``."""
