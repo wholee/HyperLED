@@ -61,6 +61,12 @@ class LockfileAndVersionTests(unittest.TestCase):
                 for _url, sha, _dest, _mode in plan:
                     self.assertEqual(len(sha), 64)
 
+        core_plan = mod.build_core_download_plan(lock, Path("/tmp/hyperled-test-cache"))
+        self.assertIn("python", core_plan)
+        self.assertIn("ui", core_plan)
+        for _url, sha, _dest in core_plan.values():
+            self.assertEqual(len(sha), 64)
+
 
 class HyperledCoreTests(unittest.TestCase):
     def test_led_layout_generation_and_sanitization(self) -> None:

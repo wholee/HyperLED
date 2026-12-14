@@ -24,6 +24,7 @@ import os
 import platform
 import shutil
 import sys
+import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -153,6 +154,56 @@ def build_download_plan(
     return downloads
 
 
+def build_core_download_plan(
+    lock_data: dict,
+    cache_dir: Path,
+) -> dict[str, tuple[str, str, Path]]:
+    core = lock_data.get("core")
+    if not isinstance(core, dict):
+        raise SystemExit("No 'core' section found in artifacts.lock.json")
+    c_repo = core["repo"]
+    c_ver = core["version"]
+    artifacts = core["artifacts"]
+    plan: dict[str, tuple[str, str, Path]] = {}
+    for key in ("python", "ui"):
+        entry = artifacts.get(key)
+        if isinstance(entry, dict):
+            plan[key] = (
+                f"https://github.com/{c_repo}/releases/download/{c_ver}/{entry['filename']}",
+                entry["sha256"],
+                cache_dir / entry["filename"],
+            )
+    return plan
+
+
+def _safe_extract_tar(archive_path: Path, dest_dir: Path, strip_prefix: str = "") -> None:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest_dir.resolve()
+    with tarfile.open(archive_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            name = member.name.lstrip("./")
+            if strip_prefix:
+                if not name.startswith(strip_prefix):
+                    continue
+                rel = name[len(strip_prefix):].lstrip("/")
+                if not rel:
+                    continue
+            else:
+                rel = name
+            target = (dest_resolved / rel).resolve()
+            if not str(target).startswith(str(dest_resolved) + os.sep) and target != dest_resolved:
+                raise SystemExit(f"Unsafe tar member path: {member.name}")
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                src_fh = tf.extractfile(member)
+                if src_fh is not None:
+                    with src_fh, target.open("wb") as out_fh:
+                        shutil.copyfileobj(src_fh, out_fh)
+                    os.chmod(target, member.mode & 0o777 or 0o644)
+
+
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
@@ -185,20 +236,57 @@ def main(argv: list[str] | None = None) -> int:
         default="HyperHDR-custom.AppImage",
         help="Output filename for the HyperHDR AppImage",
     )
+    parser.add_argument(
+        "--include-core",
+        action="store_true",
+        help="Also download, SHA-256-verify, and extract locked HyperLED-core Python & UI tarballs",
+    )
+    parser.add_argument(
+        "--core-only",
+        action="store_true",
+        help="Only download and extract locked HyperLED-core Python & UI tarballs (skip binaries)",
+    )
+    parser.add_argument(
+        "--core-python-out",
+        type=Path,
+        default=repo_root / "py_modules",
+        help="Extraction target for hyperled-core-python tarball (default: py_modules/)",
+    )
+    parser.add_argument(
+        "--core-ui-out",
+        type=Path,
+        default=repo_root / "src" / "core-ui",
+        help="Extraction target for hyperled-ui tarball ui/src/ contents (default: src/core-ui/)",
+    )
     args = parser.parse_args(argv)
 
-    arch = args.arch or _detect_arch()
     lock_data = json.loads(args.lock.read_text(encoding="utf-8"))
-    downloads = build_download_plan(
-        lock_data,
-        out_dir=args.out,
-        arch=arch,
-        bridge_variant=args.bridge_variant,
-        appimage_name=args.appimage_name,
-    )
 
-    for url, sha256, dest, mode in downloads:
-        _download_verified(url, sha256, dest, mode)
+    if not args.core_only:
+        arch = args.arch or _detect_arch()
+        downloads = build_download_plan(
+            lock_data,
+            out_dir=args.out,
+            arch=arch,
+            bridge_variant=args.bridge_variant,
+            appimage_name=args.appimage_name,
+        )
+        for url, sha256, dest, mode in downloads:
+            _download_verified(url, sha256, dest, mode)
+
+    if args.include_core or args.core_only:
+        with tempfile.TemporaryDirectory(prefix="hyperled-core-fetch-") as tmp_dir:
+            core_plan = build_core_download_plan(lock_data, Path(tmp_dir))
+            if "python" in core_plan:
+                url, sha256, archive = core_plan["python"]
+                _download_verified(url, sha256, archive, 0o644)
+                _safe_extract_tar(archive, args.core_python_out)
+                print(f"[fetch_artifacts] Extracted core Python bundle -> {args.core_python_out}", flush=True)
+            if "ui" in core_plan:
+                url, sha256, archive = core_plan["ui"]
+                _download_verified(url, sha256, archive, 0o644)
+                _safe_extract_tar(archive, args.core_ui_out, strip_prefix="ui/src/")
+                print(f"[fetch_artifacts] Extracted core UI bundle -> {args.core_ui_out}", flush=True)
 
     return 0
 
