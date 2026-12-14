@@ -41,9 +41,11 @@ __pycache__/
 /.yalc
 yalc.lock
 
-# Ignore output folder
+# Ignore output folder and staged backend build inputs
 
 backend/out
+backend/artifacts.lock.json
+backend/fetch_artifacts.py
 
 # Make sure to ignore any instance of the loader's decky_plugin.py
 decky_plugin.py

@@ -5,7 +5,10 @@ container_name = hyperhdr-builder
 
 # Build HyperHDR and AppImage
 all: clean
-	docker build --no-cache -t $(container_name) .
+	cp -f $(current_dir)/artifacts.lock.json $(current_dir)/backend/artifacts.lock.json
+	cp -f $(current_dir)/scripts/fetch_artifacts.py $(current_dir)/backend/fetch_artifacts.py
+	docker build --no-cache -t $(container_name) -f $(current_dir)/backend/Dockerfile $(current_dir)/backend; \
+		rc=$$?; rm -f $(current_dir)/backend/artifacts.lock.json $(current_dir)/backend/fetch_artifacts.py; exit $$rc
 	mkdir -p $(current_dir)/backend/out
 	docker run --rm -v $(current_dir)/backend/out:/backend/out $(container_name)
 

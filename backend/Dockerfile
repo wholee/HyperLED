@@ -10,9 +10,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /workspace
 COPY artifacts.lock.json /workspace/artifacts.lock.json
-COPY fetch_locked_artifacts.py /workspace/fetch_locked_artifacts.py
-RUN python3 /workspace/fetch_locked_artifacts.py "${TARGET_ARCH}" "${CUSTOM_APPIMAGE_NAME}" && \
-    rm -f /workspace/artifacts.lock.json /workspace/fetch_locked_artifacts.py
+COPY fetch_artifacts.py /workspace/fetch_artifacts.py
+RUN python3 /workspace/fetch_artifacts.py \
+        --lock /workspace/artifacts.lock.json \
+        --out /workspace/out \
+        --arch "${TARGET_ARCH}" \
+        --appimage-name "${CUSTOM_APPIMAGE_NAME}" && \
+    rm -f /workspace/artifacts.lock.json /workspace/fetch_artifacts.py
 
 WORKDIR /workspace/out
 COPY entrypoint.sh /backend/entrypoint.sh

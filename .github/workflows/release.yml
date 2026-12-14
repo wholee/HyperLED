@@ -35,10 +35,7 @@ jobs:
           test -f backend/Dockerfile
           test -f backend/entrypoint.sh
           test -f artifacts.lock.json
-          test -f backend/artifacts.lock.json
-          test -f backend/fetch_locked_artifacts.py
-          test -f scripts/fetch-binaries.sh
-          cmp -s artifacts.lock.json backend/artifacts.lock.json
+          test -f scripts/fetch_artifacts.py
 
           plugin_name="$(jq -r '.name' plugin.json)"
           pkg_version="$(jq -r '.version' package.json)"
@@ -97,6 +94,9 @@ jobs:
           set -euo pipefail
           rm -rf /tmp/decky out
           mkdir -p out
+          cp -f artifacts.lock.json backend/artifacts.lock.json
+          cp -f scripts/fetch_artifacts.py backend/fetch_artifacts.py
+          trap 'rm -f backend/artifacts.lock.json backend/fetch_artifacts.py' EXIT
           decky plugin build -o ./out .
 
       - name: Verify packaged plugin zip
