@@ -12,7 +12,7 @@ A visual tour of HyperLED across **Gaming Mode (Decky Loader)**, **Desktop Mode 
 
 | Quick Access Menu (QAM) | Centered Calibration & Global Profile |
 | :---: | :---: |
-| ![Quick Access Menu](assets/screenshots/qam-panel.jpg)<br>*HyperHDR and Gamescope Capture toggles with live status dots, private FlatBuffers socket status, Autostart controls, and Settings launcher.* | ![Centered Calibration & Global Profile](assets/screenshots/centered-calibration.jpg)<br>*4-tab centered Settings modal with live `HDR`/`SDR` signal badge, active profile indicator, CPU telemetry bar, Global Profile controls, and Target FPS.* |
+| ![Quick Access Menu](assets/screenshots/qam-panel.jpg)<br>*HyperHDR and Gamescope Capture toggles with live status dots, live connection status, Autostart controls, and Settings launcher.* | ![Centered Calibration & Global Profile](assets/screenshots/centered-calibration.jpg)<br>*4-tab centered Settings modal with live `HDR`/`SDR` signal badge, active profile indicator, CPU telemetry bar, Global Profile controls, and Target FPS.* |
 
 ### LED Hardware & Full-Screen Controller Picker
 
