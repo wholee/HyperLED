@@ -79,9 +79,13 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin (with
 | :---: |
 | ![Desktop Mode System Tray Menu](docs/assets/screenshots/desktop-tray-menu.jpg)<br>*Zero-dependency KDE Plasma / Linux Desktop system tray icon with live status, HyperHDR & capture toggles, Profile submenu, EDID Monitor selector, and 1-click Local Web UI launcher* |
 
-| Local Web UI — LED Hardware & Live Video (`127.0.0.1:8095`) | Local Web UI — Profiles & Auto-Activation Rules |
+| Local Web UI — LED Hardware & Layout (`:8095`) | Local Web UI — Profiles & Auto-Activation Rules |
 | :---: | :---: |
-| ![Local Web UI](docs/assets/screenshots/local-webui.jpg)<br>*Authenticated 3-tab browser interface (`127.0.0.1:8095`) streaming live captured video and live LED colors inside the 2D perimeter diagram* | ![Local Web UI Profiles and Auto-Activation Rules](docs/assets/screenshots/local-webui-profiles.jpg)<br>*Auto/Pin profile mode bar, named presets, Quick-Add from Currently Running Apps, and Auto-Activation Rules (Steam App IDs, Executables, MPRIS Media Players, X11 `WM_CLASS`)* |
+| ![Local Web UI](docs/assets/screenshots/local-webui.jpg)<br>*Unified React Web UI (`@hyperled/ui`) with live 2D LED perimeter, controller discovery, Blink/Identify, and 2-click RGB Wizard* | ![Local Web UI Profiles and Auto-Activation Rules](docs/assets/screenshots/local-webui-profiles.jpg)<br>*Auto/Pin profile bar, Copy From Profile, Background Effect, 8-row RGB Calibration Matrix, Smoothing, Blackbar Detection, and Auto-Activation Rules* |
+
+| Local Web UI — Phone / Tablet QR Pairing | Local Web UI — Plugin Settings, Remote Pairing & Diagnostics |
+| :---: | :---: |
+| ![Local Web UI Phone QR Pairing](docs/assets/screenshots/local-webui-qr.jpg)<br>*Zero-dependency ISO 18004 QR code + 6-digit fallback PIN for 1-scan phone/tablet access over Wi-Fi* | ![Local Web UI Settings and Diagnostics](docs/assets/screenshots/local-webui-settings.jpg)<br>*Capture/HDR/LAN toggles, Startup Effect, HyperLED-to-HyperLED Remote PIN Pairing, and 1-click Backup/Restore & Redacted Debug Bundle export* |
 
 | Per-Game Profile | Load & Apply Saved Profile |
 | :---: | :---: |
