@@ -1,0 +1,51 @@
+name: Bug Report
+description: Report a bug in HyperLED (Decky plugin, Standalone Desktop, Bridge, or Headless HyperHDR)
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: Which HyperLED target are you running?
+      options:
+        - Decky Loader (SteamOS / Steam Deck / Steam Machine)
+        - Linux Desktop — Bazzite
+        - Linux Desktop — CachyOS / Arch
+        - Linux Desktop — Fedora / Ubuntu / Other
+        - Batocera Linux
+        - Remote Capture Bridge Only (HyperLED-bridge)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: HyperLED Version & Variant
+      description: e.g. v2.2.2 (HyperLED-root.zip), or Standalone / HyperLED-bridge v2.1.0
+      placeholder: v2.2.2 (HyperLED-root.zip)
+    validations:
+      required: true
+
+  - type: input
+    id: led_controller
+    attributes:
+      label: LED Controller & Connection
+      description: Controller type (WLED, Adalight/USB, DDP, Hyperk, Skydimo, Nanoleaf, etc.) and local vs remote HyperHDR
+      placeholder: WLED (ESP32) over LAN, local bundled HyperHDR
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and steps to reproduce it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs & Diagnostics (Optional)
+      description: Paste relevant plugin/bridge/HyperHDR logs or `getcap` output (redacting any LAN IPs or tokens).
+      render: shell

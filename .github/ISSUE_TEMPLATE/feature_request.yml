@@ -1,0 +1,24 @@
+name: Feature Request
+description: Suggest a new feature, LED driver, or platform target for HyperLED
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Platform
+      options:
+        - All Platforms
+        - Decky Loader (SteamOS / Gamescope)
+        - Linux Desktop (Standalone)
+        - Batocera / Appliance
+        - HyperLED-bridge (Capture)
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Feature Description
+      description: What problem does this solve and how should it behave?
+    validations:
+      required: true

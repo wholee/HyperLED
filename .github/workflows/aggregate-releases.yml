@@ -1,0 +1,122 @@
+name: Aggregate Platform Releases
+
+on:
+  repository_dispatch:
+    types:
+      - platform-release
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to publish/update on wholee/HyperLED (defaults to latest HyperLED-decky tag)'
+        type: string
+        required: false
+        default: ''
+      draft:
+        description: 'Create/update as a Draft Release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  aggregate:
+    name: Mirror Platform Release Assets
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout hub repository
+        uses: actions/checkout@v7
+
+      - name: Collect latest platform release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag || github.event.client_payload.tag || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          decky_tag="$(gh release view --repo wholee/HyperLED-decky --json tagName -q '.tagName' 2>/dev/null || true)"
+          release_tag="${INPUT_TAG:-${decky_tag}}"
+          if [[ -z "${release_tag}" ]]; then
+            echo "::error::Could not determine release tag (no HyperLED-decky release found and no release_tag input supplied)."
+            exit 1
+          fi
+
+          if [[ -n "${decky_tag}" ]]; then
+            echo "Downloading HyperLED-decky (${decky_tag})..."
+            gh release download "${decky_tag}" --repo wholee/HyperLED-decky --dir dist --pattern "*.zip" --clobber
+          fi
+
+          desktop_tag="$(gh release view --repo wholee/HyperLED-desktop --json tagName -q '.tagName' 2>/dev/null || true)"
+          if [[ -n "${desktop_tag}" ]]; then
+            echo "Downloading HyperLED-desktop (${desktop_tag})..."
+            gh release download "${desktop_tag}" --repo wholee/HyperLED-desktop --dir dist --pattern "*.deb" --pattern "*.rpm" --pattern "*.tar.gz" --clobber || true
+          fi
+
+          batocera_tag="$(gh release view --repo wholee/HyperLED-batocera --json tagName -q '.tagName' 2>/dev/null || true)"
+          if [[ -n "${batocera_tag}" ]]; then
+            echo "Downloading HyperLED-batocera (${batocera_tag})..."
+            gh release download "${batocera_tag}" --repo wholee/HyperLED-batocera --dir dist --pattern "*.tar.gz" --clobber || true
+          fi
+
+          (
+            cd dist
+            sha256sum * > SHA256SUMS.txt
+          )
+
+          export RELEASE_TAG="${release_tag}"
+          export DECKY_TAG="${decky_tag}"
+          export DESKTOP_TAG="${desktop_tag}"
+          export BATOCERA_TAG="${batocera_tag}"
+
+          python3 - <<'PY' > dist/manifest.json
+          import hashlib, json, os
+          from pathlib import Path
+
+          dist = Path("dist")
+          tag = os.environ.get("RELEASE_TAG") or ""
+          assets = {}
+          for p in sorted(dist.iterdir()):
+              if p.is_file() and p.name not in ("SHA256SUMS.txt", "manifest.json"):
+                  assets[p.name] = {
+                      "filename": p.name,
+                      "size": p.stat().st_size,
+                      "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+                      "url": f"https://github.com/wholee/HyperLED/releases/latest/download/{p.name}",
+                  }
+          print(json.dumps({
+              "hub_repo": "wholee/HyperLED",
+              "platforms": {
+                  "decky": {"repo": "wholee/HyperLED-decky", "version": os.environ.get("DECKY_TAG", "")},
+                  "desktop": {"repo": "wholee/HyperLED-desktop", "version": os.environ.get("DESKTOP_TAG", "")},
+                  "batocera": {"repo": "wholee/HyperLED-batocera", "version": os.environ.get("BATOCERA_TAG", "")},
+              },
+              "assets": assets,
+          }, indent=2))
+          PY
+
+          echo "RELEASE_TAG=${release_tag}" >> "$GITHUB_ENV"
+          echo "DECKY_TAG=${decky_tag}" >> "$GITHUB_ENV"
+          echo "DESKTOP_TAG=${desktop_tag}" >> "$GITHUB_ENV"
+          echo "BATOCERA_TAG=${batocera_tag}" >> "$GITHUB_ENV"
+          ls -lh dist/
+
+      - name: Publish Unified GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: HyperLED ${{ env.RELEASE_TAG }}
+          draft: ${{ github.event_name == 'workflow_dispatch' && (inputs.draft == true || inputs.draft == 'true') }}
+          files: |
+            dist/*
+          body: |
+            Unified HyperLED release mirroring the latest platform binaries:
+            - **Decky Loader (`wholee/HyperLED-decky`):** `${{ env.DECKY_TAG || 'n/a' }}` (`HyperLED.zip`, `HyperLED-root.zip`)
+            - **Linux Desktop (`wholee/HyperLED-desktop`):** `${{ env.DESKTOP_TAG || 'coming soon' }}`
+            - **Batocera (`wholee/HyperLED-batocera`):** `${{ env.BATOCERA_TAG || 'planned' }}`
+
+            See `SHA256SUMS.txt` and `manifest.json` for verified checksums.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -8,12 +8,12 @@
 
 A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin (with standalone Linux support) pairing a native PipeWire, DRM/KMS, X11, and EGL capture bridge (`hyperled-bridge`) with a bundled headless [HyperHDR](https://github.com/awawa-dev/HyperHDR) daemon.
 
-[![Version](https://img.shields.io/github/package-json/v/wholee/HyperLED?style=flat-square&label=version&color=blue)](https://github.com/wholee/HyperLED/releases)
+[![Release](https://img.shields.io/github/v/release/wholee/HyperLED?style=flat-square&label=release&color=blue)](https://github.com/wholee/HyperLED/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-SteamOS%20%7C%20Linux-1a9fff.svg?style=flat-square)](https://github.com/ValveSoftware/SteamOS)
 [![HyperHDR](https://img.shields.io/badge/HyperHDR-v22.0.0.0-purple.svg?style=flat-square)](https://github.com/awawa-dev/HyperHDR)
 
-[Screenshots](#screenshots) • [Features](#features) • [How It Works](#how-it-works) • [Installation](#installation) • [First-Time Setup](#first-time-setup) • [FAQ](#faq)
+[Choose Your Platform](#choose-your-platform) • [Screenshots](#screenshots) • [Features](#features) • [How It Works](#how-it-works) • [Installation](#installation) • [First-Time Setup](#first-time-setup) • [FAQ](#faq)
 
 <br />
 
@@ -27,7 +27,23 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin (with
 > Report issues with HyperLED or its bundled HyperHDR build to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.
 
 > [!TIP]
-> **Prefer running without Decky Loader (or on desktop Linux)?** Follow the [Standalone SteamOS & Linux Install Instructions](docs/extras/manual-install-instructions.md) to run HyperHDR and `hyperled-bridge` as systemd user services.
+> **All documentation, screenshots, issues, and unified release downloads live here in `wholee/HyperLED`.** Pick your platform below to jump straight to the right repository or installer.
+
+## Choose Your Platform
+
+| Platform / Use Case | Repository / Guide | Status |
+| :--- | :--- | :--- |
+| **SteamOS / Gamescope (Decky Loader)**<br>*Steam Deck, Steam Machine, Bazzite/CachyOS Gaming Mode* | [**`wholee/HyperLED-decky`**](https://github.com/wholee/HyperLED-decky) | **Active** (`HyperLED.zip` & `HyperLED-root.zip`) |
+| **Linux Desktop (Standalone, no Decky)**<br>*Bazzite, CachyOS, Arch, Fedora, Ubuntu, SteamOS Desktop* | [**Standalone Linux Install Guide**](docs/extras/manual-install-instructions.md) | **Active** *(dedicated `HyperLED-desktop` packages coming next)* |
+| **Remote HyperHDR Capture Bridge Only**<br>*Stream PipeWire/KMS/X11/Portal frames to an existing HyperHDR server* | [**`wholee/HyperLED-bridge`**](https://github.com/wholee/HyperLED-bridge) · [CLI & Socket Docs](docs/hyperled-bridge-cli-and-sockets.md) | **Active** (`x86_64` & `aarch64`) |
+| **Batocera Linux / Retro Appliances** | *Planned (`HyperLED-batocera`)* | **Planned** |
+
+### Architecture & Component Repositories
+- [**`wholee/HyperLED-core`**](https://github.com/wholee/HyperLED-core) — Shared platform-agnostic Python daemon (`RuntimeHost`, headless HyperHDR RPC, LED hardware & 2D layout engine, Local Web UI) and `@hyperled/ui` React components.
+- [**`wholee/HyperLED-bridge`**](https://github.com/wholee/HyperLED-bridge) — Native C zero-copy PipeWire/EGL, DRM/KMS, X11, and Wayland portal capture bridge.
+- [**`wholee/HyperLED-hyperhdr`**](https://github.com/wholee/HyperLED-hyperhdr) — Reproducible 100% headless Debian 12 build of upstream HyperHDR `v22.0.0.0` ([Patch Docs](docs/hyperhdr-patches.md)).
+
+---
 
 ## Highlights
 
@@ -213,7 +229,7 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 
 ### Install
 
-1. Download a release zip from [**Releases**](https://github.com/wholee/HyperLED/releases):
+1. Download a release zip from [**Unified HyperLED Releases**](https://github.com/wholee/HyperLED/releases) or [**`wholee/HyperLED-decky` Releases**](https://github.com/wholee/HyperLED-decky/releases):
    - **`HyperLED.zip`** — Unprivileged Decky plugin for Gaming Mode capture (also contains binaries for [standalone installs](docs/extras/manual-install-instructions.md)).
    - **`HyperLED-root.zip`** — Applies `cap_sys_admin+ep` to `hyperled-bridge` to enable **Desktop Mode Capture** (both HyperHDR and the bridge still drop privileges and run as your regular desktop user, e.g. `deck` on SteamOS).
 2. Install via **Decky Loader → Settings → Developer → Install Plugin from ZIP**, or extract into `~/homebrew/plugins/HyperLED`.
