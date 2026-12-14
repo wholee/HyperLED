@@ -25,7 +25,7 @@ All packages below bundle a **pre-extracted headless HyperHDR** (no FUSE require
 
 #### Ubuntu, Debian, Linux Mint, Pop!_OS (`.deb`)
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop_2.8.0_amd64.deb" -o /tmp/hyperled-desktop.deb
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop_2.8.1_amd64.deb" -o /tmp/hyperled-desktop.deb
 sudo apt install -y /tmp/hyperled-desktop.deb
 systemctl --user enable --now hyperled.service
 ```
@@ -33,7 +33,7 @@ systemctl --user enable --now hyperled.service
 
 #### Fedora (`.rpm`)
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop-2.8.0-1.x86_64.rpm" -o /tmp/hyperled-desktop.rpm
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop-2.8.1-1.x86_64.rpm" -o /tmp/hyperled-desktop.rpm
 sudo dnf install -y /tmp/hyperled-desktop.rpm
 systemctl --user enable --now hyperled.service
 ```
@@ -41,13 +41,13 @@ systemctl --user enable --now hyperled.service
 #### Bazzite, SteamOS Desktop, Arch, CachyOS, or Any Distro (Portable `.tar.gz`)
 Installs entirely into `~/.local/` (no `sudo` required, survives immutable OS updates like Bazzite `rpm-ostree` and SteamOS):
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED-desktop-2.8.0-linux-x86_64.tar.gz" -o /tmp/hyperled-desktop.tar.gz
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED-desktop-2.8.1-linux-x86_64.tar.gz" -o /tmp/hyperled-desktop.tar.gz
 mkdir -p /tmp/hyperled-install && tar -xzf /tmp/hyperled-desktop.tar.gz -C /tmp/hyperled-install --strip-components=1
 /tmp/hyperled-install/install.sh
 rm -rf /tmp/hyperled-desktop.tar.gz /tmp/hyperled-install
 ```
 
-*(Arch & CachyOS users can also download the verified `PKGBUILD` directly from [`wholee/HyperLED-desktop` Releases](https://github.com/wholee/HyperLED-desktop/releases/latest) and run `makepkg -si`.)*
+*(Arch & CachyOS users can also download the verified `PKGBUILD` and `.SRCINFO` directly from [`wholee/HyperLED-desktop` Releases](https://github.com/wholee/HyperLED-desktop/releases/latest) and run `makepkg -si`.)*
 
 > [!NOTE]
 > **USB Serial LED Controllers (Adalight, Skydimo, TPM2, etc.):** Make sure your user belongs to the serial port group and log out/in once:
@@ -66,8 +66,9 @@ HyperLED works in **two ways** on Wayland desktops (KDE Plasma, GNOME, Hyprland,
    - If you prefer completely silent GPU scanout capture with no screen-share indicator, run the bundled helper once:
      ```bash
      hyperled-enable-kms
+     systemctl --user restart hyperled.service
      ```
-     *(For portable `~/.local/` installs, run `~/.local/bin/hyperled-enable-kms`. This grants `cap_sys_admin+ep` only to `hyperled-bridge` and restarts `hyperled.service`.)*
+     *(For portable `~/.local/` installs, run `~/.local/bin/hyperled-enable-kms` first. This grants `cap_sys_admin+ep` only to `hyperled-bridge`.)*
 
 ---
 
@@ -147,4 +148,4 @@ hyperled-desktop --export-debug ~/hyperled-debug.json
 
 ### Uninstall
 - **`.deb` / `.rpm`:** `systemctl --user disable --now hyperled.service` followed by `sudo apt remove hyperled-desktop` or `sudo dnf remove hyperled-desktop`.
-- **Portable `.tar.gz`:** Run `~/.local/share/hyperled/uninstall.sh` (preserves your settings & LED database; pass `--purge` to delete user data too).
+- **Portable `.tar.gz`:** Run `~/.local/share/hyperled-app/uninstall.sh` (preserves your settings & LED database; pass `--purge` to delete user data too).

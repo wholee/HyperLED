@@ -191,7 +191,8 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 
 ### Integrated HyperHDR & Standalone Mode
 
-- **Bundled Headless HyperHDR (Decky Plugin):** Release zips bundle a custom-patched **100% headless HyperHDR v22.0.0.0** AppImage (`bin/HyperHDR-custom.AppImage`, built against Debian 12 `bookworm` in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) and pinned via [`artifacts.lock.json`](artifacts.lock.json); see [Headless HyperHDR Build Patches](docs/hyperhdr-patches.md)) with zero LAN listeners (`WebServer` `:8090`/`:8092`, `SSDP` `:1900`, and TCP `:19400` disabled by default), ephemeral-secret loopback RPC (`127.0.0.1:19444`), a private `0700` FlatBuffers UNIX socket, live HDR 3D LUT tone mapping, and a pre-generated 3D LUT.
+- **Bundled Headless HyperHDR (Decky Plugin):** Release zips bundle a custom-patched **100% headless HyperHDR v22.0.0.0** AppImage (`bin/HyperHDR-custom.AppImage`, built against Debian 12 `bookworm` in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) and pinned via `artifacts.lock.json` in each platform repo; see [Headless HyperHDR Build Patches](docs/hyperhdr-patches.md)) with zero LAN listeners (`WebServer` `:8090`/`:8092`, `SSDP` `:1900`, and TCP `:19400` disabled by default), ephemeral-secret loopback RPC (`127.0.0.1:19444`), a private `0700` FlatBuffers UNIX socket, live HDR 3D LUT tone mapping, and a pre-generated 3D LUT.
+- **Remote HyperLED-to-HyperLED PIN Pairing:** Pair a capture client (e.g. Steam Deck or Gaming PC) with a remote HyperLED host (e.g. HTPC, Batocera, or Raspberry Pi) using a 6-digit PIN so per-game profiles forward over LAN automatically.
 - **Standalone & Remote Installs:** Prebuilt `x86_64` and `aarch64` binaries are published on [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge) and [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr), with shared LED layout, wizard, and Web UI components in [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core). See [Standalone SteamOS & Linux Install Instructions](docs/extras/manual-install-instructions.md) and [`hyperled-bridge` CLI Switches, Socket Protocol & Build Flags](docs/hyperled-bridge-cli-and-sockets.md).
 
 ### Other Features
@@ -287,7 +288,7 @@ Yes, with **`HyperLED-root.zip`**. On the standard `HyperLED.zip` build, you can
 <details>
 <summary><strong>Will SteamOS updates break or wipe HyperLED?</strong></summary>
 
-No. HyperLED runs as a Decky plugin (or standalone user services under `~/hyperled`) without modifying SteamOS system files, so OS updates leave it intact.
+No. HyperLED runs as a Decky plugin (or standalone user services under `~/.local/share/hyperled-app`) without modifying SteamOS system files, so OS updates leave it intact.
 
 </details>
 

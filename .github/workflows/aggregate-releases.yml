@@ -44,21 +44,27 @@ jobs:
             exit 1
           fi
 
-          if [[ -n "${decky_tag}" ]]; then
-            echo "Downloading HyperLED-decky (${decky_tag})..."
-            gh release download "${decky_tag}" --repo wholee/HyperLED-decky --dir dist --pattern "*.zip" --clobber
+          if [[ -z "${decky_tag}" ]]; then
+            echo "::error::No published HyperLED-decky release found; publish HyperLED-decky before aggregating."
+            exit 1
+          fi
+          echo "Downloading HyperLED-decky (${decky_tag})..."
+          gh release download "${decky_tag}" --repo wholee/HyperLED-decky --dir dist --pattern "*.zip" --clobber
+          if [[ ! -s dist/HyperLED.zip || ! -s dist/HyperLED-root.zip ]]; then
+            echo "::error::Expected HyperLED.zip and HyperLED-root.zip from wholee/HyperLED-decky (${decky_tag})"
+            exit 1
           fi
 
           desktop_tag="$(gh release view --repo wholee/HyperLED-desktop --json tagName -q '.tagName' 2>/dev/null || true)"
           if [[ -n "${desktop_tag}" ]]; then
             echo "Downloading HyperLED-desktop (${desktop_tag})..."
-            gh release download "${desktop_tag}" --repo wholee/HyperLED-desktop --dir dist --pattern "*.deb" --pattern "*.rpm" --pattern "*.tar.gz" --clobber || true
+            gh release download "${desktop_tag}" --repo wholee/HyperLED-desktop --dir dist --pattern "*.deb" --pattern "*.rpm" --pattern "*.tar.gz" --clobber
           fi
 
           batocera_tag="$(gh release view --repo wholee/HyperLED-batocera --json tagName -q '.tagName' 2>/dev/null || true)"
           if [[ -n "${batocera_tag}" ]]; then
             echo "Downloading HyperLED-batocera (${batocera_tag})..."
-            gh release download "${batocera_tag}" --repo wholee/HyperLED-batocera --dir dist --pattern "*.tar.gz" --pattern "*.pkg.tar.zst" --pattern "service.hyperled-*.zip" --clobber || true
+            gh release download "${batocera_tag}" --repo wholee/HyperLED-batocera --dir dist --pattern "*.tar.gz" --pattern "*.pkg.tar.zst" --pattern "service.hyperled-*.zip" --clobber
           fi
 
           (

@@ -67,7 +67,7 @@ When an upstream HyperHDR FlatBuffers Server is enabled (default), it creates a 
 
 - **Start the bridge in UNIX socket mode:**
   ```bash
-  ~/hyperled/bin/hyperled-bridge -u /tmp/hyperhdr-domain -w 128 -h 72 -f 30
+  ~/.local/bin/hyperled-bridge -u /tmp/hyperhdr-domain -w 128 -h 72 -f 30
   ```
 - **Switching from UNIX socket to TCP:** If `FLATBUF_UNIX_SOCK` is set in the environment, passing `-i <REMOTE_IP>` without `-u` overrides it and connects over TCP/IP instead.
 
@@ -79,7 +79,7 @@ While running, `hyperled-bridge` listens on a `SOCK_STREAM` UNIX socket at `$XDG
 
 - **Check bridge telemetry, active monitor, render path, and HDR status:**
   ```bash
-  ~/hyperled/bin/hyperled-bridge -S
+  ~/.local/bin/hyperled-bridge -S
   ```
   Example output:
   ```text
@@ -87,15 +87,15 @@ While running, `hyperled-bridge` listens on a `SOCK_STREAM` UNIX socket at `$XDG
   ```
 - **Pause capture:**
   ```bash
-  ~/hyperled/bin/hyperled-bridge -P
+  ~/.local/bin/hyperled-bridge -P
   ```
 - **Resume and partially update settings live (omitted settings are preserved):**
   ```bash
-  ~/hyperled/bin/hyperled-bridge -R -f 60
+  ~/.local/bin/hyperled-bridge -R -f 60
   ```
 - **Stop the running bridge gracefully:**
   ```bash
-  ~/hyperled/bin/hyperled-bridge -q
+  ~/.local/bin/hyperled-bridge -q
   ```
 
 #### Option B: Send raw commands directly over the control socket

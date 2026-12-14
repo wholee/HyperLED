@@ -12,7 +12,7 @@ body:
         - Linux Desktop — Bazzite
         - Linux Desktop — CachyOS / Arch
         - Linux Desktop — Fedora / Ubuntu / Other
-        - Batocera Linux
+        - Batocera / Recalbox / LibreELEC
         - Remote Capture Bridge Only (HyperLED-bridge)
     validations:
       required: true
@@ -21,8 +21,8 @@ body:
     id: version
     attributes:
       label: HyperLED Version & Variant
-      description: e.g. v2.2.2 (HyperLED-root.zip), or Standalone / HyperLED-bridge v2.1.0
-      placeholder: v2.2.2 (HyperLED-root.zip)
+      description: e.g. v2.8.1 (HyperLED-root.zip), or Standalone / HyperLED-bridge v2.2.1
+      placeholder: v2.8.1 (HyperLED-root.zip)
     validations:
       required: true
 
@@ -47,5 +47,5 @@ body:
     id: logs
     attributes:
       label: Logs & Diagnostics (Optional)
-      description: Paste relevant plugin/bridge/HyperHDR logs or `getcap` output (redacting any LAN IPs or tokens).
+      description: Attach a redacted Debug Bundle (Settings -> Export Debug Bundle or `hyperled-desktop --export-debug`) or paste relevant plugin/bridge/HyperHDR logs and `getcap` output.
       render: shell
