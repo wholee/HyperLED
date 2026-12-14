@@ -75,6 +75,10 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin (with
 | :---: | :---: |
 | ![Full-Screen Controller LED Picker](docs/assets/screenshots/led-picker-fullscreen.jpg)<br>*Edge-to-edge gamepad LED picker (`D-pad` spatial move, `L1`/`R1` wiring step, `A` physical LED blink, `X` live LEDs, `Y` live video, hold `B` 5s to exit)* | ![Full-Screen LED Picker Live Streamed Video](docs/assets/screenshots/led-picker-live-video.jpg)<br>*Live captured video (`Y`) and live LED colors (`X`) streaming inside the 2D LED perimeter with a compact bottom HUD pill* |
 
+| Desktop Mode System Tray Menu (`StatusNotifierItem`) |
+| :---: |
+| ![Desktop Mode System Tray Menu](docs/assets/screenshots/desktop-tray-menu.jpg)<br>*Zero-dependency KDE Plasma / Linux Desktop system tray icon with live status, HyperHDR & capture toggles, Profile submenu, EDID Monitor selector, and 1-click Local Web UI launcher* |
+
 | Local Web UI — LED Hardware & Live Video (`127.0.0.1:8095`) | Local Web UI — Profiles & Auto-Activation Rules |
 | :---: | :---: |
 | ![Local Web UI](docs/assets/screenshots/local-webui.jpg)<br>*Authenticated 3-tab browser interface (`127.0.0.1:8095`) streaming live captured video and live LED colors inside the 2D perimeter diagram* | ![Local Web UI Profiles and Auto-Activation Rules](docs/assets/screenshots/local-webui-profiles.jpg)<br>*Auto/Pin profile mode bar, named presets, Quick-Add from Currently Running Apps, and Auto-Activation Rules (Steam App IDs, Executables, MPRIS Media Players, X11 `WM_CLASS`)* |
