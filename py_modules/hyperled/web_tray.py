@@ -381,7 +381,7 @@ class WebTrayMixin:
                             "ok": True,
                             "authenticated": is_authed,
                             "pin_hint_path": pin_hint,
-                            "version": str(getattr(decky, "DECKY_PLUGIN_VERSION", "2.1.1")),
+                            "version": str(getattr(decky, "DECKY_PLUGIN_VERSION", "2.2.2")),
                         }
                     ).encode("utf-8"),
                 )
