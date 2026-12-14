@@ -62,10 +62,9 @@ jobs:
           fi
 
           batocera_tag="$(gh release view --repo wholee/HyperLED-batocera --json tagName -q '.tagName' 2>/dev/null || true)"
-          if [[ -n "${batocera_tag}" ]]; then
-            echo "Downloading HyperLED-batocera (${batocera_tag})..."
-            gh release download "${batocera_tag}" --repo wholee/HyperLED-batocera --dir dist --pattern "*.tar.gz" --pattern "*.pkg.tar.zst" --pattern "service.hyperled-*.zip" --clobber
-          fi
+          # Keep Hub release assets <= 10 so GitHub displays HyperLED.zip & HyperLED-root.zip
+          # immediately without collapsing behind "Show all assets"; Batocera/Recalbox/LibreELEC
+          # packages are linked directly to wholee/HyperLED-batocera releases below.
 
           (
             cd dist
@@ -124,10 +123,10 @@ jobs:
 
             ### Release Builds
             - **Decky Loader (`wholee/HyperLED-decky` `${{ env.DECKY_TAG || 'n/a' }}`):**
-              - **`HyperLED.zip`** — Standard unprivileged Decky plugin (Gaming Mode capture; no root required).
-              - **`HyperLED-root.zip`** — Includes **Desktop Mode capture** (zero-copy DRM/KMS on Wayland & X11, no permission prompts) in addition to Gaming Mode capture.
-            - **Linux Desktop (`wholee/HyperLED-desktop` `${{ env.DESKTOP_TAG || 'n/a' }}`):** `.deb`, `.rpm`, and portable `.tar.gz` (`x86_64` & `aarch64`).
-            - **Batocera, Recalbox & LibreELEC (`wholee/HyperLED-batocera` `${{ env.BATOCERA_TAG || 'n/a' }}`):** `.pkg.tar.zst`, `.tar.gz`, and `service.hyperled-*.zip` Kodi Add-on.
+              - **[`HyperLED.zip`](https://github.com/wholee/HyperLED/releases/download/${{ env.RELEASE_TAG }}/HyperLED.zip)** — Standard unprivileged Decky plugin (Gaming Mode capture; no root required).
+              - **[`HyperLED-root.zip`](https://github.com/wholee/HyperLED/releases/download/${{ env.RELEASE_TAG }}/HyperLED-root.zip)** — Includes **Desktop Mode capture** (zero-copy DRM/KMS on Wayland & X11, no permission prompts) in addition to Gaming Mode capture.
+            - **Linux Desktop (`wholee/HyperLED-desktop` `${{ env.DESKTOP_TAG || 'n/a' }}`):** `.deb`, `.rpm`, and portable `.tar.gz` (`x86_64` & `aarch64`) attached below (AUR `PKGBUILD` + `.SRCINFO` on [`HyperLED-desktop` Releases](https://github.com/wholee/HyperLED-desktop/releases/tag/${{ env.DESKTOP_TAG || env.RELEASE_TAG }})).
+            - **Batocera, Recalbox & LibreELEC (`wholee/HyperLED-batocera` `${{ env.BATOCERA_TAG || 'n/a' }}`):** Download `.pkg.tar.zst`, `.tar.gz`, and `service.hyperled-*.zip` Kodi Add-on from [**`HyperLED-batocera` Releases**](https://github.com/wholee/HyperLED-batocera/releases/tag/${{ env.BATOCERA_TAG || env.RELEASE_TAG }}) (or install via Batocera Store `pacman` repo).
 
             > **Why does `HyperLED-root.zip` request root?**
             > Root is used **only** to apply the `cap_sys_admin+ep` capability to `hyperled-bridge` so it can read the display framebuffer in Desktop Mode without screen-sharing dialogs. Both HyperHDR and `hyperled-bridge` immediately drop privileges and run as the desktop user.
