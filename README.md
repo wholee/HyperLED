@@ -36,7 +36,7 @@ A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin (with
 | **SteamOS / Gamescope (Decky Loader)**<br>*Steam Deck, Steam Machine, Bazzite/CachyOS Gaming Mode* | [**`wholee/HyperLED-decky`**](https://github.com/wholee/HyperLED-decky) | **Active** (`HyperLED.zip` & `HyperLED-root.zip`) |
 | **Linux Desktop (Standalone, no Decky)**<br>*Bazzite, CachyOS, Arch, Fedora, Ubuntu, SteamOS Desktop* | [**`wholee/HyperLED-desktop`**](https://github.com/wholee/HyperLED-desktop) · [Manual Guide](docs/extras/manual-install-instructions.md) | **Active** (`.deb`, `.rpm`, AUR, portable `.tar.gz`) |
 | **Remote HyperHDR Capture Bridge Only**<br>*Stream PipeWire/KMS/X11/Portal frames to an existing HyperHDR server* | [**`wholee/HyperLED-bridge`**](https://github.com/wholee/HyperLED-bridge) · [CLI & Socket Docs](docs/hyperled-bridge-cli-and-sockets.md) | **Active** (`x86_64` & `aarch64`) |
-| **Batocera Linux / Retro Appliances** | *Planned (`HyperLED-batocera`)* | **Planned** |
+| **Batocera Linux, Recalbox & LibreELEC (`x86_64` / `aarch64`)**<br>*Retro-gaming & Kodi DRM Prime appliances* | [**`wholee/HyperLED-batocera`**](https://github.com/wholee/HyperLED-batocera) | **Active** (`.pkg.tar.zst`, `.tar.gz`, Kodi `.zip`) |
 
 ### Architecture & Component Repositories
 - [**`wholee/HyperLED-core`**](https://github.com/wholee/HyperLED-core) — Shared platform-agnostic Python daemon (`RuntimeHost`, headless HyperHDR RPC, LED hardware & 2D layout engine, Local Web UI) and `@hyperled/ui` React components.

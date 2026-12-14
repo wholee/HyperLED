@@ -58,7 +58,7 @@ jobs:
           batocera_tag="$(gh release view --repo wholee/HyperLED-batocera --json tagName -q '.tagName' 2>/dev/null || true)"
           if [[ -n "${batocera_tag}" ]]; then
             echo "Downloading HyperLED-batocera (${batocera_tag})..."
-            gh release download "${batocera_tag}" --repo wholee/HyperLED-batocera --dir dist --pattern "*.tar.gz" --clobber || true
+            gh release download "${batocera_tag}" --repo wholee/HyperLED-batocera --dir dist --pattern "*.tar.gz" --pattern "*.pkg.tar.zst" --pattern "service.hyperled-*.zip" --clobber || true
           fi
 
           (
