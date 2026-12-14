@@ -6,7 +6,9 @@
   "scripts": {
     "build": "rollup -c",
     "watch": "rollup -c -w",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "typecheck": "tsc --noEmit --skipLibCheck",
+    "test:python": "python3 -m unittest discover -s tests -v",
+    "test": "pnpm run typecheck && pnpm run test:python"
   },
   "repository": {
     "type": "git",
