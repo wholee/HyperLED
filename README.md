@@ -150,7 +150,7 @@ Under the **LED Hardware** tab (and in the Local Web UI):
 
 ### Desktop Mode System Tray & Local Web UI
 
-- **Desktop System Tray Menu (`hyperled-tray`):** Displays a live `StatusNotifierItem` icon and summary in Desktop Mode (KDE Plasma and other SNI-compatible Linux desktops) with quick actions to **Start / Stop HyperHDR**, **Start / Pause Screen Capture**, switch profiles via the **Profile** radio submenu, pick a display output (labeled with autodetected EDID monitor names) via the **Monitor** submenu, and open Web Setup.
+- **Desktop System Tray Menu (`tray_helper.py`):** Displays a live `StatusNotifierItem` icon and summary in Desktop Mode (KDE Plasma and other SNI-compatible Linux desktops) with quick actions to **Start / Stop HyperHDR**, **Start / Pause Screen Capture**, switch profiles via the **Profile** radio submenu, pick a display output (labeled with autodetected EDID monitor names) via the **Monitor** submenu, open Web Setup, or open the **Phone / Mobile QR Code**.
 - **Authenticated Local Web UI (`127.0.0.1:8095`):** Exposes all three configuration views (**LED Hardware & Layout** with live LED colors and live streamed video preview, **Profiles & Calibration**—with named presets, **Auto-Activation Rules**, **Quick-Add from Currently Running Apps**, and **Pin Selected / Return to Auto**—and **Plugin Settings**, including **Automatic Desktop Profile Switching**) over loopback HTTP + SSE, protected by single-use launch tickets, `HttpOnly; SameSite=Strict` session cookies, strict `Host`/`Origin` validation, and a 6-digit local fallback PIN (`$XDG_RUNTIME_DIR/hyperled/webui-pin.txt`).
 - **Standalone Desktop Fallback:** Syncs an XDG autostart helper (`~/.config/autostart/hyperled-tray.desktop`) when enabled so the tray and Web UI remain available in Desktop Mode even if Decky Loader is not running, automatically yielding when Decky Loader starts.
 
@@ -222,7 +222,7 @@ Set **Target FPS** (`5`, `10`, `20`, `30`, `60`, or **Custom** `2–240`; defaul
 │  HyperLED Python Backend (main.py)                                            │
 │     ├──► Loopback JSON-RPC (127.0.0.1:19444 + HYPERLED_RPC_SECRET)            │
 │     │       └──► LED Hardware Wizard, 2D Layout, Profiles, Live HDR LUT       │
-│     └──► Local Web UI (127.0.0.1:8095) + Desktop System Tray (hyperled-tray)  │
+│     └──► Local Web UI (:8095 + Phone QR) + Desktop System Tray (tray_helper)  │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -342,7 +342,7 @@ HyperLED uses the **MIT License** (and keeps the original `decky-plugin-template
 
 ### Third-Party Licenses
 
-HyperLED includes a custom-patched headless build (`bin/HyperHDR-custom.AppImage`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)), native capture and tray binaries (`bin/hyperled-bridge` and `bin/hyperled-tray`) from [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge), and shared core packages from [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core), all pinned by SHA-256 in [`artifacts.lock.json`](artifacts.lock.json).
+HyperLED includes a custom-patched headless build (`HyperHDR-custom.AppImage` / `HyperHDR-custom/AppRun`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)), native capture binaries (`hyperled-bridge` and `hyperled-bridge-kms`) from [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge), and shared core packages from [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core), all pinned by SHA-256 in each platform repository's `artifacts.lock.json`.
 
 - **Corresponding Source & Patches:** All modifications applied to `HyperHDR` `v22.0.0.0` and its reproducible Debian 12 (`bookworm`, `glibc 2.36`) build recipe are maintained in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (summarized in [docs/hyperhdr-patches.md](docs/hyperhdr-patches.md)). Upstream HyperHDR also bundles third-party components listed in `3RD_PARTY_LICENSES-HyperHDR` (including `fast-hdr` under GPLv3).
 - **Packaged Licenses:** In release builds, `LICENSE-HyperHDR` and `3RD_PARTY_LICENSES-HyperHDR` are packaged in `bin/`, and the AppImage includes HyperHDR's `LICENSE` and `3RD_PARTY_LICENSES` under `usr/share/licenses/hyperhdr/` along with the license files and package manifest (`PACKAGES.txt`) for bundled Debian 12 shared libraries (`Qt6`, `glib2`, `systemd`, etc.) under `usr/share/licenses/system/`.

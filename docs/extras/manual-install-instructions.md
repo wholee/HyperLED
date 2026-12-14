@@ -25,7 +25,7 @@ All packages below bundle a **pre-extracted headless HyperHDR** (no FUSE require
 
 #### Ubuntu, Debian, Linux Mint, Pop!_OS (`.deb`)
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop_2.7.0_amd64.deb" -o /tmp/hyperled-desktop.deb
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop_2.8.0_amd64.deb" -o /tmp/hyperled-desktop.deb
 sudo apt install -y /tmp/hyperled-desktop.deb
 systemctl --user enable --now hyperled.service
 ```
@@ -33,7 +33,7 @@ systemctl --user enable --now hyperled.service
 
 #### Fedora (`.rpm`)
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop-2.7.0-1.x86_64.rpm" -o /tmp/hyperled-desktop.rpm
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop-2.8.0-1.x86_64.rpm" -o /tmp/hyperled-desktop.rpm
 sudo dnf install -y /tmp/hyperled-desktop.rpm
 systemctl --user enable --now hyperled.service
 ```
@@ -41,7 +41,7 @@ systemctl --user enable --now hyperled.service
 #### Bazzite, SteamOS Desktop, Arch, CachyOS, or Any Distro (Portable `.tar.gz`)
 Installs entirely into `~/.local/` (no `sudo` required, survives immutable OS updates like Bazzite `rpm-ostree` and SteamOS):
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED-desktop-2.7.0-linux-x86_64.tar.gz" -o /tmp/hyperled-desktop.tar.gz
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED-desktop-2.8.0-linux-x86_64.tar.gz" -o /tmp/hyperled-desktop.tar.gz
 mkdir -p /tmp/hyperled-install && tar -xzf /tmp/hyperled-desktop.tar.gz -C /tmp/hyperled-install --strip-components=1
 /tmp/hyperled-install/install.sh
 rm -rf /tmp/hyperled-desktop.tar.gz /tmp/hyperled-install
