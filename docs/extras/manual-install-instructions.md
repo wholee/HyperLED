@@ -12,20 +12,20 @@ This guide explains how to install and run **HyperLED** on any modern Linux desk
 
 | Option | What It Installs | Best For |
 | :--- | :--- | :--- |
-| **Option A — Full Local HyperLED (Recommended)** | Headless HyperHDR + `hyperled-bridge` + System Tray + Local Web UI (`:8095`) + Phone QR Pairing | Driving LEDs directly from this PC (WLED, USB/Adalight, DDP, DMX, Nanoleaf, etc.) |
+| **Option A — Full Local HyperLED (Recommended)** | Stripped-down headless HyperHDR engine (`HyperLED-hyperhdr`) + `hyperled-bridge` + System Tray + HyperLED Local Web UI (`:8095`) + Phone QR Pairing | Driving LEDs directly from this PC (WLED, USB/Adalight, DDP, DMX, Nanoleaf, etc.) |
 | **Option B — Capture Bridge Only** | Only `hyperled-bridge` streaming to a remote HyperHDR server over TCP (`:19400`) | Streaming this PC's screen to a HyperHDR server already running on another device |
 
 ---
 
 ## Option A: Full Local HyperLED (`HyperLED-desktop`)
 
-All packages below bundle a **pre-extracted headless HyperHDR** (no FUSE required), `hyperled-bridge`, the zero-dependency Python system tray icon, and the full Local Web UI.
+All packages below bundle a **pre-extracted, stripped-down headless HyperHDR engine** (`HyperLED-hyperhdr`, no FUSE or upstream HyperHDR WebUI), `hyperled-bridge`, the zero-dependency Python system tray icon, and HyperLED's Local Web UI.
 
 ### 1. Pick Your Distro & Install
 
 #### Ubuntu, Debian, Linux Mint, Pop!_OS (`.deb`)
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop_2.10.0_amd64.deb" -o /tmp/hyperled-desktop.deb
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop_2.10.1_amd64.deb" -o /tmp/hyperled-desktop.deb
 sudo apt install -y /tmp/hyperled-desktop.deb
 systemctl --user enable --now hyperled.service
 ```
@@ -33,7 +33,7 @@ systemctl --user enable --now hyperled.service
 
 #### Fedora (`.rpm`)
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop-2.10.0-1.x86_64.rpm" -o /tmp/hyperled-desktop.rpm
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/hyperled-desktop-2.10.1-1.x86_64.rpm" -o /tmp/hyperled-desktop.rpm
 sudo dnf install -y /tmp/hyperled-desktop.rpm
 systemctl --user enable --now hyperled.service
 ```
@@ -41,7 +41,7 @@ systemctl --user enable --now hyperled.service
 #### Bazzite, SteamOS Desktop, Arch, CachyOS, or Any Distro (Portable `.tar.gz`)
 Installs entirely into `~/.local/` (no `sudo` required, survives immutable OS updates like Bazzite `rpm-ostree` and SteamOS):
 ```bash
-curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED-desktop-2.10.0-linux-x86_64.tar.gz" -o /tmp/hyperled-desktop.tar.gz
+curl -fL "https://github.com/wholee/HyperLED/releases/latest/download/HyperLED-desktop-2.10.1-linux-x86_64.tar.gz" -o /tmp/hyperled-desktop.tar.gz
 mkdir -p /tmp/hyperled-install && tar -xzf /tmp/hyperled-desktop.tar.gz -C /tmp/hyperled-install --strip-components=1
 /tmp/hyperled-install/install.sh
 rm -rf /tmp/hyperled-desktop.tar.gz /tmp/hyperled-install

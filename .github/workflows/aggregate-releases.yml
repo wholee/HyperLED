@@ -135,7 +135,7 @@ jobs:
 
             ### Upstream HyperHDR, Core & Bridge Source & Licenses
             Bundled binaries and shared modules are pinned with SHA-256 verification via `artifacts.lock.json`:
-            - **Headless HyperHDR (`HyperHDR-custom.AppImage` / `HyperHDR-custom/AppRun`)** — Built against a portable Debian 12 (`bookworm`, `glibc 2.36`) baseline from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr).
+            - **Stripped-Down Headless LED Engine (`HyperHDR-custom.AppImage` / `HyperHDR-custom/AppRun`)** — Built against a portable Debian 12 (`bookworm`, `glibc 2.36`) baseline from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (WebUI, built-in grabbers, MQTT, CEC, Protobuf, SSDP, and LAN servers removed).
             - **Native Capture Bridge (`hyperled-bridge`, `hyperled-bridge-kms`)** — Built against Debian 12 (`bookworm`, `glibc 2.36`) in [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge).
             - **Shared Daemon, LED Engine & React UI (`hyperled`, `hyperled_core`, `@hyperled/ui`)** — Maintained in [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core).
 

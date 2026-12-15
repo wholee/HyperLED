@@ -2,7 +2,12 @@
 
 Starting in HyperLED `v2.0.0`, the bundled HyperHDR daemon (`bin/HyperHDR-custom.AppImage`) is built out-of-tree in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) against a portable **Debian 12 (`bookworm`, `glibc 2.36`)** baseline and pinned by SHA-256 in each platform repository's `artifacts.lock.json`.
 
-HyperHDR is compiled as a **100% headless LED processing engine** (`-DUSE_EMBEDDED_WEB_RESOURCES=OFF`, `-DENABLE_PROTOBUF=OFF`, `-DENABLE_SYSTRAY=OFF`, all built-in screen/audio grabbers disabled) with only **three** small C++ patches applied to upstream `awawa-dev/HyperHDR` `v22.0.0.0`. All 17 legacy HTML/JS WebUI trimming patches (`0003`–`0019`) have been retired.
+HyperHDR is compiled as a **stripped-down, 100% headless LED processing engine**—not a drop-in replacement for upstream HyperHDR—with only **three** small C++ patches applied to upstream `awawa-dev/HyperHDR` `v22.0.0.0`. All 17 legacy HTML/JS WebUI trimming patches (`0003`–`0019`) have been retired, and HyperLED's own Decky UI, Local Web UI (`:8095`), System Tray, and `hyperled-bridge` replace the removed upstream WebUI and grabbers.
+
+### What's Stripped Out vs. Kept
+
+- **Compiled out / disabled:** Upstream WebUI & embedded web assets (`-DUSE_EMBEDDED_WEB_RESOURCES=OFF`), HTTP/HTTPS `WebServer` (`:8090`/`:8092`), `SSDPHandler` (`:1900`), TCP FlatBuffers (`:19400` off by default), Protobuf (`-DENABLE_PROTOBUF=OFF`), SysTray (`-DENABLE_SYSTRAY=OFF`), MQTT (`-DENABLE_MQTT=OFF`), CEC (`-DENABLE_CEC=OFF`), and all built-in screen/USB/audio grabbers (`ENABLE_PIPEWIRE`, `ENABLE_PIPEWIRE_EGL`, `ENABLE_X11`, `ENABLE_FRAMEBUFFER`, `ENABLE_V4L2`, `ENABLE_SOUNDCAPLINUX` all `OFF`).
+- **Kept:** Physical LED controller drivers (`LedDeviceSchemas.qrc` + mDNS discovery), color calibration & 3D LUT HDR tone-mapping, smoothing, blackbar detection, effects, private `0700` FlatBuffers UNIX socket, and loopback-only JSON-RPC (`127.0.0.1:19444`).
 
 > [!IMPORTANT]
 > Report issues with this bundled HyperHDR build to [HyperLED Issues](https://github.com/wholee/HyperLED/issues), **not** to upstream HyperHDR.

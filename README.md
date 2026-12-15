@@ -4,14 +4,14 @@
 
 # HyperLED
 
-**Zero-copy ambilight capture and full HyperHDR LED control for SteamOS, Linux Desktop, and retro-gaming / media appliances—no GStreamer or OS modifications required.**
+**Zero-copy ambilight capture and a custom UI wrapper around a stripped-down headless HyperHDR engine for SteamOS, Linux Desktop, and retro-gaming / media appliances—no GStreamer or OS modifications required.**
 
-A unified ambilight suite for **Decky Loader (SteamOS / Gamescope)**, **Standalone Linux Desktop**, and **Batocera, Recalbox & LibreELEC**, pairing a native PipeWire, Wayland Portal, DRM/KMS, X11, and EGL capture bridge (`hyperled-bridge`) with a bundled 100% headless [HyperHDR](https://github.com/awawa-dev/HyperHDR) daemon.
+A unified ambilight suite for **Decky Loader (SteamOS / Gamescope)**, **Standalone Linux Desktop**, and **Batocera, Recalbox & LibreELEC**. HyperLED wraps a bundled, stripped-down 100% headless **HyperHDR** engine ([`HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr), derived from upstream [HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0)) with a native capture bridge (`hyperled-bridge`) and HyperLED's own Decky UI, Local Web UI, and System Tray—adapting HyperHDR's configuration model, LED driver schemas, and calibration/layout UI concepts while stripping out its built-in WebUI, grabbers, and LAN servers.
 
 [![Release](https://img.shields.io/github/v/release/wholee/HyperLED?style=flat-square&label=release&color=blue)](https://github.com/wholee/HyperLED/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-SteamOS%20%7C%20Linux%20%7C%20Appliances-1a9fff.svg?style=flat-square)](https://github.com/ValveSoftware/SteamOS)
-[![HyperHDR](https://img.shields.io/badge/HyperHDR-v22.0.0.0-purple.svg?style=flat-square)](https://github.com/awawa-dev/HyperHDR)
+[![Headless Engine](https://img.shields.io/badge/Headless%20Engine-HyperLED--hyperhdr%20(v22.0.0.0)-purple.svg?style=flat-square)](https://github.com/wholee/HyperLED-hyperhdr)
 
 [Choose Your Platform](#choose-your-platform) • [Highlights](#highlights) • [Screenshots](#screenshots) • [Features](#features) • [How It Works](#how-it-works) • [Installation](#installation) • [First-Time Setup](#first-time-setup) • [FAQ](#faq)
 
@@ -41,7 +41,7 @@ A unified ambilight suite for **Decky Loader (SteamOS / Gamescope)**, **Standalo
 ### Architecture & Component Repositories
 - [**`wholee/HyperLED-core`**](https://github.com/wholee/HyperLED-core) — Shared platform-agnostic Python daemon (`RuntimeHost`, headless HyperHDR RPC, LED hardware & 2D layout engine, Local Web UI) and `@hyperled/ui` React components.
 - [**`wholee/HyperLED-bridge`**](https://github.com/wholee/HyperLED-bridge) — Native C zero-copy PipeWire/EGL, DRM/KMS (including Kodi DRM Prime video overlay planes), X11, and Wayland portal capture bridge.
-- [**`wholee/HyperLED-hyperhdr`**](https://github.com/wholee/HyperLED-hyperhdr) — Reproducible 100% headless Debian 12 build of upstream HyperHDR `v22.0.0.0` ([Patch Docs](docs/hyperhdr-patches.md)).
+- [**`wholee/HyperLED-hyperhdr`**](https://github.com/wholee/HyperLED-hyperhdr) — Reproducible, stripped-down 100% headless Debian 12 LED engine derived from upstream HyperHDR `v22.0.0.0` (WebUI, built-in grabbers, MQTT, CEC, Protobuf, SSDP, and systray removed; replaced by HyperLED's own UI and capture bridge — [Patch Docs](docs/hyperhdr-patches.md)).
 
 > [!NOTE]
 > **Testing & Platform Support:** HyperLED has been **extensively tested by me on SteamOS (Steam Machine and Steam Deck)**. Other Linux distributions (**Ubuntu, Bazzite, CachyOS**, etc.) and appliance builds (**Batocera, Recalbox, LibreELEC**) have only had **limited testing** (mostly from an external drive). If you run into any issues on another distro or device, please report them in [HyperLED Issues](https://github.com/wholee/HyperLED/issues) along with a Debug Bundle!
@@ -86,12 +86,12 @@ A quick look at HyperLED in **Gaming Mode** and the **Local Web UI**:
 
 ## Features
 
-### HyperHDR LED Controls
+### Ambilight, Calibration & LED Controls
 
-Adjust everyday HyperHDR settings directly in the Decky UI or Local Web UI—changes save and apply live automatically:
+HyperLED's Decky UI and Local Web UI wrap the headless HyperHDR engine's color calibration, smoothing, blackbar detection, and effects controls (adapting HyperHDR's configuration model and UI workflows)—changes save and apply live automatically:
 
 <details>
-<summary><strong>View all exposed HyperHDR LED and effect settings</strong></summary>
+<summary><strong>View all exposed LED calibration, smoothing, and effect settings</strong></summary>
 
 - **Color Calibration**
   - **LED Area Assignment** (`imageToLedMappingType`)
@@ -180,7 +180,7 @@ Available in the Local Web UI under **Plugin Settings**:
 
 ### Integrated Headless HyperHDR, Appliances & Standalone Mode
 
-- **Bundled Headless HyperHDR:** Release packages bundle a custom-patched **100% headless HyperHDR v22.0.0.0** build (built against Debian 12 `bookworm` in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) and pinned by SHA-256 in each platform repo's `artifacts.lock.json`; see [Headless HyperHDR Build Patches](docs/hyperhdr-patches.md)) with zero LAN listeners (`WebServer` `:8090`/`:8092`, `SSDP` `:1900`, and TCP `:19400` disabled by default), ephemeral-secret loopback RPC (`127.0.0.1:19444`), a private `0700` FlatBuffers UNIX socket, live HDR 3D LUT tone mapping, and a pre-generated 3D LUT.
+- **Bundled Stripped-Down Headless LED Engine:** Release packages bundle a custom-patched, stripped-down **100% headless LED engine** derived from HyperHDR `v22.0.0.0` (built against Debian 12 `bookworm` in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) and pinned by SHA-256 in each platform repo's `artifacts.lock.json`; see [Headless HyperHDR Build Patches](docs/hyperhdr-patches.md)). Upstream HyperHDR's WebUI, built-in screen/V4L2/audio grabbers, MQTT, CEC, Protobuf, and systray are all compiled out—replaced by HyperLED's own UI and `hyperled-bridge`—leaving zero LAN listeners (`WebServer` `:8090`/`:8092`, `SSDP` `:1900`, and TCP `:19400` disabled by default), ephemeral-secret loopback RPC (`127.0.0.1:19444`), a private `0700` FlatBuffers UNIX socket, live HDR 3D LUT tone mapping, and a pre-generated 3D LUT.
 - **Batocera, Recalbox & LibreELEC Appliances:** [`wholee/HyperLED-batocera`](https://github.com/wholee/HyperLED-batocera) provides `x86_64` and `aarch64` builds using `hyperled-bridge-kms` with **DRM video overlay plane capture** (for Kodi DRM Prime hardware playback on LibreELEC), EmulationStation game hooks, an automated Batocera Content Downloader (`pacman`) repository, and an on-TV QR code launcher under **Ports → HyperLED**.
 - **Standalone & Remote Bridge Installs:** Prebuilt `x86_64` and `aarch64` binaries are published on [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge) and [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr). See [Standalone Linux Installation Guide](docs/extras/manual-install-instructions.md) and [`hyperled-bridge` CLI Switches, Socket Protocol & Build Flags](docs/hyperled-bridge-cli-and-sockets.md).
 
@@ -396,7 +396,7 @@ This project was influenced by and references code/ideas from:
 
 - [Decky Recorder](https://github.com/marissa999/decky-recorder)
 - [GabeCubeAura](https://github.com/Alyenax/GabeCubeAura)
-- [HyperHDR](https://github.com/awawa-dev/HyperHDR)
+- [HyperHDR](https://github.com/awawa-dev/HyperHDR) — HyperLED is built as a custom UI and capture wrapper around a stripped-down, headless build of the HyperHDR engine, adapting its LED driver schemas, calibration/smoothing/blackbar configuration model, and UI concepts.
 
 Also powered by:
 
@@ -413,7 +413,9 @@ HyperLED uses the **MIT License** (and keeps the original `decky-plugin-template
 
 ### Third-Party Licenses
 
-HyperLED includes a custom-patched headless build (`HyperHDR-custom.AppImage` / `HyperHDR-custom/AppRun`) built from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)), native capture binaries (`hyperled-bridge` and `hyperled-bridge-kms`) from [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge), and shared core packages from [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core), all pinned by SHA-256 in each platform repository's `artifacts.lock.json`.
+I've done my best to follow all upstream open-source licenses properly—keeping original copyright notices, license files, third-party attributions, and the full patch/build sources in every release. I'm not trying to hide where any of this comes from, so if I missed a license file, credit, or attribution somewhere, please open an issue on [HyperLED Issues](https://github.com/wholee/HyperLED/issues) and I'll fix it right away.
+
+HyperLED includes a stripped-down, custom-patched headless LED engine (`HyperHDR-custom.AppImage` / `HyperHDR-custom/AppRun`) derived from upstream [HyperHDR](https://github.com/awawa-dev/HyperHDR) tag [`v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) (MIT License; see [LICENSE-HyperHDR](LICENSE-HyperHDR)), native capture binaries (`hyperled-bridge` and `hyperled-bridge-kms`) from [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge), and shared core packages from [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core), all pinned by SHA-256 in each platform repository's `artifacts.lock.json`.
 
 - **Corresponding Source & Patches:** All modifications applied to `HyperHDR` `v22.0.0.0` and its reproducible Debian 12 (`bookworm`, `glibc 2.36`) build recipe are maintained in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (summarized in [docs/hyperhdr-patches.md](docs/hyperhdr-patches.md)). Upstream HyperHDR also bundles third-party components listed in `3RD_PARTY_LICENSES-HyperHDR` (including `fast-hdr` under GPLv3).
 - **Packaged Licenses:** In release builds, `LICENSE-HyperHDR` and `3RD_PARTY_LICENSES-HyperHDR` are packaged in `bin/`, and the AppImage includes HyperHDR's `LICENSE` and `3RD_PARTY_LICENSES` under `usr/share/licenses/hyperhdr/` along with the license files and package manifest (`PACKAGES.txt`) for bundled Debian 12 shared libraries (`Qt6`, `glib2`, `systemd`, etc.) under `usr/share/licenses/system/`.
