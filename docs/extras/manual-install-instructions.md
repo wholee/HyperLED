@@ -1,6 +1,6 @@
 # Standalone Linux Installation Guide (Without Decky Loader)
 
-This guide explains how to install and run **HyperLED** on any modern Linux desktop—**Ubuntu, Debian, Fedora, Arch, CachyOS, Bazzite, or SteamOS Desktop Mode**—without Decky Loader, GStreamer, or read-only OS modifications.
+This guide explains how to install and run **HyperLED** on any modern Linux desktop (**Ubuntu, Debian, Fedora, Arch, CachyOS, Bazzite, or SteamOS Desktop Mode**) without Decky Loader, GStreamer, or read-only OS modifications.
 
 > [!TIP]
 > **Looking for SteamOS Gaming Mode (Decky Loader)?** Use [`wholee/HyperLED-decky`](https://github.com/wholee/HyperLED-decky).
@@ -12,8 +12,8 @@ This guide explains how to install and run **HyperLED** on any modern Linux desk
 
 | Option | What It Installs | Best For |
 | :--- | :--- | :--- |
-| **Option A — Full Local HyperLED (Recommended)** | Stripped-down headless HyperHDR engine (`HyperLED-hyperhdr`) + `hyperled-bridge` + System Tray + HyperLED Local Web UI (`:8095`) + Phone QR Pairing | Driving LEDs directly from this PC (WLED, USB/Adalight, DDP, DMX, Nanoleaf, etc.) |
-| **Option B — Capture Bridge Only** | Only `hyperled-bridge` streaming to a remote HyperHDR server over TCP (`:19400`) | Streaming this PC's screen to a HyperHDR server already running on another device |
+| **Option A - Full Local HyperLED (Recommended)** | Stripped-down headless HyperHDR engine (`HyperLED-hyperhdr`) + `hyperled-bridge` + System Tray + HyperLED Local Web UI (`:8095`) + Phone QR Pairing | Driving LEDs directly from this PC (WLED, USB/Adalight, DDP, DMX, Nanoleaf, etc.) |
+| **Option B - Capture Bridge Only** | Only `hyperled-bridge` streaming to a remote HyperHDR server over TCP (`:19400`) | Streaming this PC's screen to a HyperHDR server already running on another device |
 
 ---
 
@@ -60,9 +60,9 @@ rm -rf /tmp/hyperled-desktop.tar.gz /tmp/hyperled-install
 
 HyperLED works in **two ways** on Wayland desktops (KDE Plasma, GNOME, Hyprland, etc.):
 
-1. **Zero-Privilege Wayland Portal (Default — No `sudo` Required):**
+1. **Zero-Privilege Wayland Portal (Default - No `sudo` Required):**
    - Out of the box, standalone HyperLED uses your desktop's standard `xdg-desktop-portal` ScreenCast dialog. Approve the screen share prompt once and it remembers your permission across reboots.
-2. **Silent Zero-Copy DRM/KMS Capture (Optional — Zero Prompts, Lowest CPU):**
+2. **Silent Zero-Copy DRM/KMS Capture (Optional - Zero Prompts, Lowest CPU):**
    - If you prefer completely silent GPU scanout capture with no screen-share indicator, run the bundled helper once:
      ```bash
      hyperled-enable-kms
@@ -76,7 +76,7 @@ HyperLED works in **two ways** on Wayland desktops (KDE Plasma, GNOME, Hyprland,
 
 With `hyperled.service` running, you have **three easy ways** to open the setup UI:
 
-1. **System Tray (1-Click):** Click the **HyperLED** icon in your taskbar/tray → **LED Hardware & Layout Setup...** (opens your browser automatically signed in—no password or PIN needed).
+1. **System Tray (1-Click):** Click the **HyperLED** icon in your taskbar/tray → **LED Hardware & Layout Setup...** (opens your browser automatically signed in, no password or PIN needed).
 2. **Phone or Tablet (QR Code):** Click **Phone / Mobile QR Code...** in the system tray (or click **Phone QR** in the Web UI topbar) and scan the QR code from your phone on the same Wi-Fi network.
 3. **Browser / SSH Fallback (6-Digit PIN):**
    ```bash
@@ -84,7 +84,7 @@ With `hyperled.service` running, you have **three easy ways** to open the setup 
    ```
    Open `http://127.0.0.1:8095` (or forward it over SSH with `ssh -L 8095:127.0.0.1:8095 user@host`) and enter the 6-digit PIN.
 
-Inside the Web UI, pick your LED controller (WLED, USB Serial, DDP, Art-Net, Nanoleaf, etc.), run the **2-Click RGB Byte-Order Wizard**, set your 2D perimeter counts, and click **Save**. You can also back up or restore your entire setup from **Plugin Settings → Backup, Restore & Diagnostics**.
+Inside the Web UI, pick your LED controller (WLED, USB Serial, DDP, Art-Net, Nanoleaf, etc.), run the **2-Click RGB Byte-Order Wizard**, and set your 2D perimeter counts; changes save and apply live automatically. You can also back up or restore your entire setup from **Plugin Settings → Backup, Restore & Diagnostics**.
 
 ---
 
@@ -144,7 +144,7 @@ hyperled-desktop --export-debug ~/hyperled-debug.json
 
 ### Update
 - **`.deb` / `.rpm`:** Download the latest package and install over the existing one (`sudo apt install` / `sudo dnf install`), then run `systemctl --user restart hyperled.service`.
-- **Portable `.tar.gz`:** Re-run the portable install command above—your settings, profiles, and LED database are preserved automatically.
+- **Portable `.tar.gz`:** Re-run the portable install command above; your settings, profiles, and LED database are preserved automatically.
 
 ### Uninstall
 - **`.deb` / `.rpm`:** `systemctl --user disable --now hyperled.service` followed by `sudo apt remove hyperled-desktop` or `sudo dnf remove hyperled-desktop`.

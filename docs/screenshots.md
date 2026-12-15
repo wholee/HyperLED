@@ -48,7 +48,7 @@ A visual tour of HyperLED across **Gaming Mode (Decky Loader)**, **Desktop Mode 
 | :---: | :---: |
 | ![Capture Preferences](assets/screenshots/settings-tab.jpg)<br>*Exclude Steam Overlay, Desktop Mode Capture & Monitor (`HyperLED-root.zip`), Always Send Bridge Data, and Capture Resolution.* | ![Desktop Mode, LAN Access & Web Setup](assets/screenshots/settings-hdr-web.jpg)<br>*Desktop Mode Tray Icon, Allow LAN / Phone Access, and side-by-side Open Web Setup & Show QR Code buttons.* |
 
-| Gaming Mode — Phone / Tablet QR Code |
+| Gaming Mode - Phone / Tablet QR Code |
 | :---: |
 | ![Gaming Mode Phone QR Code](assets/screenshots/decky-qr-code.jpg)<br>*On-demand Phone / Tablet Web UI QR code modal opened directly from Decky Settings, with 1-scan auto-login and a 6-digit fallback PIN.* |
 

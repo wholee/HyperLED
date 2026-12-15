@@ -9,9 +9,9 @@ body:
       description: Which HyperLED target are you running?
       options:
         - Decky Loader (SteamOS / Steam Deck / Steam Machine)
-        - Linux Desktop — Bazzite
-        - Linux Desktop — CachyOS / Arch
-        - Linux Desktop — Fedora / Ubuntu / Other
+        - Linux Desktop - Bazzite
+        - Linux Desktop - CachyOS / Arch
+        - Linux Desktop - Fedora / Ubuntu / Other
         - Batocera / Recalbox / LibreELEC
         - Remote Capture Bridge Only (HyperLED-bridge)
     validations:

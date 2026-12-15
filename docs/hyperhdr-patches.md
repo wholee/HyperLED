@@ -2,7 +2,7 @@
 
 Starting in HyperLED `v2.0.0`, the bundled HyperHDR daemon (`bin/HyperHDR-custom.AppImage`) is built out-of-tree in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) against a portable **Debian 12 (`bookworm`, `glibc 2.36`)** baseline and pinned by SHA-256 in each platform repository's `artifacts.lock.json`.
 
-HyperHDR is compiled as a **stripped-down, 100% headless LED processing engine**—not a drop-in replacement for upstream HyperHDR—with only **three** small C++ patches applied to upstream `awawa-dev/HyperHDR` `v22.0.0.0`. All 17 legacy HTML/JS WebUI trimming patches (`0003`–`0019`) have been retired, and HyperLED's own Decky UI, Local Web UI (`:8095`), System Tray, and `hyperled-bridge` replace the removed upstream WebUI and grabbers.
+HyperHDR is compiled as a **stripped-down, 100% headless LED processing engine** (not a drop-in replacement for upstream HyperHDR) with only **three** small C++ patches applied to upstream `awawa-dev/HyperHDR` `v22.0.0.0`. All 17 legacy HTML/JS WebUI trimming patches (`0003`–`0019`) have been retired, and HyperLED's own Decky UI, Local Web UI (`:8095`), System Tray, and `hyperled-bridge` replace the removed upstream WebUI and grabbers.
 
 ### What's Stripped Out vs. Kept
 

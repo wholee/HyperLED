@@ -123,8 +123,8 @@ jobs:
 
             ### Release Builds
             - **Decky Loader (`wholee/HyperLED-decky` `${{ env.DECKY_TAG || 'n/a' }}`):**
-              - **[`HyperLED.zip`](https://github.com/wholee/HyperLED/releases/download/${{ env.RELEASE_TAG }}/HyperLED.zip)** — Standard unprivileged Decky plugin (Gaming Mode capture; no root required).
-              - **[`HyperLED-root.zip`](https://github.com/wholee/HyperLED/releases/download/${{ env.RELEASE_TAG }}/HyperLED-root.zip)** — Includes **Desktop Mode capture** (zero-copy DRM/KMS on Wayland & X11, no permission prompts) in addition to Gaming Mode capture.
+              - **[`HyperLED.zip`](https://github.com/wholee/HyperLED/releases/download/${{ env.RELEASE_TAG }}/HyperLED.zip)** - Standard unprivileged Decky plugin (Gaming Mode capture; no root required).
+              - **[`HyperLED-root.zip`](https://github.com/wholee/HyperLED/releases/download/${{ env.RELEASE_TAG }}/HyperLED-root.zip)** - Includes **Desktop Mode capture** (zero-copy DRM/KMS on Wayland & X11, no permission prompts) in addition to Gaming Mode capture.
             - **Linux Desktop (`wholee/HyperLED-desktop` `${{ env.DESKTOP_TAG || 'n/a' }}`):** `.deb`, `.rpm`, and portable `.tar.gz` (`x86_64` & `aarch64`) attached below (AUR `PKGBUILD` + `.SRCINFO` on [`HyperLED-desktop` Releases](https://github.com/wholee/HyperLED-desktop/releases/tag/${{ env.DESKTOP_TAG || env.RELEASE_TAG }})).
             - **Batocera, Recalbox & LibreELEC (`wholee/HyperLED-batocera` `${{ env.BATOCERA_TAG || 'n/a' }}`):** Download `.pkg.tar.zst`, `.tar.gz`, and `service.hyperled-*.zip` Kodi Add-on from [**`HyperLED-batocera` Releases**](https://github.com/wholee/HyperLED-batocera/releases/tag/${{ env.BATOCERA_TAG || env.RELEASE_TAG }}) (or install via Batocera Store `pacman` repo).
 
@@ -135,9 +135,9 @@ jobs:
 
             ### Upstream HyperHDR, Core & Bridge Source & Licenses
             Bundled binaries and shared modules are pinned with SHA-256 verification via `artifacts.lock.json`:
-            - **Stripped-Down Headless LED Engine (`HyperHDR-custom.AppImage` / `HyperHDR-custom/AppRun`)** — Built against a portable Debian 12 (`bookworm`, `glibc 2.36`) baseline from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (WebUI, built-in grabbers, MQTT, CEC, Protobuf, SSDP, and LAN servers removed).
-            - **Native Capture Bridge (`hyperled-bridge`, `hyperled-bridge-kms`)** — Built against Debian 12 (`bookworm`, `glibc 2.36`) in [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge).
-            - **Shared Daemon, LED Engine & React UI (`hyperled`, `hyperled_core`, `@hyperled/ui`)** — Maintained in [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core).
+            - **Stripped-Down Headless LED Engine (`HyperHDR-custom.AppImage` / `HyperHDR-custom/AppRun`)** - Built against a portable Debian 12 (`bookworm`, `glibc 2.36`) baseline from upstream [awawa-dev/HyperHDR `v22.0.0.0`](https://github.com/awawa-dev/HyperHDR/tree/v22.0.0.0) in [`wholee/HyperLED-hyperhdr`](https://github.com/wholee/HyperLED-hyperhdr) (WebUI, built-in grabbers, MQTT, CEC, Protobuf, SSDP, and LAN servers removed).
+            - **Native Capture Bridge (`hyperled-bridge`, `hyperled-bridge-kms`)** - Built against Debian 12 (`bookworm`, `glibc 2.36`) in [`wholee/HyperLED-bridge`](https://github.com/wholee/HyperLED-bridge).
+            - **Shared Daemon, LED Engine & React UI (`hyperled`, `hyperled_core`, `@hyperled/ui`)** - Maintained in [`wholee/HyperLED-core`](https://github.com/wholee/HyperLED-core).
 
             License texts for HyperLED (MIT), HyperHDR, upstream third-party components (including GPLv3 `fast-hdr`), and bundled Debian 12 shared libraries (`LICENSE-HyperHDR`, `3RD_PARTY_LICENSES-HyperHDR`) are included inside each release archive.
 
