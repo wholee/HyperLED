@@ -71,15 +71,15 @@ A quick look at HyperLED in **Gaming Mode** and the **Local Web UI**:
 | :---: | :---: |
 | ![Quick Access Menu](docs/assets/screenshots/qam-panel.jpg)<br>*HyperHDR & Gamescope Capture toggles, live status dots, Autostart controls, and Settings launcher.* | ![Centered Calibration & Global Profile](docs/assets/screenshots/centered-calibration.jpg)<br>*4-tab centered Settings modal with live `HDR`/`SDR` signal, active profile, CPU telemetry bar, and Target FPS.* |
 
-| 2D LED Perimeter Layout & Live Colors | Full-Screen LED Picker (Live Video) |
+| 2D LED Strip Perimeter & Live Colors | Full-Screen LED Picker (Live Video) |
 | :---: | :---: |
-| ![2D LED Perimeter Layout](docs/assets/screenshots/led-hardware-layout.jpg)<br>*2D perimeter editor streaming live LED colors onto the SVG preview with surrounding `-`/`+` edge steppers.* | ![Full-Screen LED Picker Live Streamed Video](docs/assets/screenshots/led-picker-live-video.jpg)<br>*Live captured video (`Y`) and live LED colors (`X`) streaming inside the 2D LED perimeter with a compact HUD pill.* |
+| ![2D LED Strip Perimeter](docs/assets/screenshots/led-hardware-layout.jpg)<br>*Dedicated chromeless 2D perimeter screen streaming live LED colors with `-`/`+` edge steppers and a 4-button action bar.* | ![Full-Screen LED Picker Live Streamed Video](docs/assets/screenshots/led-picker-live-video.jpg)<br>*Live captured video (`Y`) streaming inside the 2D LED perimeter with a compact HUD pill (`Hold B 2s` to exit).* |
 
 | Local Web UI — LED Hardware & Layout | Local Web UI — Phone / Tablet QR Pairing |
 | :---: | :---: |
 | ![Local Web UI](docs/assets/screenshots/local-webui.jpg)<br>*Unified React Web UI (`:8095`) with live 2D LED perimeter, controller discovery, Blink/Identify, and 2-click RGB Wizard.* | ![Local Web UI Phone QR Pairing](docs/assets/screenshots/local-webui-qr.jpg)<br>*Zero-dependency QR code + 6-digit fallback PIN for 1-scan phone/tablet access over Wi-Fi.* |
 
-> **[View all 20 screenshots in the full Screenshots Gallery →](docs/screenshots.md)**
+> **[View the full Screenshots Gallery →](docs/screenshots.md)**
 > *(Includes LED Hardware controller setup, Full-Screen Gamepad Picker, Desktop Mode System Tray, Per-Game Profiles, 8-Channel RGB Matrix, Smoothing, Blackbar Detection, Effects, Settings, Remote Pairing, and Diagnostics.)*
 
 ---
@@ -88,7 +88,7 @@ A quick look at HyperLED in **Gaming Mode** and the **Local Web UI**:
 
 ### HyperHDR LED Controls
 
-Adjust everyday HyperHDR settings directly in the Decky UI or Local Web UI. Sliders and color controls **save and apply live after 2 seconds** (and apply immediately when switching tabs or closing the window), while discrete switches such as **Enable Background Effect**, **Enable Startup Effect**, and **Target FPS** presets apply right away:
+Adjust everyday HyperHDR settings directly in the Decky UI or Local Web UI—changes save and apply live automatically:
 
 <details>
 <summary><strong>View all exposed HyperHDR LED and effect settings</strong></summary>
@@ -124,8 +124,8 @@ Under the **LED Hardware** tab (in Decky Settings or the Local Web UI):
   - **USB Serial:** Adalight (`adalight`, including **HyperHDR AWA Protocol Integrity** Fletcher checksums for `HyperSerialESP32` / `HyperSerialPico`), Skydimo (`skydimo`), TPM2 (`tpm2`), Karatelight (`karate`), AtmoLight (`atmo`), DMX (`dmx`), and SEDU-Board (`sedu`).
 - **Auto-Discovery & Pre-Save Blink / Identify:** Scan your LAN or USB bus with **Scan for `<TYPE>` Devices** and verify communication with **Blink / Identify LEDs** (supports direct LAN/UDP probing for WLED, DDP, Hyperk, and UDP Raw even before saving or while HyperHDR is stopped, automatically restoring WLED's prior power/live state).
 - **2-Click RGB Byte-Order Wizard:** Sends two live primary test colors to your strip and resolves the exact channel byte order (`RGB`, `GRB`, `BGR`, `RBG`, `GBR`, `BRG`) in two clicks.
-- **2D Perimeter Layout, Live Colors & Live Streamed Video:** Configure Top, Bottom, Left, and Right LED counts with surrounding `-`/`+` edge steppers (highlighting the active edge on the diagram), bottom stand gap, start corner, `CW`/`CCW` strip direction, fine start offset (`-50` to `+50`), corner zones, and horizontal/vertical sampling depth (`2–30%`). Toggle **Show Live LED Colors** to stream real-time HyperHDR output onto the SVG diagram, toggle **Show Live Streamed Video** (in the Local Web UI or via **`Y`** inside the **Full-Screen LED Picker**) to view the captured video feed inside the perimeter, run **Highlight Physical LED #1 & Direction**, or tap/click any LED zone to blink that single physical LED.
-- **Live Apply & Offline Staging:** Click **Save LED Hardware & `<N>`-LED Layout** at the top of the tab to apply live over JSON-RPC without restarting HyperHDR (or stage directly to HyperHDR's SQLite database when the daemon is stopped).
+- **2D Perimeter Layout, Live Colors & Live Streamed Video:** Open **Configure 2D LED Strip Perimeter** from the **LED Hardware** tab to adjust Top, Bottom, Left, and Right LED counts with surrounding `-`/`+` edge steppers (highlighting the active edge on the diagram), bottom stand gap, start corner, `CW`/`CCW` strip direction, fine start offset (`-50` to `+50`), corner zones, and horizontal/vertical sampling depth (`2–30%`). Toggle **Show Live LED Colors** to stream real-time HyperHDR output onto the SVG diagram, toggle **Show Live Streamed Video** (in the Local Web UI or via **`Y`** inside the **Full-Screen LED Picker**) to view the captured video feed inside the perimeter, run **Highlight Physical LED #1 & Direction**, or open **Full-Screen LED Picker** to blink individual physical LEDs.
+- **Live Auto-Save:** Every change across **LED Hardware**, **2D LED Strip Perimeter**, and **Advanced Layout Settings** saves and applies live automatically without restarting HyperHDR (or stages directly to HyperHDR's SQLite database when stopped).
 
 ### Desktop Tray, Local Web UI & Phone QR Pairing
 
@@ -281,8 +281,8 @@ Choose whichever interface is most convenient—all three edit the exact same co
      - **A:** Blink the selected physical LED
      - **X:** Toggle live LED colors
      - **Y:** Toggle live streamed video inside the perimeter (switches to a compact bottom HUD pill)
-     - **Hold B (5s):** Exit (or tap **✕ Close** on a touchscreen)
-5. Select **Save LED Hardware & `<N>`-LED Layout** at the top of the tab to apply live without restarting HyperHDR.
+     - **Hold B (2s):** Exit (or tap **✕ Close** on a touchscreen)
+5. All changes save and apply live automatically without restarting HyperHDR.
 
 #### B. In Desktop Mode (System Tray & Browser)
 1. Click the **HyperLED** icon in your system tray and choose **LED Hardware & Layout Setup...** (this signs into `http://127.0.0.1:8095` automatically—no PIN required).
